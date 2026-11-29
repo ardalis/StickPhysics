@@ -57,15 +57,28 @@ Branch: `feat/6-project-scaffolding`
 
 ## Phase 5 — Independent review
 
-- [ ] Separate agent (fresh context) reviews the full diff against issue #6: correctness,
+- [x] Separate agent (fresh context) reviews the full diff against issue #6: correctness,
       missed requirements, test gaps, security, performance, accessibility
-- [ ] Address all significant findings (record skipped ones below)
+- [x] Address all significant findings (record skipped ones below)
 
 ## Phase 6 — Final verification
 
-- [ ] `npm run verify` passes
-- [ ] `npm run test:e2e` passes
+- [x] `npm run verify` passes
+- [x] `npm run test:e2e` passes
 
 ## Review notes
 
-(filled in after review)
+An independent review agent found no blockers. All findings were addressed:
+
+1. **Deploy token scope (security):** `pages: write` / `id-token: write` moved from the workflow
+   level to the `deploy` job only, so the `build` job (which runs `npm ci` install scripts)
+   cannot mint a Pages token.
+2. **Headless boundary for `src/sim` was only partly enforced:** added `tsconfig.sim.json`
+   (lib `ES2022`, no DOM or Node types) run by `npm run typecheck`, excluded `src/sim` from the
+   main tsconfig, and gave `src/sim` ES globals only in ESLint. Checked with a probe file:
+   `self`, `navigator`, and `process` are now type errors.
+3. **No message when WebGL is unavailable:** `main.ts` now replaces the canvas with a visible
+   `role="alert"` message if renderer creation throws. Kept here because it is a few lines and
+   part of "the page loads".
+4. **CI:** pushes to `main` are no longer cancelled by later pushes, and the Playwright browser
+   cache is keyed on the installed Playwright version instead of the whole lockfile.

@@ -1,0 +1,11 @@
+{
+  // The simulation must run headless (Node/Vitest), so it is type-checked without DOM or
+  // Node types. Using `document`, `window`, or `process` in src/sim is a type error.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": []
+  },
+  "include": ["src/sim"],
+  "exclude": []
+}

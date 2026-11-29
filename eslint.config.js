@@ -10,6 +10,7 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
   {
     files: ['src/**/*.ts'],
+    ignores: ['src/sim/**'],
     languageOptions: { globals: globals.browser },
   },
   {
@@ -19,7 +20,9 @@ export default tseslint.config(
   {
     // The simulation must stay headless so Vitest can run it without a DOM or renderer.
     // Rendering reads simulation state; the simulation never imports rendering code.
+    // No browser globals here; tsconfig.sim.json also type-checks this folder without DOM types.
     files: ['src/sim/**/*.ts'],
+    languageOptions: { globals: globals.es2021 },
     rules: {
       'no-restricted-imports': [
         'error',

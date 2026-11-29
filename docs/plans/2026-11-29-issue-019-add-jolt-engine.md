@@ -86,16 +86,24 @@ Decision record: [ADR 001](../adr/adr-001-jolt-segmented-stick-bending.md) and t
 
 ## Phase 4 — Independent review
 
-- [ ] Separate agent (fresh context) reviews the full diff against #19 and ADR 001:
+- [x] Separate agent (fresh context) reviews the full diff against #19 and ADR 001:
       correctness, memory leaks, missed requirements, test gaps, security, performance,
       accessibility
-- [ ] Address all significant findings (record skipped ones below)
+- [x] Address all significant findings (record skipped ones below)
+  - Fixed: dynamic boxes without `mass` would get Jolt's default density, read as
+    1000 kg/cm³ in sim units (10⁶× too heavy). `BoxSpec` now requires `mass` for dynamic
+    boxes (type and runtime check), with tests.
+  - Fixed: `addBodyFromSettings` throws a clear error when Jolt returns a null body.
+  - Fixed: `createJoltInterface` destroys the layer filters if setup fails before the
+    `JoltInterface` takes ownership.
+  - Fixed: the free-fall tolerance comment now justifies both the time and distance tests.
+  - Fixed: the `withTemps` doc says async callbacks are detected, not prevented.
 
 ## Phase 5 — Verification
 
-- [ ] `npm run verify` passes
-- [ ] `npm run test:e2e` passes
-- [ ] PR opened with `Closes #19` and the bundle-size impact
+- [x] `npm run verify` passes
+- [x] `npm run test:e2e` passes
+- [x] PR opened with `Closes #19` and the bundle-size impact
 
 ## Bundle size
 
@@ -116,4 +124,8 @@ for the Jolt glue chunk.
 
 ## Review findings not addressed
 
-(filled in after the review)
+- **The `Set` iterator in `step()`** allocates a small iterator per substep (3840/s).
+  Negligible next to a Jolt step; revisit in #17 if profiling shows it.
+- **The `.wasm` downloads at startup though nothing uses it yet.** This is deliberate, so e2e
+  proves the asset resolves under `/StickPhysics/`, and it starts after first render. #7 may
+  defer it further (e.g. on idle) once it owns the loop.

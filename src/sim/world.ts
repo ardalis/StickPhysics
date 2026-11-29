@@ -79,19 +79,26 @@ export interface WorldOptions {
 
 export type MotionKind = 'static' | 'kinematic' | 'dynamic';
 
-export interface BoxSpec {
+interface BoxSpecBase {
   readonly halfExtents: Vec3;
   readonly position: Vec3;
   readonly rotation?: Quat;
-  readonly motion: MotionKind;
   /** Jolt combines two bodies' friction as √(μ₁μ₂). Defaults to Jolt's 0.2. */
   readonly friction?: number;
   readonly restitution?: number;
-  /** Mass in kg (dynamic bodies only). Defaults to Jolt's density-based mass. */
-  readonly mass?: number;
   /** Defaults to 10% of the smallest half extent (ADR 001 §2). */
   readonly convexRadius?: number;
 }
+
+/**
+ * A box body. Dynamic boxes must give their mass: Jolt's default density (1000) would be read
+ * as 1000 kg/cm³ in sim units, making a body 10⁶× too heavy.
+ */
+export type BoxSpec = BoxSpecBase &
+  (
+    | { readonly motion: 'dynamic'; /** kg */ readonly mass: number }
+    | { readonly motion: 'static' | 'kinematic'; readonly mass?: never }
+  );
 
 /** Copies the ADR 001 per-body defaults onto body creation settings. */
 export function applyBodyDefaults(settings: JoltBodyCreationSettings): void {
@@ -238,8 +245,8 @@ export class PhysicsWorld {
     const J = this.jolt;
     const h = spec.halfExtents;
     const radius = spec.convexRadius ?? 0.1 * Math.min(h.x, h.y, h.z);
-    if (spec.mass !== undefined && spec.motion !== 'dynamic') {
-      throw new Error('addBox: mass only applies to dynamic bodies.');
+    if (spec.motion === 'dynamic' ? !(spec.mass > 0) : spec.mass !== undefined) {
+      throw new Error('addBox: dynamic boxes need a positive mass (kg); others take none.');
     }
     return withTemps(J, (t) => {
       const shape = new J.BoxShape(t.vec3(h), radius);
@@ -255,7 +262,7 @@ export class PhysicsWorld {
       applyBodyDefaults(settings);
       if (spec.friction !== undefined) settings.mFriction = spec.friction;
       if (spec.restitution !== undefined) settings.mRestitution = spec.restitution;
-      if (spec.mass !== undefined) {
+      if (spec.motion === 'dynamic') {
         settings.mOverrideMassProperties = J.EOverrideMassProperties_CalculateInertia;
         settings.mMassPropertiesOverride.mMass = spec.mass;
       }
@@ -270,6 +277,9 @@ export class PhysicsWorld {
   addBodyFromSettings(settings: JoltBodyCreationSettings): SimBody {
     this.assertAlive();
     const joltBody = this.bodyInterface.CreateBody(settings);
+    if (this.jolt.getPointer(joltBody) === 0) {
+      throw new Error('addBodyFromSettings: Jolt could not create the body (body limit reached?).');
+    }
     this.bodyInterface.AddBody(joltBody.GetID(), this.jolt.EActivation_Activate);
     const body = new SimBody(joltBody);
     this.bodies.add(body);
@@ -319,12 +329,16 @@ function motionType(J: JoltModule, motion: MotionKind) {
  */
 function createJoltInterface(J: JoltModule): JoltInterface {
   const settings = new J.JoltSettings();
+  // Destroyed here only if setup fails before the JoltInterface takes ownership of them.
+  const owned: object[] = [];
   try {
     const objectFilter = new J.ObjectLayerPairFilterTable(2);
+    owned.push(objectFilter);
     objectFilter.EnableCollision(OBJECT_LAYER_STATIC, OBJECT_LAYER_MOVING);
     objectFilter.EnableCollision(OBJECT_LAYER_MOVING, OBJECT_LAYER_MOVING);
 
     const broadPhase = new J.BroadPhaseLayerInterfaceTable(2, 2);
+    owned.push(broadPhase);
     // MapObjectToBroadPhaseLayer copies the BroadPhaseLayer value, so destroy the temporaries.
     withTemps(J, (t) => {
       broadPhase.MapObjectToBroadPhaseLayer(
@@ -339,13 +353,20 @@ function createJoltInterface(J: JoltModule): JoltInterface {
 
     settings.mObjectLayerPairFilter = objectFilter;
     settings.mBroadPhaseLayerInterface = broadPhase;
-    settings.mObjectVsBroadPhaseLayerFilter = new J.ObjectVsBroadPhaseLayerFilterTable(
+    const objectVsBroadPhase = new J.ObjectVsBroadPhaseLayerFilterTable(
       broadPhase,
       2,
       objectFilter,
       2,
     );
-    return new J.JoltInterface(settings);
+    owned.push(objectVsBroadPhase);
+    settings.mObjectVsBroadPhaseLayerFilter = objectVsBroadPhase;
+    const joltInterface = new J.JoltInterface(settings);
+    owned.length = 0;
+    return joltInterface;
+  } catch (error) {
+    for (const obj of owned.reverse()) J.destroy(obj);
+    throw error;
   } finally {
     J.destroy(settings);
   }

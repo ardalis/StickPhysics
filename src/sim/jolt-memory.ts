@@ -33,7 +33,8 @@ export interface Temps {
 /**
  * Runs `fn` with a {@link Temps} factory and destroys every temporary it made, in reverse order,
  * whether `fn` returns or throws. `fn` must be synchronous: the temporaries are gone as soon as
- * it returns, so it must not hand them to anything that outlives the call.
+ * it returns, so it must not hand them to anything that outlives the call. An async callback is
+ * detected (it throws) but not prevented: its code up to the first `await` has already run.
  */
 export function withTemps<T>(jolt: JoltModule, fn: (temps: Temps) => T): T {
   const made: object[] = [];

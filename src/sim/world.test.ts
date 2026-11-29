@@ -6,8 +6,10 @@ import { relativeError, stepFor, stepUntil } from './testing/helpers';
 import { GRAVITY_SIM, lengthToSim } from './units';
 import { DEFAULT_PHYSICS_SETTINGS, FRAME_DT, PhysicsWorld, SUBSTEPS, type BoxSpec } from './world';
 
-// Semi-implicit Euler at 3840 Hz lags the exact free-fall time by about half a substep
-// (~0.1% of 0.14 s), and Jolt stores state in float32. 0.5% covers both with margin.
+// Semi-implicit Euler with n substeps overshoots the exact free-fall distance by a factor of
+// about (1 + 1/n): crossing time ~0.1% early at 0.14 s (n ≈ 548), distance ~0.26% long at 0.1 s
+// (n = 384); Jolt also stores state in float32. 0.5% covers both. With 1 substep per frame the
+// errors grow to ~1.5% / ~4%, so the tests still catch a broken substep loop.
 const FREE_FALL_TOLERANCE = 0.005;
 
 const worlds: PhysicsWorld[] = [];
@@ -21,7 +23,7 @@ afterEach(() => {
   for (const world of worlds.splice(0)) world.dispose();
 });
 
-const smallBox = (y: number): BoxSpec => ({
+const smallBox = (y: number): Extract<BoxSpec, { motion: 'dynamic' }> => ({
   halfExtents: vec3(0.5, 0.5, 0.5),
   position: vec3(0, y, 0),
   motion: 'dynamic',
@@ -145,6 +147,24 @@ describe('free fall', () => {
     expect(relativeError(-body.linearVelocity().y, GRAVITY_SIM * world.time)).toBeLessThan(
       FREE_FALL_TOLERANCE,
     );
+  });
+});
+
+describe('addBox', () => {
+  it('gives a dynamic box exactly the mass asked for', () => {
+    const world = createWorld();
+    const body = world.addBox({ ...smallBox(0), mass: 0.0015 });
+    expect(body.jolt.GetMotionProperties().GetInverseMass()).toBeCloseTo(1 / 0.0015, 2);
+  });
+
+  it('rejects a dynamic box without a positive mass, and a mass on a static box', () => {
+    const world = createWorld();
+    const base = { halfExtents: vec3(1, 1, 1), position: vec3(0, 0, 0) };
+    expect(() => world.addBox({ ...base, motion: 'dynamic', mass: 0 })).toThrow(/mass/);
+    expect(() =>
+      world.addBox({ ...base, motion: 'static', mass: 1 } as unknown as BoxSpec),
+    ).toThrow(/mass/);
+    expect(world.bodyCount).toBe(0);
   });
 });
 

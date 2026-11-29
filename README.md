@@ -10,8 +10,8 @@ Live site (after the first deploy from `main`): <https://ardalis.github.io/Stick
 - [Vite](https://vite.dev/) + TypeScript (strict), no UI framework
 - [Three.js](https://threejs.org/) for rendering
 - Physics engine: [Jolt Physics](https://github.com/jrouwe/JoltPhysics.js) (`jolt-physics`,
-  WASM), chosen in [ADR 001](docs/adr/adr-001-jolt-segmented-stick-bending.md). It is added
-  to the app in [#19](https://github.com/ardalis/StickPhysics/issues/19).
+  single-threaded WASM build), chosen in [ADR 001](docs/adr/adr-001-jolt-segmented-stick-bending.md).
+  The app loads it lazily; the `.wasm` is emitted as a hashed asset under `/StickPhysics/assets/`.
 - [Vitest](https://vitest.dev/) for unit and physics tests, [Playwright](https://playwright.dev/)
   for end-to-end tests
 - ESLint (flat config) and Prettier
@@ -55,9 +55,15 @@ npx playwright install chromium
 
 ```text
 src/
-  main.ts         App entry point: finds the canvas and starts rendering
+  main.ts         App entry point: finds the canvas, starts rendering, loads physics
+  physics-loader.ts  Loads Jolt in the browser with the Vite-resolved .wasm URL
   render/         Three.js rendering. Reads simulation state; never owns it
   sim/            Headless simulation (no DOM, no Three.js), tested with Vitest
+    jolt.ts         loadJolt(): instantiates the Jolt WASM module once
+    world.ts        PhysicsWorld: ADR 001 settings, fixed 1/240 s frame × 16 substeps
+    units.ts        The only SI <-> sim conversion (1 sim unit = 1 cm, kg, s)
+    jolt-memory.ts  withTemps() and readers for Jolt's Vec3/RVec3/Quat temporaries
+    testing/        Vitest setup (loads Jolt) and shared physics-test helpers
 e2e/              Playwright end-to-end tests
 docs/
   plans/          Implementation plans, one per issue
@@ -65,6 +71,11 @@ docs/
 spikes/           Throwaway experiments with their own package.json; not part of the app build
 .github/workflows CI (verify + e2e) and GitHub Pages deployment
 ```
+
+Simulation code uses internal units of 1 cm, kg and s (gravity is 981). Convert real-world
+values to SI at the stick-definition/UI boundary, then through `src/sim/units.ts`. Every Jolt
+`Vec3`/`RVec3`/`Quat` you create must be destroyed: build one-off temporaries in `withTemps`,
+and reuse per-substep temporaries with `.Set(...)`.
 
 ESLint enforces that `src/sim/` does not import Three.js or rendering code and does not touch
 `window`, `document`, or `requestAnimationFrame`.

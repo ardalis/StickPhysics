@@ -1,0 +1,229 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { getJolt } from './jolt';
+import { readVec3 } from './jolt-memory';
+import { vec3 } from './math';
+import { relativeError, stepFor, stepUntil } from './testing/helpers';
+import { GRAVITY_SIM, lengthToSim } from './units';
+import { DEFAULT_PHYSICS_SETTINGS, FRAME_DT, PhysicsWorld, SUBSTEPS, type BoxSpec } from './world';
+
+// Semi-implicit Euler at 3840 Hz lags the exact free-fall time by about half a substep
+// (~0.1% of 0.14 s), and Jolt stores state in float32. 0.5% covers both with margin.
+const FREE_FALL_TOLERANCE = 0.005;
+
+const worlds: PhysicsWorld[] = [];
+function createWorld(...args: ConstructorParameters<typeof PhysicsWorld>): PhysicsWorld {
+  const world = new PhysicsWorld(...args);
+  worlds.push(world);
+  return world;
+}
+
+afterEach(() => {
+  for (const world of worlds.splice(0)) world.dispose();
+});
+
+const smallBox = (y: number): BoxSpec => ({
+  halfExtents: vec3(0.5, 0.5, 0.5),
+  position: vec3(0, y, 0),
+  motion: 'dynamic',
+  mass: 0.001,
+});
+
+describe('PhysicsWorld configuration', () => {
+  it('applies the ADR 001 physics settings and gravity in sim units', () => {
+    const world = createWorld();
+    const ps = world.system.GetPhysicsSettings();
+
+    expect(ps.mNumVelocitySteps).toBe(DEFAULT_PHYSICS_SETTINGS.numVelocitySteps);
+    expect(ps.mNumVelocitySteps).toBe(20);
+    expect(ps.mNumPositionSteps).toBe(2);
+    expect(ps.mPenetrationSlop).toBeCloseTo(0.01, 6);
+    expect(ps.mSpeculativeContactDistance).toBeCloseTo(0.1, 6);
+    expect(ps.mLinearCastThreshold).toBeCloseTo(0.1, 6);
+    expect(ps.mManifoldTolerance).toBeCloseTo(0.001, 6);
+    expect(ps.mMaxPenetrationDistance).toBeCloseTo(0.2, 6);
+    expect(ps.mAllowSleeping).toBe(false);
+    expect(readVec3(world.system.GetGravity())).toEqual({ x: 0, y: -GRAVITY_SIM, z: 0 });
+  });
+
+  it('applies the ADR 001 body defaults', () => {
+    const world = createWorld();
+    const body = world.addBox(smallBox(0));
+    const motion = body.jolt.GetMotionProperties();
+
+    expect(motion.GetMaxLinearVelocity()).toBe(1e4);
+    expect(motion.GetMaxAngularVelocity()).toBe(1e4);
+    expect(motion.GetLinearDamping()).toBe(0);
+    expect(motion.GetAngularDamping()).toBe(0);
+    expect(body.jolt.GetAllowSleeping()).toBe(false);
+  });
+
+  it('rejects invalid timesteps', () => {
+    expect(() => new PhysicsWorld({ substeps: 0 })).toThrow(RangeError);
+    expect(() => new PhysicsWorld({ substeps: 2.5 })).toThrow(RangeError);
+    expect(() => new PhysicsWorld({ frameDt: 0 })).toThrow(RangeError);
+  });
+});
+
+describe('PhysicsWorld.step', () => {
+  it('advances one fixed 1/240 s frame as 16 substeps', () => {
+    const world = createWorld();
+    const substepDts: number[] = [];
+    const stop = world.onBeforeSubstep((dt) => substepDts.push(dt));
+
+    world.step();
+    world.step();
+
+    expect(substepDts).toHaveLength(2 * SUBSTEPS);
+    expect(new Set(substepDts)).toEqual(new Set([FRAME_DT / SUBSTEPS]));
+    expect(world.frameCount).toBe(2);
+    expect(world.time).toBe(2 * FRAME_DT);
+
+    stop();
+    world.step();
+    expect(substepDts).toHaveLength(2 * SUBSTEPS);
+  });
+
+  it('honours a custom substep count (large-scene fallback)', () => {
+    const world = createWorld({ substeps: 8 });
+    let count = 0;
+    world.onBeforeSubstep(() => count++);
+    world.step();
+    expect(count).toBe(8);
+    expect(world.substepDt).toBe(FRAME_DT / 8);
+  });
+});
+
+describe('free fall', () => {
+  it('falls 10 cm in sqrt(2h/g)', () => {
+    const h = lengthToSim(0.1); // 10 cm
+    const expectedTime = Math.sqrt((2 * h) / GRAVITY_SIM); // ≈ 0.1428 s
+    const world = createWorld();
+    const body = world.addBox(smallBox(h));
+
+    // Step until the body has fallen h, then interpolate the crossing time inside the frame.
+    let previousY = body.position().y;
+    let crossingTime: number | undefined;
+    const reached = stepUntil(
+      world,
+      () => {
+        const y = body.position().y;
+        if (y <= 0) {
+          const fraction = previousY / (previousY - y);
+          crossingTime = world.time - world.frameDt + fraction * world.frameDt;
+          return true;
+        }
+        previousY = y;
+        return false;
+      },
+      1,
+    );
+
+    expect(reached).toBe(true);
+    expect(relativeError(crossingTime!, expectedTime)).toBeLessThan(FREE_FALL_TOLERANCE);
+  });
+
+  it('matches y = h − ½gt² after 0.1 s', () => {
+    const h = 10;
+    const world = createWorld();
+    const body = world.addBox(smallBox(h));
+
+    stepFor(world, 0.1);
+
+    const fallen = h - body.position().y;
+    const expected = 0.5 * GRAVITY_SIM * world.time ** 2; // 4.905 cm
+    expect(relativeError(fallen, expected)).toBeLessThan(FREE_FALL_TOLERANCE);
+    expect(body.position().x).toBe(0);
+    expect(body.position().z).toBe(0);
+  });
+
+  it('reaches 981 cm/s after 1 s (not clipped by Jolt’s 500 cm/s default)', () => {
+    const world = createWorld();
+    const body = world.addBox(smallBox(0));
+
+    stepFor(world, 1);
+
+    expect(relativeError(-body.linearVelocity().y, GRAVITY_SIM * world.time)).toBeLessThan(
+      FREE_FALL_TOLERANCE,
+    );
+  });
+});
+
+describe('contacts', () => {
+  it('a box dropped on a static floor comes to rest on it', () => {
+    const world = createWorld();
+    world.addBox({
+      halfExtents: vec3(20, 1, 20),
+      position: vec3(0, -1, 0), // top face at y = 0
+      motion: 'static',
+    });
+    const box = world.addBox(smallBox(3));
+
+    stepFor(world, 1);
+
+    // Resting contacts settle within the penetration slop (0.01 cm), ADR 001.
+    const SETTLE_TOLERANCE = 2 * DEFAULT_PHYSICS_SETTINGS.penetrationSlop;
+    expect(Math.abs(box.position().y - 0.5)).toBeLessThan(SETTLE_TOLERANCE);
+    expect(Math.abs(box.linearVelocity().y)).toBeLessThan(0.1);
+  });
+});
+
+describe('determinism', () => {
+  it('gives bit-identical results in two fresh worlds', () => {
+    const run = () => {
+      const world = createWorld();
+      world.addBox({ halfExtents: vec3(20, 1, 20), position: vec3(0, -1, 0), motion: 'static' });
+      const box = world.addBox({
+        ...smallBox(4),
+        rotation: { x: 0.2, y: 0.1, z: 0.3, w: Math.sqrt(1 - 0.04 - 0.01 - 0.09) },
+      });
+      stepFor(world, 0.5);
+      return { p: box.position(), q: box.rotation(), v: box.linearVelocity() };
+    };
+
+    expect(run()).toEqual(run());
+  });
+});
+
+describe('body lifetime', () => {
+  it('removeBody removes and destroys the body', () => {
+    const world = createWorld();
+    const body = world.addBox(smallBox(0));
+    expect(world.system.GetNumBodies()).toBe(1);
+
+    world.removeBody(body);
+
+    expect(world.system.GetNumBodies()).toBe(0);
+    expect(world.bodyCount).toBe(0);
+    expect(body.isRemoved).toBe(true);
+    expect(() => body.position()).toThrow(/removed/);
+    expect(() => world.removeBody(body)).toThrow();
+  });
+
+  it('adding and removing bodies does not leak WASM memory', () => {
+    const jolt = getJolt();
+    const freeMemory = () => jolt.JoltInterface.prototype.sGetFreeMemory();
+    const world = createWorld();
+    const cycle = () => {
+      for (let i = 0; i < 100; i++) world.removeBody(world.addBox(smallBox(i)));
+      world.step();
+    };
+
+    cycle(); // warm up Jolt's internal pools
+    const before = freeMemory();
+    for (let i = 0; i < 5; i++) cycle();
+
+    // 500 leaked bodies would be ~500 KiB; allow a little allocator noise.
+    expect(before - freeMemory()).toBeLessThan(16 * 1024);
+  });
+
+  it('dispose frees the world and rejects further use', () => {
+    const world = new PhysicsWorld();
+    const body = world.addBox(smallBox(0));
+
+    world.dispose();
+    world.dispose(); // idempotent
+
+    expect(body.isRemoved).toBe(true);
+    expect(() => world.step()).toThrow(/dispose/);
+  });
+});

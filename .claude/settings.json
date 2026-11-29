@@ -1,0 +1,25 @@
+{
+  "extraKnownMarketplaces": {
+    "nimblepros": {
+      "source": {
+        "source": "github",
+        "repo": "NimblePros/claude-plugins"
+      }
+    },
+    "claude-plugins-official": {
+      "source": {
+        "source": "github",
+        "repo": "anthropics/claude-plugins-official"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "workflow@nimblepros": true,
+    "architecture@nimblepros": true,
+    "playwright-testing@nimblepros": true,
+    "superpowers@claude-plugins-official": true,
+    "typescript-lsp@claude-plugins-official": true,
+    "frontend-design@claude-plugins-official": true,
+    "playwright@claude-plugins-official": true
+  }
+}

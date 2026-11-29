@@ -1,0 +1,40 @@
+# StickPhysics
+
+A browser-based simulator for popsicle stick "bombs": sticks bent against each other, held in
+place by friction, that explode when released. See the GitHub issues for the roadmap; stories are
+labeled `story` and the tasks that implement them are their sub-issues.
+
+## Stack (planned; confirm against package.json once scaffolding lands)
+
+- TypeScript + Vite, rendering with Three.js
+- Physics engine chosen in the spike issue (see `docs/adr/`) — do not add a second engine
+- Vitest for unit/physics tests, Playwright for end-to-end tests
+- GitHub Actions CI, deployed to GitHub Pages
+
+## Commands
+
+- `npm run verify` — the single gate: typecheck, lint, format check, unit tests, build.
+  It must pass before any PR is opened. (Defined by the scaffolding issue; if it does not exist
+  yet, that issue is the first one to implement.)
+- `npm run dev` — local dev server
+- `npm run test:e2e` — Playwright tests
+
+## Working on issues
+
+- Use the `workflow:implement-feature` skill for every issue. Plans go in `docs/plans/`,
+  specs in `docs/specs/`, ADRs in `docs/adr/` (use `architecture:adr-writing`).
+- One issue per branch and PR. Branch names: `feat/<issue>-<slug>` or `fix/<issue>-<slug>`.
+  PR titles use Conventional Commits; PR bodies say `Closes #<issue>`.
+- **Out-of-scope work you discover gets a new GitHub issue** (labels `task` plus `physics`/`ui`
+  as appropriate, linked to the relevant story) — do not expand the current PR to cover it.
+- Respect dependencies noted in issues. If a prerequisite is not merged, stop and say so.
+
+## Project conventions
+
+- Real-world units (mm, kg/m³, GPa, N) live only in the stick definition / UI layer.
+  The simulation uses one documented internal unit scale; convert at the boundary.
+- Physics code must be runnable headless (no DOM, no Three.js) so Vitest can test it.
+  Rendering reads simulation state; it never owns it.
+- Fixed physics timestep, independent of frame rate. Tests step the world deterministically.
+- See the `stick-physics-domain` and `physics-testing` project skills before touching
+  simulation code or its tests.

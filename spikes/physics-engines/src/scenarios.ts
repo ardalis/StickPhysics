@@ -50,10 +50,10 @@ interface Ctx {
   cfg: RunConfig;
 }
 
-function makeWorld(cfg: RunConfig): Ctx {
+function makeWorld(cfg: RunConfig, gravity = true): Ctx {
   const u = new Units(cfg.scale);
   const world = cfg.engine.createWorld({
-    gravity: v3(0, -u.length(GRAVITY), 0),
+    gravity: v3(0, gravity ? -u.length(GRAVITY) : 0, 0),
     dt: cfg.dt,
     substeps: cfg.substeps,
     characteristicLength: u.length(0.01),
@@ -133,7 +133,9 @@ function addStick(ctx: Ctx, o: StickOptions): Stick {
     );
   }
   const k = EI / segLength;
-  // Critical damping of one joint between two segments: c = 2·sqrt(k·I_eff), I_eff = I/2.
+  // Joint damping c = ζ·2·sqrt(k·I_eff) with I_eff = half a segment's bend-axis inertia about
+  // its own center (scaled when bendInertiaScale ≠ 1). This ignores the parallel-axis term, so
+  // the true damping ratio of a joint mode is lower than ζ (roughly half). Fine for a spike.
   const c = 2 * o.dampingRatio * Math.sqrt((k * inertia.z) / 2);
   for (let i = 0; i + 1 < n; i++) {
     world.addHinge({
@@ -576,7 +578,7 @@ export interface JointResult {
  * no gravity, a constant force F on the free segment's center. Exact static angle is F·(ℓ/2)/k.
  */
 export function jointStiffness(cfg: RunConfig, force = 0.1, seconds = 1): JointResult {
-  const ctx = makeWorld({ ...cfg, segments: 9 });
+  const ctx = makeWorld({ ...cfg, segments: 9 }, false);
   const { u, world } = ctx;
   try {
     const n = 9;

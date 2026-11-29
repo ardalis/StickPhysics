@@ -25,8 +25,8 @@ Branch: `feat/5-physics-spike`
 
 ## Phase 1 — Experiment harness
 
-- [x] `spikes/physics-engines/package.json` with Rapier (`@dimforge/rapier3d-compat`, plus the
-      `-deterministic-compat` build), `jolt-physics`, and `cannon-es`
+- [x] `spikes/physics-engines/package.json` with Rapier (`@dimforge/rapier3d-compat`; the
+      `-deterministic-compat` build was dropped as unused), `jolt-physics`, and `cannon-es`
 - [x] Shared stick model (standard stick, birch) in SI, with one unit-scale object that converts
       length, mass, force, and torque into sim units
 - [x] Engine adapter interface: boxes, capsules, fixed/kinematic/dynamic bodies, hinge with an
@@ -73,16 +73,33 @@ Branch: `feat/5-physics-spike`
 
 ## Phase 4 — Independent review
 
-- [ ] Separate agent (fresh context) reviews the full diff against issue #5: correctness of the
+- [x] Separate agent (fresh context) reviews the full diff against issue #5: correctness of the
       experiments and physics, whether the ADR's claims match the measured numbers, missed
       requirements, security, performance, accessibility (n/a: no UI)
-- [ ] Address all significant findings (or record why not, below)
+- [x] Address all significant findings (or record why not, below)
 
 ## Phase 5 — Verification and PR
 
-- [ ] `npm run verify` passes
+- [x] `npm run verify` passes
 - [ ] Push branch, open PR `docs: choose Rapier ... (spike #5)` with `Closes #5`
 
 ## Review findings not addressed
 
-(filled in after review)
+The review found no bug that invalidated a reported deflection, energy, or friction number. Fixed:
+`npm run verify` failing on the generated `results.md` (now in `.prettierignore`). Rapier given a
+tuned configuration (32 iterations, contact frequency 10 kHz) in the joint, contact, bend, and pile
+tables, with the ADR reworded accordingly. ADR claims that overstated the evidence (energy ≤ 100%,
+residual KE, per-body cost, "Rapier about the same cost", inertia × 30/100) corrected to the
+regenerated results. Joint test now runs without gravity. Friction threshold now measured at
+0.9× and 1.1× capacity. Jolt body damping set to 0 for parity. Jolt adapter WASM temporaries
+destroyed. `results/results.md` committed. Plan and README drift fixed. Jolt's friction combine
+rule and the slop floor recorded.
+
+Not changed, by choice:
+
+- Joint damping still uses I_eff without the parallel-axis term. Documented in the ADR and in
+  the #8 comment as "true ζ ≈ half the nominal value". Changing it would not affect any static
+  result, and damping is tuned by behavior in #9.
+- Rapier's `AccelerationBased` motor with rescaled stiffness was not explored. Recorded in the
+  ADR. Rapier's contact failure under load is the deciding reason and is independent of the
+  motor model.

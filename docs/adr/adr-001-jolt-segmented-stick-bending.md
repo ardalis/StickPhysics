@@ -40,28 +40,33 @@ near that, and every engine showed it:
 
 **One joint in isolation** (static angle ÷ exact M/k; 1.00 = correct stiffness):
 
-| Engine                             | 960 Hz   | 3840 Hz  | 15360 Hz | 61440 Hz |
-| ---------------------------------- | -------- | -------- | -------- | -------- |
-| Rapier revolute motor (ForceBased) | 127.22   | 11.61    | 2.18     | 1.14     |
-| Jolt hinge motor spring            | 1.02     | 1.02     | 1.02     | 1.03     |
-| cannon-es explicit torque spring   | blows up | blows up | blows up | 1.02     |
+| Engine                                       | 960 Hz   | 3840 Hz  | 15360 Hz | 61440 Hz |
+| -------------------------------------------- | -------- | -------- | -------- | -------- |
+| Rapier revolute motor (ForceBased), defaults | 125.20   | 11.43    | 2.15     | 1.12     |
+| Rapier, 32 solver iterations                 | 4.37     | 1.39     | 1.04     | 1.00     |
+| Jolt hinge motor spring                      | 1.01     | 1.00     | 1.01     | 1.01     |
+| cannon-es explicit torque spring             | blows up | blows up | blows up | 1.00     |
 
-Rapier's position motor is 127× too soft at 960 Hz and only converges near 60 kHz. cannon-es
-has no joint springs, and explicit spring torques are only stable when h·ω < 2. Jolt's
-`StiffnessAndDamping` spring is implicit and exact for a single joint at any rate.
+Rapier's position motor converges by iteration: with its default 4 solver iterations it is 125×
+too soft at 960 Hz, and with 32 iterations it gets within 4% at 15 kHz (at ~4–6× the cost per
+step). cannon-es has no joint springs, and explicit spring torques are only stable when
+h·ω < 2. Jolt's `StiffnessAndDamping` spring is implicit and exact for a single joint at every
+rate tried.
 
 **Resting contact** (straight N = 9 stick on two 3 mm rollers, gravity only, 1 s):
 
-| Engine                   | m, kg                  | cm, kg                                      |
-| ------------------------ | ---------------------- | ------------------------------------------- |
-| Jolt (960 Hz / 15 kHz)   | sinks 0.002 / 0.100 mm | sinks 0.002 / 0.100 mm                      |
-| Rapier (960 Hz / 15 kHz) | **falls through**      | sinks 0.39 / 0.36 mm, then fails under load |
+| Engine (960 Hz / 15 kHz)              | m, kg                  | cm, kg                 |
+| ------------------------------------- | ---------------------- | ---------------------- |
+| Jolt                                  | sinks 0.002 / 0.100 mm | sinks 0.002 / 0.100 mm |
+| Rapier, defaults                      | **falls through**      | sinks 0.39 / 0.36 mm   |
+| Rapier, 32 iterations, contact 10 kHz | **falls through**      | sinks 0.41 / 0.11 mm   |
 
 At SI scale Rapier generated no contact pair at all between a mm-sized box and a small box or
 capsule, even with `lengthUnit` set. At cm scale contacts exist, but they are mass-normalized soft
-constraints (natural frequency ~30 Hz by default). On a 0.16 g segment that is a few N/m of
-contact stiffness, so a 10 N load pushes the stick through the rollers. Raising
-`contact_natural_frequency` to 10 kHz and solver iterations to 32 did not fix it.
+constraints (natural frequency 30 Hz by default). On a 0.16 g segment that is a few N/m of
+contact stiffness. Under the 10 N three-point load the stick went through the rollers in every
+Rapier run, including with `contact_natural_frequency` raised to 10 kHz and 32 solver iterations,
+at rates up to 61 kHz (table below).
 
 ## Problem Statement
 
@@ -85,8 +90,10 @@ energy without blowing up, at a cost a browser can afford?
      stick is ~25× stiffer across its width.
    - The hinge motor in `EMotorState_Position` with target angle 0, and
      `SpringSettings.mMode = ESpringMode_StiffnessAndDamping`,
-     `mStiffness = EI/ℓ`, `mDamping = ζ·2·√(k·I_eff)`, with `I_eff` half a segment's bend-axis
-     inertia. Use ζ ≈ 0.05 for normal play, higher (0.3–0.7) while settling.
+     `mStiffness = EI/ℓ`, `mDamping = ζ·2·√(k·I_eff)`, with `I_eff` half a segment's
+     (scaled) bend-axis inertia about its own center. Use ζ ≈ 0.05 for normal play, higher
+     (0.3–0.7) while settling. This formula ignores the parallel-axis term, so the joint mode's
+     true damping ratio is roughly half of ζ; tune ζ by behavior, not by the number.
    - Neighboring segments do not collide (`GroupFilterTable`, one group per stick, subgroup =
      segment index, collision disabled between i and i + 1).
    - **Bend-axis inertia × 10**: each segment's rotational inertia about the bending axis is
@@ -115,7 +122,9 @@ energy without blowing up, at a cost a browser can afford?
    `mLinearCastThreshold = 0.1` cm, `mManifoldTolerance = 0.001` cm,
    `mMaxPenetrationDistance = 0.2` cm. Per body: `mMaxLinearVelocity` ≥ 10,000 cm/s and
    `mMaxAngularVelocity` ≈ 1e4 rad/s (the defaults, 500 units/s and 47 rad/s, clip a released
-   stick). Sleeping is off for every measurement here; see Open Issues.
+   stick), and `mLinearDamping = mAngularDamping = 0` (Jolt defaults to 0.05/s). Friction is one
+   coefficient per body, combined by Jolt as the geometric mean √(μ₁μ₂); map the stick's
+   **static** μ to it. Sleeping is off for every measurement here; see Open Issues.
 
 ## Options Considered
 
@@ -123,12 +132,16 @@ energy without blowing up, at a cost a browser can afford?
 
 Revolute impulse joints whose position motor (`MotorModel.ForceBased`) acts as the spring.
 
-**Rejected because:** measured, not assumed. (a) The motor spring is far too soft at usable rates
-(127× at 960 Hz, 2.2× at 15 kHz; see Context). (b) Contacts between the light segments and
-small supports do not hold: at SI scale no contact pair forms at all, and at cm scale a 10 N
-three-point load pushed the stick through the rollers at every rate tried up to 61 kHz. No
-three-point-bend run was stable. Rapier's speed, determinism and API were not the problem. A
-stiffer joint model (multibody joints) has no motor in the JS API at 0.21.
+**Rejected because:** measured, not assumed. The deciding failure is (b). (a) With default
+settings the motor spring is far too soft at usable rates (125× at 960 Hz, 2.2× at 15 kHz). 32
+solver iterations fix that at 15 kHz, at ~6× the per-substep cost in a 180-body pile. (b)
+Contacts between the light segments and small supports do not hold. At SI scale no contact pair
+forms at all. At cm scale, a 10 N three-point load pushed the stick through the rollers in every
+run: default and tuned (32 iterations, contact frequency 10 kHz), up to 61 kHz. No Rapier
+three-point-bend run was stable. Rapier is cheaper per substep than Jolt with default settings
+(0.48 vs. 0.89 ms for 45 bodies), and its determinism and API were not the problem. A stiffer
+joint model (multibody joints) has no motor in the JS API at 0.21. The `AccelerationBased` motor
+model was not explored with rescaled stiffness.
 
 ### Option 2: Rapier FEM soft body
 
@@ -136,8 +149,8 @@ One corotational tetrahedral soft body per stick (`SoftBodyDesc.cuboid`, `SoftBo
 E = 12 GPa).
 
 **Rejected because:** with a 15 × 3 × 3 particle mesh (135 particles) the three-point bend
-blew up at both 960 Hz and 15 kHz. A 0.1 N load sagged it 100× more than theory at 960 Hz, and
-15 kHz cost 59 s of wall time per simulated second for one stick. It is also a brand-new API
+blew up at both 960 Hz and 15 kHz. In an exploratory run, a 0.1 N load sagged it ~100× more than
+theory at 960 Hz. 15 kHz cost 64 s of wall time per simulated second for one stick. It is also a brand-new API
 surface (0.21) with many tangle and tear options to tune.
 
 ### Option 3: cannon-es, segmented with explicit spring torques
@@ -148,9 +161,8 @@ torques itself every substep.
 **Rejected because:** explicit springs need h < 2/ω, so the stick only held together at
 61 kHz, and the three-point bend still failed at 15 and 61 kHz. Its friction is also unsuitable
 in principle: cannon-es caps each friction equation at μ·|g|·(reduced mass) rather than
-μ·(normal force) (`mug * reducedMass` in its narrowphase). A
-stick bomb is held by normal forces from bending that are ~1000× the stick's weight, so cannon
-friction would not hold one.
+μ·(normal force) (`mug * reducedMass` in its narrowphase). A stick bomb is held by normal forces
+from bending that are ~1000× the stick's weight, so cannon-es friction would not hold one.
 
 ### Option 4: Ammo.js (Bullet)
 
@@ -170,28 +182,32 @@ Measured against every criterion in the issue; results below.
 
 ## Rationale
 
-Jolt is the only candidate whose bending joints have the requested stiffness at any timestep and
-whose contacts hold a light stick under a large load. With bend inertia × 10 it reaches the beam
-theory target at 3840 Hz.
+Jolt is the only candidate whose bending joints have the requested stiffness at every timestep
+and whose contacts hold a light stick under a large load. With bend inertia × 10 it reaches the
+beam theory target at 3840 Hz.
 
 **Three-point bend** (span 100 mm, F = 10 N at mid-span, δ_theory = F·L³/(48·EI) = 2.604 mm,
-settled for 1.5 s, cm/kg):
+settled for 1.5 s, cm/kg, Jolt with 20 velocity iterations):
 
-| Config                            | 960 Hz   | 1920 Hz  | 3840 Hz   | 15360 Hz | 61440 Hz |
-| --------------------------------- | -------- | -------- | --------- | -------- | -------- |
-| Jolt N = 5                        | unstable | –        | −5.3%     | −6.0%    | −6.2%    |
-| Jolt N = 9                        | unstable | –        | unstable  | −3.0%    | −1.2%    |
-| Jolt N = 17                       | unstable | –        | unstable  | unstable | −1.4%    |
-| Jolt N = 5, bend inertia × 10     | −5.2%    | −5.2%    | −5.3%     | −6.1%    | –        |
-| Jolt N = 7, bend inertia × 10     | −3.0%    | −3.0%    | −3.0%     | −3.9%    | –        |
-| **Jolt N = 9, bend inertia × 10** | unstable | unstable | **−2.0%** | −3.0%    | –        |
-| Jolt N = 17, bend inertia × 10    | unstable | unstable | unstable  | −1.1%    | –        |
-| Rapier N = 9                      | unstable | –        | –         | unstable | unstable |
-| cannon-es N = 9                   | –        | –        | –         | unstable | unstable |
+| Config                                 | 960 Hz   | 1920 Hz  | 3840 Hz   | 15360 Hz | 61440 Hz |
+| -------------------------------------- | -------- | -------- | --------- | -------- | -------- |
+| Jolt N = 5                             | unstable | –        | −5.3%     | −6.0%    | −6.2%    |
+| Jolt N = 9                             | unstable | –        | unstable  | −2.9%    | −1.3%    |
+| Jolt N = 17                            | unstable | –        | unstable  | unstable | −1.4%    |
+| Jolt N = 5, bend inertia × 10          | −5.2%    | −5.2%    | −5.3%     | −6.1%    | –        |
+| Jolt N = 7, bend inertia × 10          | −3.0%    | −3.0%    | −3.0%     | −3.9%    | –        |
+| **Jolt N = 9, bend inertia × 10**      | unstable | unstable | **−2.0%** | −3.0%    | –        |
+| Jolt N = 9, bend inertia × 30 or × 100 | unstable | −2.0%    | −2.0%     | –        | –        |
+| Jolt N = 17, bend inertia × 10         | unstable | unstable | unstable  | −1.1%    | –        |
+| Rapier N = 9 (default or tuned)        | unstable | –        | –         | unstable | unstable |
+| cannon-es N = 9                        | –        | –        | –         | unstable | unstable |
 
-Residual kinetic energy after settling is ≤ 1e-10 of the stored work in every stable Jolt run,
-so a held stick truly comes to rest. Raising bend inertia beyond 10× (30×, 100×) did not lower
-the stable rate further for N = 9. The remaining limit comes from mass, not rotary inertia.
+Residual kinetic energy after settling is ≤ 1.2e-7 of the load's work in every stable Jolt run
+(≤ 1e-10 at the recommended settings), so a held stick truly comes to rest. Jolt failed abruptly:
+below a threshold rate a configuration blew up rather than getting less accurate. That is why the
+recommendation keeps a 2× margin above the lowest stable rate. Inertia × 30 or × 100 makes N = 9
+stable at 1920 Hz, but its release behavior was not measured. It is a lever for #17 and #21,
+not part of this decision.
 
 **Release** ("one bent stick held by three points that springs free when one is removed"): a
 kinematic roller presses mid-span down 5 mm between two rollers, holds, then the +x roller is
@@ -199,50 +215,63 @@ removed. Stored energy, theory 24·EI·δ²/L³ = 48.0 mJ:
 
 | Config                                           | Substep Hz | Stored (model Σ½kθ²) | Peak KE | Peak KE / stored | Peak speed | Peak spin |
 | ------------------------------------------------ | ---------- | -------------------- | ------- | ---------------- | ---------- | --------- |
-| Jolt N = 9                                       | 15360      | 48.4 mJ              | 51.3 mJ | 106%             | 8.2 m/s    | 171 rad/s |
-| Jolt N = 9, × 10, default 10 velocity iterations | 3840       | 45.4 mJ              | 53.3 mJ | **118%**         | 8.3 m/s    | 185 rad/s |
-| **Jolt N = 9, × 10 (recommended)**               | 3840       | 45.2 mJ              | 44.6 mJ | **98.6%**        | 7.6 m/s    | 147 rad/s |
-| Jolt N = 9, × 10                                 | 15360      | 48.8 mJ              | 47.4 mJ | 97.1%            | 7.8 m/s    | 156 rad/s |
-| Jolt N = 7, × 10                                 | 1920       | 45.6 mJ              | 32.8 mJ | 71.9%            | 6.5 m/s    | 153 rad/s |
-| Jolt N = 17, × 10                                | 15360      | 47.0 mJ              | 51.5 mJ | 110%             | 8.2 m/s    | 169 rad/s |
+| Jolt N = 9                                       | 15360      | 48.4 mJ              | 53.3 mJ | 110%             | 8.4 m/s    | 171 rad/s |
+| Jolt N = 9, × 10, default 10 velocity iterations | 3840       | 45.3 mJ              | 53.1 mJ | **117%**         | 8.3 m/s    | 186 rad/s |
+| **Jolt N = 9, × 10 (recommended)**               | 3840       | 45.2 mJ              | 45.3 mJ | **100.1%**       | 7.7 m/s    | 147 rad/s |
+| Jolt N = 9, × 10                                 | 15360      | 48.8 mJ              | 49.3 mJ | 101%             | 8.0 m/s    | 156 rad/s |
+| Jolt N = 7, × 10                                 | 1920       | 45.6 mJ              | 33.9 mJ | 74%              | 6.6 m/s    | 152 rad/s |
+| Jolt N = 17, × 10                                | 15360      | 47.0 mJ              | 54.5 mJ | 116%             | 8.4 m/s    | 169 rad/s |
 
-Every configuration held the bend stably and launched the stick. Inertia scaling does not
-distort the release: N = 9 × 10 at 3840 Hz and N = 9 × 1 at 15 kHz agree within ~7% on speed.
-The default Jolt solver _creates_ energy on release (118%); 20 velocity iterations fix that, and
-the stored energy is within 6% of beam theory. N = 7 at 1920 Hz loses ~28% of the energy, which
-is why it is only the large-scene fallback.
+Every configuration held the bend stably and launched the stick. The stored energy is within 6%
+of beam theory. Peak KE overshoots the stored elastic energy in several configurations, by up to
+17%. The overshoot comes from contact and constraint position correction while the stick is
+still touching the press and the remaining roller. Jolt's default 10 velocity iterations give
+117% at the recommended rate, and 20 iterations bring it to 100.1%. Tests that assert "peak KE ≤
+stored energy" (#9, #15) therefore need the recommended settings and a small, documented margin
+(e.g. ≤ 1.05×). Inertia scaling does not distort the release: N = 9 × 10 at 3840 Hz and at
+15 kHz agree within 4% on speed. N = 7 at 1920 Hz loses ~26% of the energy, which is why it is
+only a large-scene fallback.
 
-**Static friction** (μ = 0.4, recommended config unless noted, sleeping off):
+**Static friction** (μ = 0.4, recommended config, sleeping off). Friction capacity is
+μ·ΣN = 0.4 × (19.2 + 9.6 + 9.6) N = 15.4 N for the held 5 mm bend:
 
-| Test                                                           | Load                           | Result                                                                         |
-| -------------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------ |
-| Straight stick on a 15° incline (tan 15° = 0.27 < μ), N = 1, 9 | gravity                        | 0.000 mm creep in 5 s                                                          |
-| Held 5 mm bend, axial pull                                     | 7.7 N = 0.5 × μ·ΣN (ΣN = 38 N) | 0.017 mm elastic shift on load, then 0.000 mm in 5 s (also 0.000 mm over 10 s) |
-| Held 5 mm bend, axial pull                                     | 23 N = 1.5 × μ·ΣN              | slips out, as it should                                                        |
-| Same, N = 9 without inertia scaling, 15 kHz                    | 0.5× / 1.5×                    | 0.002 mm shift, held / slips                                                   |
+| Test                                                           | Load               | Result                                             |
+| -------------------------------------------------------------- | ------------------ | -------------------------------------------------- |
+| Straight stick on a 15° incline (tan 15° = 0.27 < μ), N = 1, 9 | gravity            | held; 0.000 mm creep in 5 s                        |
+| Held 5 mm bend, axial pull                                     | 7.7 N (0.5× μ·ΣN)  | held; 0.017 mm elastic shift, then 0.000 mm in 5 s |
+| Held 5 mm bend, axial pull                                     | 13.8 N (0.9× μ·ΣN) | held; 0.086 mm elastic shift, then 0.000 mm in 5 s |
+| Held 5 mm bend, axial pull                                     | 16.9 N (1.1× μ·ΣN) | slipped                                            |
+| Held 5 mm bend, axial pull                                     | 23.0 N (1.5× μ·ΣN) | slipped                                            |
+| Same, N = 9 without inertia scaling, 15 kHz                    | 0.5× / 0.9× / 1.1× | held (0.002 / 0.013 mm shift) / held / slipped     |
 
 The held-bend case is the stick-bomb condition: contact normal forces from bending (~19 N at the
-press, ~10 N at each support) are ~1300× the stick's weight, and friction scales with them.
+press, ~10 N at each support) are ~1300× the stick's weight, and friction scales with them. The
+slip threshold lands between 0.9× and 1.1× of the analytic capacity.
 
-**Time per step** (Jolt, N = 9 × 10 at 3840 Hz unless noted, crossed piles settling on the
-ground, single-threaded WASM in Node):
+**Time per step** (crossed piles settling on the ground, N = 9 × 10 at 3840 Hz unless noted,
+single-threaded WASM in Node; timings vary ±40% between runs on this laptop):
 
-| Sticks               | Bodies | Substep Hz | ms / substep | Wall ms / sim s | Real-time factor |
-| -------------------- | ------ | ---------- | ------------ | --------------- | ---------------- |
-| 1 (three-point bend) | 9      | 3840       | 0.12         | 452             | 2.2×             |
-| 5 (a basic bomb)     | 45     | 3840       | 0.56         | 2151            | 0.47×            |
-| 20                   | 180    | 3840       | 3.7          | 14272           | 0.07×            |
-| 40                   | 360    | 3840       | 7.1          | 27136           | 0.04×            |
-| 40 (N = 7)           | 280    | 1920       | 6.9          | 13340           | 0.08×            |
+| Engine                              | Sticks | Bodies | Substep Hz | ms / substep | Real-time factor |
+| ----------------------------------- | ------ | ------ | ---------- | ------------ | ---------------- |
+| Jolt (1 stick, three-point bend)    | 1      | 9      | 3840       | 0.15         | 1.8×             |
+| Jolt                                | 5      | 45     | 3840       | 0.89         | 0.29×            |
+| Jolt                                | 20     | 180    | 3840       | 4.8          | 0.05×            |
+| Jolt                                | 40     | 360    | 3840       | 10.8         | 0.02×            |
+| Jolt, N = 7                         | 40     | 280    | 1920       | 9.5          | 0.06×            |
+| Jolt, 10 velocity iterations        | 20     | 180    | 3840       | 4.2          | 0.06×            |
+| Rapier, defaults (contacts invalid) | 5      | 45     | 3840       | 0.48         | 0.54×            |
+| Rapier, defaults (contacts invalid) | 20     | 180    | 3840       | 2.5          | 0.10×            |
+| Rapier, 32 iterations               | 20     | 180    | 3840       | 14.4         | 0.02×            |
 
-A spot check of Rapier on the same piles measured about the same per-body cost (0.68 ms vs.
-0.83 ms per substep for 90 bodies), so the cost comes from the required substep rate, not from
-the choice of engine.
+At default settings, Rapier is about 2× cheaper per substep than Jolt. Once Rapier is tuned far
+enough to get its joints stiff (32 iterations), it is about 3× more expensive. Either way, most
+of the cost comes from the substep rate that real birch stiffness demands, not from the engine.
 
-**Determinism.** Running the release scenario twice in fresh worlds gave bit-identical final states in all six configurations. Jolt documents cross-platform determinism only for builds with
-`CROSS_PLATFORM_DETERMINISTIC`; the npm package is not advertised as built that way. So
-"same build, same inputs, same results" is the guarantee to rely on for replays and shared
-configurations. Replays should record inputs (configuration + user actions + step count), not
+**Determinism.** Running the release scenario twice in fresh worlds gave bit-identical final
+states in all six configurations. Jolt documents cross-platform determinism only for builds with
+`CROSS_PLATFORM_DETERMINISTIC`, and the npm package is not advertised as built that way. So the
+guarantee to rely on for replays and shared configurations is "same build, same inputs, same
+results". Replays should record inputs (configuration, user actions, step count) rather than
 assume bit-identical results across browsers.
 
 **Bundle size** (from `node_modules`):
@@ -264,19 +293,21 @@ reused or `Jolt.destroy`ed, so `src/sim` should wrap it (see Consequences).
 ### Positive
 
 - Deflection within 2% of Euler–Bernoulli theory for the default stick, well inside the
-  10–15% tolerance in the `physics-testing` skill, with room to spare for jumbo/mini presets.
+  10–15% tolerance in the `physics-testing` skill. Only the standard preset was measured;
+  jumbo and mini are tracked in [#21](https://github.com/ardalis/StickPhysics/issues/21) (the
+  mini stick's joints are ~2.3× higher in frequency and may need different N or substeps).
 - Spring stiffness maps directly from material data (k = EI/ℓ in N·m/rad), with no
   timestep-dependent fudge factors. #8's mapping is one formula.
 - Static friction holds a bent stick under large normal forces with no measurable creep, and
-  slips when the load exceeds μ·N, which is what #13 and #15 need.
+  it slips between 0.9× and 1.1× of the analytic capacity μ·ΣN, which is what #13 and #15 need.
 - One fixed-step loop works the same in Vitest and in the browser; runs are bit-identical
   within a build.
 
 ### Negative
 
-- **The physics is expensive.** 3840 substeps per simulated second at ~8–10 µs per body per
-  substep (Jolt and Rapier cost about the same) means a 5-stick bomb runs at about
-  0.47× real time and 40 sticks at 0.04×. Mitigations: run physics in a Web Worker
+- **The physics is expensive.** 3840 substeps per simulated second at ~20–30 µs per body per
+  substep in contact-heavy piles means a 5-stick bomb runs at about 0.3× real time and 40
+  sticks at about 0.02× (single-threaded, Node). Mitigations: run physics in a Web Worker
   (#17), show explosions in slow motion (#11; 0.1× is the natural way to watch one anyway),
   let "settle" run faster than real time without rendering every step, use N = 7 at 1920 Hz
   for large scenes, and keep the 60 fps / 50-stick target in #17 as a stretch goal.
@@ -284,16 +315,17 @@ reused or `Jolt.destroy`ed, so `src/sim` should wrap it (see Consequences).
   stick's moment of inertia about its width axis, so free-flight spin after release is
   slightly slower than real. It must be documented in the stick definition and kept out of the
   mass, the energy formulas and the friction.
-- **Energy accounting needs the tuned solver.** With Jolt's default 10 velocity iterations, a
-  released stick's peak kinetic energy exceeded the stored elastic energy by ~15–20%. 20
-  iterations bring it to ≤ 100%. Tests for "peak KE ≤ stored energy" (#9, #15) must use the
-  recommended settings.
+- **Energy accounting needs the tuned solver and a margin.** With Jolt's default 10 velocity
+  iterations, a released stick's peak kinetic energy exceeded the stored elastic energy by 17%.
+  With 20 iterations the recommended config gives 100.1%, but other configs still overshoot
+  by up to 16%. Tests for "peak KE ≤ stored energy" (#9, #15) must use the recommended settings
+  and a documented margin.
 - **Segment count is capped by the timestep.** N = 17 needs 15 kHz even with inertia scaling,
   so smoothness has to come from rendering, not from more segments.
 - **Low-level WASM API.** Memory must be managed by hand (reuse temporaries, `Jolt.destroy`),
   and `Step(dt, n)` with large n stalls the job system. The `src/sim` wrapper owns this.
-- **Contacts sit in the penetration slop.** At 15 kHz a resting stick settles 0.1 mm (= the
-  slop) into its support. This is invisible at stick scale but sets a floor for contact-based
+- **Contacts sit in the penetration slop.** At 15 kHz a resting stick settles 0.1 mm (the
+  0.01 cm slop) into its support. This is invisible at stick scale but sets a floor for contact-based
   measurements.
 
 ## Open Issues

@@ -33,11 +33,21 @@ const rapier = rapierEngine({
   load: async () => (await import('@dimforge/rapier3d-compat')).default,
 });
 // Recommended Jolt settings: 20 velocity iterations (default 10). See the release table.
+// Rapier with the heaviest tuning tried: 32 solver iterations (default 4) and contact
+// natural frequency 10 kHz (default 30 Hz).
+const rapierTuned = rapierEngine({
+  id: 'rapier-tuned',
+  packageName: '@dimforge/rapier3d-compat',
+  load: async () => (await import('@dimforge/rapier3d-compat')).default,
+  solverIterations: 32,
+  contactNaturalFrequency: 1e4,
+});
 const jolt = joltEngine({ velocitySteps: 20 });
 const joltDefaults = joltEngine();
 const cannon = cannonEngine();
 await Promise.all([
   rapier.init(),
+  rapierTuned.init(),
   jolt.init(),
   joltDefaults.init(),
   cannon.init(),
@@ -62,6 +72,13 @@ function cfg(
   extra: Partial<RunConfig> = {},
 ): RunConfig {
   return { engine, scale: SCALES.cmKg, dt: FRAME, substeps, segments, ...extra };
+}
+
+function engineLabel(engine: Engine): string {
+  if (engine === jolt) return 'Jolt';
+  if (engine === joltDefaults) return 'Jolt, 10 velocity iterations';
+  if (engine === rapierTuned) return 'Rapier, 32 iterations';
+  return engine === rapier ? 'Rapier' : engine.id;
 }
 
 function table(header: string[], rows: string[][]) {
@@ -95,6 +112,7 @@ log();
   const rows: string[][] = [];
   for (const [name, engine, extra] of [
     ['Rapier (revolute motor, ForceBased)', rapier, {}],
+    ['Rapier, 32 iterations, contact 10 kHz', rapierTuned, {}],
     ['Jolt (hinge motor spring)', jolt, {}],
     ['Jolt, bend inertia × 10', jolt, { bendInertiaScale: 10 }],
     ['cannon-es (explicit torque spring)', cannon, {}],
@@ -118,6 +136,7 @@ log();
   for (const [label, engine, extra] of [
     ['Jolt', jolt, { bendInertiaScale: 10 }],
     ['Rapier', rapier, {}],
+    ['Rapier, 32 iterations, contact 10 kHz', rapierTuned, {}],
   ] as const) {
     for (const scale of [SCALES.si, SCALES.cmKg] as UnitScale[]) {
       for (const s of quick ? [16] : [4, 64]) {
@@ -162,9 +181,16 @@ log();
   for (const n of quick ? [9] : [5, 7, 9, 17])
     for (const s of quick ? [16] : [4, 8, 16, 64])
       add('Jolt, bend inertia × 10', cfg(jolt, s, n, { bendInertiaScale: 10 }));
+  if (!quick) {
+    for (const scale of [30, 100])
+      for (const s of [4, 8, 16])
+        add(`Jolt, bend inertia × ${scale}`, cfg(jolt, s, 9, { bendInertiaScale: scale }));
+  }
   for (const scale of [SCALES.si, SCALES.cmG] as UnitScale[])
     add('Jolt', cfg(jolt, 64, 9, { scale }));
   for (const s of quick ? [64] : [4, 64, 256]) add('Rapier', cfg(rapier, s, 9));
+  for (const s of quick ? [64] : [4, 64, 256])
+    add('Rapier, 32 iterations, contact 10 kHz', cfg(rapierTuned, s, 9));
   for (const s of quick ? [64] : [64, 256]) add('cannon-es', cfg(cannon, s, 9));
   table(
     [
@@ -306,7 +332,7 @@ log();
   ];
   if (!quick) held.push(['Jolt N=9', cfg(jolt, 64, 9)]);
   for (const [label, c] of held) {
-    for (const fraction of [0.5, 1.5]) {
+    for (const fraction of [0.5, 0.9, 1.1, 1.5]) {
       const r = heldBendCreep(c, fraction, window);
       rows.push([
         label,
@@ -339,21 +365,27 @@ log();
 log('## 5. Time per step: many sticks');
 log();
 log('Sticks in crossed layers of 5, dropped onto the ground and left to settle (1 s measured');
-log('after 0.2 s warm-up). Jolt, bend inertia × 10, single-threaded WASM in Node.');
+log('after 0.2 s warm-up). Bend inertia × 10, single-threaded WASM in Node. Rapier rows are');
+log('cost only: its contacts do not hold these sticks (section 1b), so its piles are not valid.');
 log();
 {
   const rows: string[][] = [];
-  const cases: [number, number, number][] = quick
-    ? [[10, 9, 16]]
+  const cases: [Engine, number, number, number][] = quick
+    ? [[jolt, 10, 9, 16]]
     : [
-        [5, 9, 16],
-        [20, 9, 16],
-        [40, 9, 16],
-        [40, 7, 8],
+        [jolt, 5, 9, 16],
+        [jolt, 20, 9, 16],
+        [jolt, 40, 9, 16],
+        [jolt, 40, 7, 8],
+        [joltDefaults, 20, 9, 16],
+        [rapier, 5, 9, 16],
+        [rapier, 20, 9, 16],
+        [rapierTuned, 20, 9, 16],
       ];
-  for (const [sticks, n, s] of cases) {
-    const r = pile(cfg(jolt, s, n, { bendInertiaScale: 10 }), sticks, quick ? 0.25 : 1);
+  for (const [engine, sticks, n, s] of cases) {
+    const r = pile(cfg(engine, s, n, { bendInertiaScale: 10 }), sticks, quick ? 0.25 : 1);
     rows.push([
+      engineLabel(engine),
       String(sticks),
       String(n),
       String(r.bodies),
@@ -366,6 +398,7 @@ log();
   }
   table(
     [
+      'Engine',
       'Sticks',
       'N',
       'Bodies',

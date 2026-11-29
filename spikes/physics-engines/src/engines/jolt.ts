@@ -76,7 +76,9 @@ class JoltWorld implements PhysicsWorld {
     J.destroy(settings);
     this.system = this.jolt.GetPhysicsSystem();
     this.bi = this.system.GetBodyInterface();
-    this.system.SetGravity(new J.Vec3(spec.gravity.x, spec.gravity.y, spec.gravity.z));
+    const gravity = new J.Vec3(spec.gravity.x, spec.gravity.y, spec.gravity.z);
+    this.system.SetGravity(gravity);
+    J.destroy(gravity);
 
     // Jolt's defaults assume 1 unit = 1 m and objects ~1 m. Scale the length tolerances to
     // the stick (characteristicLength = 1 cm in sim units), and never sleep.
@@ -99,20 +101,40 @@ class JoltWorld implements PhysicsWorld {
     for (let i = 0; i + 1 < MAX_CHAIN_LENGTH; i++) this.groupFilter.DisableCollision(i, i + 1);
   }
 
+  /**
+   * Jolt's WebIDL binding copies value types (Vec3, RVec3, Quat) passed to constructors and
+   * setters, so each `new` here is WASM heap memory that must be destroyed afterwards.
+   */
+  private temps<T>(make: (keep: <V>(v: V) => V) => T): T {
+    const made: unknown[] = [];
+    try {
+      return make((v) => {
+        made.push(v);
+        return v;
+      });
+    } finally {
+      for (const v of made) this.J.destroy(v);
+    }
+  }
+
   addBody(spec: BodySpec): number {
+    return this.temps((t) => this.addBodyWith(spec, t));
+  }
+
+  private addBodyWith(spec: BodySpec, t: <V>(v: V) => V): number {
     const J = this.J;
     let shape;
     if (spec.shape.type === 'box') {
       const h = spec.shape.halfExtents;
       // Convex radius must stay well under the 1 mm half-thickness.
       const radius = Math.min(h.x, h.y, h.z) * 0.1;
-      shape = new J.BoxShape(new J.Vec3(h.x, h.y, h.z), radius);
+      shape = new J.BoxShape(t(new J.Vec3(h.x, h.y, h.z)), radius);
     } else {
       // Jolt capsules lie along local y; wrap in a rotation so the axis is local z.
       const capsule = new J.CapsuleShapeSettings(spec.shape.halfLength, spec.shape.radius);
       const rotated = new J.RotatedTranslatedShapeSettings(
-        new J.Vec3(0, 0, 0),
-        new J.Quat(Math.SQRT1_2, 0, 0, Math.SQRT1_2),
+        t(new J.Vec3(0, 0, 0)),
+        t(new J.Quat(Math.SQRT1_2, 0, 0, Math.SQRT1_2)),
         capsule,
       );
       shape = rotated.Create().Get();
@@ -127,8 +149,8 @@ class JoltWorld implements PhysicsWorld {
     const q = spec.rotation ?? { x: 0, y: 0, z: 0, w: 1 };
     const cs = new J.BodyCreationSettings(
       shape,
-      new J.RVec3(spec.position.x, spec.position.y, spec.position.z),
-      new J.Quat(q.x, q.y, q.z, q.w),
+      t(new J.RVec3(spec.position.x, spec.position.y, spec.position.z)),
+      t(new J.Quat(q.x, q.y, q.z, q.w)),
       motion,
       layer,
     );
@@ -138,12 +160,14 @@ class JoltWorld implements PhysicsWorld {
     // Defaults clamp to 500 units/s and 47 rad/s, too low for a released stick in cm units.
     cs.mMaxLinearVelocity = this.spec.maxSpeed;
     cs.mMaxAngularVelocity = 1e4;
+    // Jolt defaults to 0.05/s linear and angular body damping; Rapier and cannon-es use 0 here.
+    cs.mLinearDamping = 0;
+    cs.mAngularDamping = 0;
     if (spec.kind === 'dynamic' && spec.mass !== undefined) {
       if (spec.inertia) {
         cs.mOverrideMassProperties = J.EOverrideMassProperties_MassAndInertiaProvided;
-        const diag = new J.Vec3(spec.inertia.x, spec.inertia.y, spec.inertia.z);
+        const diag = t(new J.Vec3(spec.inertia.x, spec.inertia.y, spec.inertia.z));
         cs.mMassPropertiesOverride.mInertia = J.Mat44.prototype.sScaleVec3(diag);
-        J.destroy(diag);
       } else {
         cs.mOverrideMassProperties = J.EOverrideMassProperties_CalculateInertia;
       }
@@ -162,16 +186,20 @@ class JoltWorld implements PhysicsWorld {
   }
 
   addHinge(spec: HingeSpec): void {
+    this.temps((t) => this.addHingeWith(spec, t));
+  }
+
+  private addHingeWith(spec: HingeSpec, t: <V>(v: V) => V): void {
     const J = this.J;
     const a = this.get(spec.a);
     const b = this.get(spec.b);
     const s = new J.HingeConstraintSettings();
     s.mSpace = J.EConstraintSpace_LocalToBodyCOM;
-    s.mPoint1 = new J.RVec3(spec.anchorA.x, spec.anchorA.y, spec.anchorA.z);
-    s.mPoint2 = new J.RVec3(spec.anchorB.x, spec.anchorB.y, spec.anchorB.z);
-    const axis = new J.Vec3(spec.axis.x, spec.axis.y, spec.axis.z);
+    s.mPoint1 = t(new J.RVec3(spec.anchorA.x, spec.anchorA.y, spec.anchorA.z));
+    s.mPoint2 = t(new J.RVec3(spec.anchorB.x, spec.anchorB.y, spec.anchorB.z));
+    const axis = t(new J.Vec3(spec.axis.x, spec.axis.y, spec.axis.z));
     // Any axis perpendicular to the hinge axis works as the normal (zero-angle reference).
-    const normal = Math.abs(spec.axis.x) < 0.9 ? new J.Vec3(1, 0, 0) : new J.Vec3(0, 1, 0);
+    const normal = t(Math.abs(spec.axis.x) < 0.9 ? new J.Vec3(1, 0, 0) : new J.Vec3(0, 1, 0));
     s.mHingeAxis1 = axis;
     s.mHingeAxis2 = axis;
     s.mNormalAxis1 = normal;
@@ -198,6 +226,7 @@ class JoltWorld implements PhysicsWorld {
   removeBody(body: number): void {
     const id = this.get(body).GetID();
     this.bi.RemoveBody(id);
+    this.bi.DestroyBody(id);
     this.forces.delete(body);
   }
 
@@ -247,6 +276,8 @@ class JoltWorld implements PhysicsWorld {
     return { x: v.GetX(), y: v.GetY(), z: v.GetZ() };
   }
   dispose(): void {
+    this.J.destroy(this.tmpForce);
+    this.J.destroy(this.tmpPos);
     this.J.destroy(this.jolt);
   }
 

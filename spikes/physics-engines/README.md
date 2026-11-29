@@ -14,7 +14,7 @@ Requires Node 22.18+ (it runs the TypeScript directly with Node's type stripping
 cd spikes/physics-engines
 npm ci
 npm run start:quick   # ~20 s, reduced matrix, writes results/results-quick.md
-npm start             # full matrix (several minutes), writes results/results.md
+npm start             # full matrix (~30 min), writes results/results.md
 npm run typecheck     # uses the root TypeScript install
 ```
 

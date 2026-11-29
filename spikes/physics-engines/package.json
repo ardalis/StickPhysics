@@ -1,0 +1,19 @@
+{
+  "name": "stick-physics-engine-spike",
+  "private": true,
+  "description": "Throwaway headless experiments for issue #5 (physics engine and bending model). Not part of the app build.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node src/run.ts",
+    "start:quick": "node src/run.ts --quick",
+    "typecheck": "node ../../node_modules/typescript/bin/tsc -p ."
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "cannon-es": "0.20.0",
+    "jolt-physics": "1.1.2"
+  }
+}

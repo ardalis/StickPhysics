@@ -9,8 +9,9 @@ Live site (after the first deploy from `main`): <https://ardalis.github.io/Stick
 
 - [Vite](https://vite.dev/) + TypeScript (strict), no UI framework
 - [Three.js](https://threejs.org/) for rendering
-- Physics engine: not added yet. It is chosen in the spike
-  ([#5](https://github.com/ardalis/StickPhysics/issues/5)) and recorded in `docs/adr/`.
+- Physics engine: [Jolt Physics](https://github.com/jrouwe/JoltPhysics.js) (`jolt-physics`,
+  WASM), chosen in [ADR 001](docs/adr/adr-001-jolt-segmented-stick-bending.md). It is added
+  to the app in [#19](https://github.com/ardalis/StickPhysics/issues/19).
 - [Vitest](https://vitest.dev/) for unit and physics tests, [Playwright](https://playwright.dev/)
   for end-to-end tests
 - ESLint (flat config) and Prettier
@@ -61,6 +62,7 @@ e2e/              Playwright end-to-end tests
 docs/
   plans/          Implementation plans, one per issue
   adr/            Architecture decision records
+spikes/           Throwaway experiments with their own package.json; not part of the app build
 .github/workflows CI (verify + e2e) and GitHub Pages deployment
 ```
 

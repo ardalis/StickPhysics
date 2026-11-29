@@ -18,6 +18,11 @@ export default tseslint.config(
     languageOptions: { globals: globals.node },
   },
   {
+    // Throwaway engine experiments (issue #5). Run by Node directly; not part of the app build.
+    files: ['spikes/**/*.ts'],
+    languageOptions: { globals: globals.node },
+  },
+  {
     // The simulation must stay headless so Vitest can run it without a DOM or renderer.
     // Rendering reads simulation state; the simulation never imports rendering code.
     // No browser globals here; tsconfig.sim.json also type-checks this folder without DOM types.

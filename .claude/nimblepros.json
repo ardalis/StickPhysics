@@ -1,0 +1,5 @@
+{
+  "plansDir": "docs/plans",
+  "specsDir": "docs/specs",
+  "verifyCommand": "npm run verify"
+}

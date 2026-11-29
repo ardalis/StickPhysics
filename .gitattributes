@@ -1,0 +1,14 @@
+# Normalize all text files to LF in the repo and in working trees (the dev machine runs Windows).
+* text=auto eol=lf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.glb binary
+*.wasm binary
+*.woff binary
+*.woff2 binary

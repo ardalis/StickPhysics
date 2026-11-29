@@ -81,7 +81,7 @@ Branch: `feat/5-physics-spike`
 ## Phase 5 — Verification and PR
 
 - [x] `npm run verify` passes
-- [ ] Push branch, open PR `docs: choose Rapier ... (spike #5)` with `Closes #5`
+- [x] Push branch, open PR (#22) with `Closes #5`
 
 ## Review findings not addressed
 

@@ -1,0 +1,373 @@
+/**
+ * A headless Jolt physics world with the settings and fixed-substep loop from ADR 001 §4.
+ *
+ * All values are in sim units (1 cm, kg, s; see `units.ts`). The world owns its Jolt objects:
+ * call {@link PhysicsWorld.dispose} when done, or the WASM memory leaks.
+ *
+ * Seams for later issues:
+ * - #9 (segmented stick) builds its own `BodyCreationSettings` (inertia override, collision
+ *   group), runs {@link applyBodyDefaults} on them and calls {@link PhysicsWorld.addBodyFromSettings};
+ *   constraints go through {@link PhysicsWorld.system}.
+ * - #7 (physics loop) calls {@link PhysicsWorld.step} once per fixed frame and renders from
+ *   {@link SimBody} reads. Per-substep forces go in {@link PhysicsWorld.onBeforeSubstep}, since Jolt
+ *   clears applied forces after every `Step`.
+ */
+import { getJolt, type JoltModule } from './jolt';
+import { readQuat, readVec3, withTemps } from './jolt-memory';
+import { IDENTITY_QUAT, vec3, type Quat, type Vec3 } from './math';
+import { GRAVITY_SIM } from './units';
+
+type JoltInterface = InstanceType<JoltModule['JoltInterface']>;
+type JoltPhysicsSystem = InstanceType<JoltModule['PhysicsSystem']>;
+type JoltBodyInterface = InstanceType<JoltModule['BodyInterface']>;
+type JoltBody = InstanceType<JoltModule['Body']>;
+type JoltBodyCreationSettings = InstanceType<JoltModule['BodyCreationSettings']>;
+
+/** Fixed frame length, s. */
+export const FRAME_DT = 1 / 240;
+/** Substeps per frame; each one is a separate `JoltInterface.Step(FRAME_DT / SUBSTEPS, 1)`. */
+export const SUBSTEPS = 16;
+
+/** Object layer for static bodies (they never collide with each other). */
+export const OBJECT_LAYER_STATIC = 0;
+/** Object layer for dynamic and kinematic bodies. */
+export const OBJECT_LAYER_MOVING = 1;
+
+/** Jolt physics settings that differ from its defaults (ADR 001 §4). Lengths in cm. */
+export interface PhysicsSettings {
+  readonly numVelocitySteps: number;
+  readonly numPositionSteps: number;
+  readonly penetrationSlop: number;
+  readonly speculativeContactDistance: number;
+  readonly linearCastThreshold: number;
+  readonly manifoldTolerance: number;
+  readonly maxPenetrationDistance: number;
+}
+
+export const DEFAULT_PHYSICS_SETTINGS: PhysicsSettings = Object.freeze({
+  numVelocitySteps: 20, // Jolt default 10; 20 brings release energy to ~100% of stored
+  numPositionSteps: 2,
+  penetrationSlop: 0.01, // 0.1 mm
+  speculativeContactDistance: 0.1, // 1 mm
+  linearCastThreshold: 0.1,
+  manifoldTolerance: 0.001,
+  maxPenetrationDistance: 0.2,
+});
+
+/**
+ * Per-body settings that differ from Jolt's defaults (ADR 001 §4). Jolt's defaults (500 cm/s,
+ * 47 rad/s) clip a released stick, and its 0.05/s damping would drain stored energy.
+ */
+export const BODY_DEFAULTS = Object.freeze({
+  maxLinearVelocity: 1e4, // cm/s
+  maxAngularVelocity: 1e4, // rad/s
+  linearDamping: 0,
+  angularDamping: 0,
+  allowSleeping: false, // sleeping is decided in #13
+});
+
+export interface WorldOptions {
+  /** Gravity in sim units; defaults to 981 cm/s² down the -y axis. */
+  readonly gravity?: Vec3;
+  /** Fixed frame length, s; defaults to {@link FRAME_DT}. */
+  readonly frameDt?: number;
+  /** Substeps per frame; defaults to {@link SUBSTEPS}. */
+  readonly substeps?: number;
+  /** Overrides for {@link DEFAULT_PHYSICS_SETTINGS}, e.g. for experiments. */
+  readonly physicsSettings?: Partial<PhysicsSettings>;
+}
+
+export type MotionKind = 'static' | 'kinematic' | 'dynamic';
+
+interface BoxSpecBase {
+  readonly halfExtents: Vec3;
+  readonly position: Vec3;
+  readonly rotation?: Quat;
+  /** Jolt combines two bodies' friction as √(μ₁μ₂). Defaults to Jolt's 0.2. */
+  readonly friction?: number;
+  readonly restitution?: number;
+  /** Defaults to 10% of the smallest half extent (ADR 001 §2). */
+  readonly convexRadius?: number;
+}
+
+/**
+ * A box body. Dynamic boxes must give their mass: Jolt's default density (1000) would be read
+ * as 1000 kg/cm³ in sim units, making a body 10⁶× too heavy.
+ */
+export type BoxSpec = BoxSpecBase &
+  (
+    | { readonly motion: 'dynamic'; /** kg */ readonly mass: number }
+    | { readonly motion: 'static' | 'kinematic'; readonly mass?: never }
+  );
+
+/** Copies the ADR 001 per-body defaults onto body creation settings. */
+export function applyBodyDefaults(settings: JoltBodyCreationSettings): void {
+  settings.mMaxLinearVelocity = BODY_DEFAULTS.maxLinearVelocity;
+  settings.mMaxAngularVelocity = BODY_DEFAULTS.maxAngularVelocity;
+  settings.mLinearDamping = BODY_DEFAULTS.linearDamping;
+  settings.mAngularDamping = BODY_DEFAULTS.angularDamping;
+  settings.mAllowSleeping = BODY_DEFAULTS.allowSleeping;
+}
+
+/** A body in a {@link PhysicsWorld}. Reads return plain copies in sim units. */
+export class SimBody {
+  private removed = false;
+
+  /** @internal Created by {@link PhysicsWorld}. */
+  constructor(private readonly joltBody: JoltBody) {}
+
+  /** The underlying Jolt body, for code that needs the full Jolt API (e.g. constraints). */
+  get jolt(): JoltBody {
+    if (this.removed) throw new Error('SimBody: body was removed from its world.');
+    return this.joltBody;
+  }
+
+  get isRemoved(): boolean {
+    return this.removed;
+  }
+
+  position(): Vec3 {
+    return readVec3(this.jolt.GetPosition());
+  }
+
+  rotation(): Quat {
+    return readQuat(this.jolt.GetRotation());
+  }
+
+  linearVelocity(): Vec3 {
+    return readVec3(this.jolt.GetLinearVelocity());
+  }
+
+  angularVelocity(): Vec3 {
+    return readVec3(this.jolt.GetAngularVelocity());
+  }
+
+  /** @internal */
+  markRemoved(): void {
+    this.removed = true;
+  }
+}
+
+type SubstepListener = (substepDt: number) => void;
+
+export class PhysicsWorld {
+  readonly jolt: JoltModule;
+  /** Jolt's physics system, for constraints and settings this wrapper does not cover. */
+  readonly system: JoltPhysicsSystem;
+  readonly bodyInterface: JoltBodyInterface;
+  readonly frameDt: number;
+  readonly substeps: number;
+  readonly substepDt: number;
+
+  private readonly joltInterface: JoltInterface;
+  private readonly bodies = new Set<SimBody>();
+  private readonly substepListeners = new Set<SubstepListener>();
+  private frames = 0;
+  private disposed = false;
+
+  /** Creates a world using the module from `loadJolt()`. */
+  constructor(options: WorldOptions = {}, jolt: JoltModule = getJolt()) {
+    const frameDt = options.frameDt ?? FRAME_DT;
+    const substeps = options.substeps ?? SUBSTEPS;
+    if (!(frameDt > 0) || !Number.isFinite(frameDt)) {
+      throw new RangeError(`frameDt must be a positive number, got ${frameDt}`);
+    }
+    if (!Number.isInteger(substeps) || substeps < 1) {
+      throw new RangeError(`substeps must be a positive integer, got ${substeps}`);
+    }
+    this.jolt = jolt;
+    this.frameDt = frameDt;
+    this.substeps = substeps;
+    this.substepDt = frameDt / substeps;
+
+    this.joltInterface = createJoltInterface(jolt);
+    this.system = this.joltInterface.GetPhysicsSystem();
+    this.bodyInterface = this.system.GetBodyInterface();
+
+    withTemps(jolt, (t) => {
+      this.system.SetGravity(t.vec3(options.gravity ?? vec3(0, -GRAVITY_SIM, 0)));
+    });
+
+    const s = { ...DEFAULT_PHYSICS_SETTINGS, ...options.physicsSettings };
+    // GetPhysicsSettings returns a view of Jolt's settings; SetPhysicsSettings copies it back.
+    const ps = this.system.GetPhysicsSettings();
+    ps.mNumVelocitySteps = s.numVelocitySteps;
+    ps.mNumPositionSteps = s.numPositionSteps;
+    ps.mPenetrationSlop = s.penetrationSlop;
+    ps.mSpeculativeContactDistance = s.speculativeContactDistance;
+    ps.mLinearCastThreshold = s.linearCastThreshold;
+    ps.mManifoldTolerance = s.manifoldTolerance;
+    ps.mMaxPenetrationDistance = s.maxPenetrationDistance;
+    ps.mAllowSleeping = BODY_DEFAULTS.allowSleeping;
+    this.system.SetPhysicsSettings(ps);
+  }
+
+  /** Simulated time, s. Exactly `frameCount * frameDt`, so it does not drift. */
+  get time(): number {
+    return this.frames * this.frameDt;
+  }
+
+  /** Number of completed {@link step} calls. */
+  get frameCount(): number {
+    return this.frames;
+  }
+
+  get bodyCount(): number {
+    return this.bodies.size;
+  }
+
+  /**
+   * Advances the world by one fixed frame, as `substeps` separate Jolt steps of one collision
+   * step each. (`Step(dt, 64+)` stalls Jolt's job pool, ADR 001 §4.)
+   */
+  step(): void {
+    this.assertAlive();
+    const h = this.substepDt;
+    for (let i = 0; i < this.substeps; i++) {
+      for (const listener of this.substepListeners) listener(h);
+      this.joltInterface.Step(h, 1);
+    }
+    this.frames++;
+  }
+
+  /**
+   * Calls `listener` before every substep (e.g. to apply forces, which Jolt clears after each
+   * `Step`). Returns a function that removes it.
+   */
+  onBeforeSubstep(listener: SubstepListener): () => void {
+    this.substepListeners.add(listener);
+    return () => this.substepListeners.delete(listener);
+  }
+
+  /** Adds an axis-aligned (or rotated) box with the ADR 001 body defaults. */
+  addBox(spec: BoxSpec): SimBody {
+    this.assertAlive();
+    const J = this.jolt;
+    const h = spec.halfExtents;
+    const radius = spec.convexRadius ?? 0.1 * Math.min(h.x, h.y, h.z);
+    if (spec.motion === 'dynamic' ? !(spec.mass > 0) : spec.mass !== undefined) {
+      throw new Error('addBox: dynamic boxes need a positive mass (kg); others take none.');
+    }
+    return withTemps(J, (t) => {
+      const shape = new J.BoxShape(t.vec3(h), radius);
+      const settings = t.keep(
+        new J.BodyCreationSettings(
+          shape,
+          t.rvec3(spec.position),
+          t.quat(spec.rotation ?? IDENTITY_QUAT),
+          motionType(J, spec.motion),
+          spec.motion === 'static' ? OBJECT_LAYER_STATIC : OBJECT_LAYER_MOVING,
+        ),
+      );
+      applyBodyDefaults(settings);
+      if (spec.friction !== undefined) settings.mFriction = spec.friction;
+      if (spec.restitution !== undefined) settings.mRestitution = spec.restitution;
+      if (spec.motion === 'dynamic') {
+        settings.mOverrideMassProperties = J.EOverrideMassProperties_CalculateInertia;
+        settings.mMassPropertiesOverride.mMass = spec.mass;
+      }
+      return this.addBodyFromSettings(settings);
+    });
+  }
+
+  /**
+   * Creates and adds a body from settings the caller built (and still owns: destroy them
+   * afterwards). Call {@link applyBodyDefaults} on them first unless you mean to differ.
+   */
+  addBodyFromSettings(settings: JoltBodyCreationSettings): SimBody {
+    this.assertAlive();
+    const joltBody = this.bodyInterface.CreateBody(settings);
+    if (this.jolt.getPointer(joltBody) === 0) {
+      throw new Error('addBodyFromSettings: Jolt could not create the body (body limit reached?).');
+    }
+    this.bodyInterface.AddBody(joltBody.GetID(), this.jolt.EActivation_Activate);
+    const body = new SimBody(joltBody);
+    this.bodies.add(body);
+    return body;
+  }
+
+  /** Removes a body from the world and frees it (Jolt needs both RemoveBody and DestroyBody). */
+  removeBody(body: SimBody): void {
+    this.assertAlive();
+    if (!this.bodies.has(body)) throw new Error('removeBody: body is not in this world.');
+    const id = body.jolt.GetID();
+    this.bodyInterface.RemoveBody(id);
+    this.bodyInterface.DestroyBody(id);
+    this.bodies.delete(body);
+    body.markRemoved();
+  }
+
+  /** Frees every Jolt object the world owns, including its bodies. Safe to call twice. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const body of this.bodies) body.markRemoved();
+    this.bodies.clear();
+    this.substepListeners.clear();
+    this.jolt.destroy(this.joltInterface);
+  }
+
+  private assertAlive(): void {
+    if (this.disposed) throw new Error('PhysicsWorld: used after dispose().');
+  }
+}
+
+function motionType(J: JoltModule, motion: MotionKind) {
+  switch (motion) {
+    case 'static':
+      return J.EMotionType_Static;
+    case 'kinematic':
+      return J.EMotionType_Kinematic;
+    case 'dynamic':
+      return J.EMotionType_Dynamic;
+  }
+}
+
+/**
+ * Two object layers (static, moving) mapped to two broad-phase layers. Static bodies never
+ * collide with each other. The JoltInterface takes ownership of the layer filters.
+ */
+function createJoltInterface(J: JoltModule): JoltInterface {
+  const settings = new J.JoltSettings();
+  // Destroyed here only if setup fails before the JoltInterface takes ownership of them.
+  const owned: object[] = [];
+  try {
+    const objectFilter = new J.ObjectLayerPairFilterTable(2);
+    owned.push(objectFilter);
+    objectFilter.EnableCollision(OBJECT_LAYER_STATIC, OBJECT_LAYER_MOVING);
+    objectFilter.EnableCollision(OBJECT_LAYER_MOVING, OBJECT_LAYER_MOVING);
+
+    const broadPhase = new J.BroadPhaseLayerInterfaceTable(2, 2);
+    owned.push(broadPhase);
+    // MapObjectToBroadPhaseLayer copies the BroadPhaseLayer value, so destroy the temporaries.
+    withTemps(J, (t) => {
+      broadPhase.MapObjectToBroadPhaseLayer(
+        OBJECT_LAYER_STATIC,
+        t.keep(new J.BroadPhaseLayer(OBJECT_LAYER_STATIC)),
+      );
+      broadPhase.MapObjectToBroadPhaseLayer(
+        OBJECT_LAYER_MOVING,
+        t.keep(new J.BroadPhaseLayer(OBJECT_LAYER_MOVING)),
+      );
+    });
+
+    settings.mObjectLayerPairFilter = objectFilter;
+    settings.mBroadPhaseLayerInterface = broadPhase;
+    const objectVsBroadPhase = new J.ObjectVsBroadPhaseLayerFilterTable(
+      broadPhase,
+      2,
+      objectFilter,
+      2,
+    );
+    owned.push(objectVsBroadPhase);
+    settings.mObjectVsBroadPhaseLayerFilter = objectVsBroadPhase;
+    const joltInterface = new J.JoltInterface(settings);
+    owned.length = 0;
+    return joltInterface;
+  } catch (error) {
+    for (const obj of owned.reverse()) J.destroy(obj);
+    throw error;
+  } finally {
+    J.destroy(settings);
+  }
+}

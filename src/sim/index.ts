@@ -1,13 +1,31 @@
 /**
- * Headless simulation module (the seam for the physics engine).
+ * Headless simulation module, built on Jolt Physics (ADR 001, `docs/adr/`).
  *
- * The physics library and the internal unit scale are chosen in spike #5 and recorded in
- * `docs/adr/`. Until then this module is intentionally empty.
- *
- * Rules for everything under `src/sim/` (enforced by ESLint where possible):
+ * Rules for everything under `src/sim/` (enforced by ESLint and tsconfig.sim.json where possible):
  * - No DOM and no Three.js: Vitest runs this code in a plain Node environment.
  * - Fixed physics timestep, independent of frame rate; tests step the world deterministically.
- * - Real-world units (mm, kg/m³, GPa, N) are converted at the stick-definition/UI boundary;
- *   the simulation uses one documented internal unit scale.
+ * - Internal units are 1 cm, kg, s. Real-world units (mm, kg/m³, GPa, N) are converted at the
+ *   stick-definition/UI boundary through `units.ts`, the only conversion module.
+ * - Every Jolt temporary is destroyed or reused (`jolt-memory.ts`), and every world disposed.
+ *
+ * Usage: `await loadJolt()` once, then `new PhysicsWorld()`, `world.step()` per fixed frame.
  */
-export {};
+export { loadJolt, getJolt, type JoltModule, type LoadJoltOptions } from './jolt';
+export { withTemps, readVec3, readQuat, type Temps } from './jolt-memory';
+export { vec3, IDENTITY_QUAT, type Vec3, type Quat } from './math';
+export * from './units';
+export {
+  PhysicsWorld,
+  SimBody,
+  applyBodyDefaults,
+  FRAME_DT,
+  SUBSTEPS,
+  OBJECT_LAYER_STATIC,
+  OBJECT_LAYER_MOVING,
+  DEFAULT_PHYSICS_SETTINGS,
+  BODY_DEFAULTS,
+  type WorldOptions,
+  type PhysicsSettings,
+  type BoxSpec,
+  type MotionKind,
+} from './world';

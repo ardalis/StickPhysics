@@ -1,2 +1,90 @@
 # StickPhysics
-A web based stick “bomb” modeling app for modeling popsicle stick physics.
+
+A browser-based simulator for popsicle stick "bombs": sticks bent against each other, held in
+place by friction, that explode when released.
+
+Live site (after the first deploy from `main`): <https://ardalis.github.io/StickPhysics/>
+
+## Stack
+
+- [Vite](https://vite.dev/) + TypeScript (strict), no UI framework
+- [Three.js](https://threejs.org/) for rendering
+- Physics engine: not added yet. It is chosen in the spike
+  ([#5](https://github.com/ardalis/StickPhysics/issues/5)) and recorded in `docs/adr/`.
+- [Vitest](https://vitest.dev/) for unit and physics tests, [Playwright](https://playwright.dev/)
+  for end-to-end tests
+- ESLint (flat config) and Prettier
+- GitHub Actions for CI and deployment to GitHub Pages
+
+## Getting started
+
+Prerequisites: Node.js 22 or later (CI uses Node 22) and npm.
+
+```sh
+npm install
+npm run dev
+```
+
+Then open the URL Vite prints (by default <http://localhost:5173/StickPhysics/>). The app is
+served under `/StickPhysics/` locally too, matching GitHub Pages.
+
+## Commands
+
+| Command             | What it does                                                          |
+| ------------------- | --------------------------------------------------------------------- |
+| `npm run dev`       | Start the Vite dev server with hot reload                             |
+| `npm run verify`    | **The gate:** typecheck, lint, format check, unit tests, and build    |
+| `npm run test`      | Run Vitest unit tests once (`npm run test:watch` to watch)            |
+| `npm run test:e2e`  | Build, serve the production bundle, and run Playwright tests          |
+| `npm run lint`      | Run ESLint                                                            |
+| `npm run format`    | Format all files with Prettier (`npm run format:check` to only check) |
+| `npm run typecheck` | Type-check with `tsc`                                                 |
+| `npm run build`     | Production build into `dist/`                                         |
+| `npm run preview`   | Serve the production build locally                                    |
+
+`npm run verify` must pass before opening a pull request; CI runs the same command.
+
+Before running the end-to-end tests for the first time, install the Playwright browser:
+
+```sh
+npx playwright install chromium
+```
+
+## Project layout
+
+```text
+src/
+  main.ts         App entry point: finds the canvas and starts rendering
+  render/         Three.js rendering. Reads simulation state; never owns it
+  sim/            Headless simulation (no DOM, no Three.js), tested with Vitest
+e2e/              Playwright end-to-end tests
+docs/
+  plans/          Implementation plans, one per issue
+  adr/            Architecture decision records
+.github/workflows CI (verify + e2e) and GitHub Pages deployment
+```
+
+ESLint enforces that `src/sim/` does not import Three.js or rendering code and does not touch
+`window`, `document`, or `requestAnimationFrame`.
+
+## Line endings
+
+The repository stores text files with LF line endings (see `.gitattributes`), and Prettier
+checks for LF. If you cloned before `.gitattributes` existed and Prettier reports every file,
+refresh your working tree:
+
+```sh
+git rm --cached -r -q . && git reset --hard
+```
+
+## Deployment
+
+Every push to `main` runs `.github/workflows/deploy.yml`, which builds the site and publishes
+`dist/` to GitHub Pages with `actions/deploy-pages`. Pages must be set to deploy from
+**GitHub Actions** (Settings → Pages → Build and deployment → Source).
+
+## Contributing
+
+Work is tracked in GitHub issues: stories are labeled `story`, and the tasks that implement them
+are their sub-issues. Use one branch and one PR per issue (`feat/<issue>-<slug>` or
+`fix/<issue>-<slug>`), with a Conventional Commits PR title and `Closes #<issue>` in the body.

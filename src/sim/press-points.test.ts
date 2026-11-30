@@ -1,7 +1,12 @@
 // Press points (#10) and the three-point-bend release (story #2). Standard stick, recommended
 // settings (ADR 001: N = 9, bend inertia × 10, 3840 Hz, 20 velocity steps).
 import { afterEach, describe, expect, it } from 'vitest';
-import { DemoScene, THREE_POINT_BEND, threePointBendFor } from './demo-scene';
+import {
+  BEND_MAX_DEPTH_FRACTION,
+  DemoScene,
+  THREE_POINT_BEND,
+  threePointBendFor,
+} from './demo-scene';
 import { SimController } from './sim-controller';
 import { STICK_SIM_TUNING } from './stick-mapping';
 import { vec3 } from './math';
@@ -12,7 +17,7 @@ import {
   rampFraction,
 } from './press-points';
 import { createStick, type SegmentedStick } from './stick-body';
-import { DEFAULT_STICK, STICK_PRESETS } from './stick-definition';
+import { DEFAULT_STICK, STICK_PRESETS, createStickDefinition } from './stick-definition';
 import { relativeError, stepFor } from './testing/helpers';
 import { applyForce, centrelineHeightAt, length3 } from './testing/stick-fixtures';
 import { DEFAULT_PHYSICS_SETTINGS, PhysicsWorld } from './world';
@@ -31,6 +36,8 @@ const HOLD_TIME = DEFAULT_PRESS_RAMP_TIME;
 const SETTLE_AFTER_RAMP = 0.6;
 // A few seconds of sim time at 3840 Hz with nine segments.
 const SLOW_TEST = { timeout: 60_000 };
+// The bend scene's constant peak strain (demo-scene.ts), ε = 6·δ·t/span².
+const BEND_PEAK_STRAIN_FOR_TEST = 0.006;
 
 const scenes: DemoScene[] = [];
 const worlds: PhysicsWorld[] = [];
@@ -262,7 +269,24 @@ describe('three-point bend of other sticks (#24)', () => {
       expect(left!.x).toBe(-right!.x);
       // Same peak strain as the standard stick: ε = 6·δ·t/span² = 0.006.
       const span = 2 * right!.x;
-      expect((6 * centre!.depth * (def.thicknessMm / 10)) / span ** 2).toBeCloseTo(0.006, 6);
+      expect((6 * centre!.depth * (def.thicknessMm / 10)) / span ** 2).toBeCloseTo(
+        BEND_PEAK_STRAIN_FOR_TEST,
+        6,
+      );
+    }
+  });
+
+  it('caps the press depth at a tenth of the span for long, thin sticks (#50)', () => {
+    // 300 × 0.5 mm: the constant-strain depth would be 13.85 cm on a 26.3 cm span.
+    const def = createStickDefinition({ lengthMm: 300, thicknessMm: 0.5 });
+    const [, right, centre] = threePointBendFor(def);
+    const span = 2 * right!.x;
+    expect((BEND_PEAK_STRAIN_FOR_TEST * span ** 2) / (6 * 0.05)).toBeGreaterThan(span / 2);
+    expect(centre!.depth).toBeCloseTo(BEND_MAX_DEPTH_FRACTION * span, 4);
+    // Every preset stays under the cap, so keeps its constant-strain depth.
+    for (const preset of Object.values(STICK_PRESETS)) {
+      const [, r, c] = threePointBendFor(preset);
+      expect(c!.depth).toBeLessThan(BEND_MAX_DEPTH_FRACTION * 2 * r!.x);
     }
   });
 

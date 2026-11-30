@@ -3,7 +3,7 @@
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { it } from 'vitest';
-import { BAKED_STICKS, bakeWovenBomb } from '../sim/settled-states-bake';
+import { BAKED_BOMBS, bakeWovenBomb } from '../sim/settled-states-bake';
 
 const OUT = fileURLToPath(new URL('../sim/settled-states.data.ts', import.meta.url));
 
@@ -11,7 +11,7 @@ it.runIf(process.env.BAKE_SETTLED_STATES === '1')(
   'bakes the built-in woven bombs’ armed states',
   { timeout: 600_000 },
   () => {
-    const states = BAKED_STICKS.map((stick) => bakeWovenBomb(stick));
+    const states = BAKED_BOMBS.map((bomb) => bakeWovenBomb(bomb));
     writeFileSync(
       OUT,
       [

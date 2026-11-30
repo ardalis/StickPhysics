@@ -15,7 +15,7 @@ import {
   type StoredSettledState,
 } from './settled-states';
 import { BAKED_SETTLED_STATES } from './settled-states.data';
-import { BAKED_STICKS, bakeWovenBomb } from './settled-states-bake';
+import { BAKED_BOMBS, bakeWovenBomb, type BakedBomb } from './settled-states-bake';
 import { STICK_PRESETS } from './stick-definition';
 import { impulseToSim } from './units';
 import { vec3 } from './math';
@@ -38,9 +38,13 @@ function armNaturally(stick = STICK_PRESETS.standard): DemoScene {
   return scene;
 }
 
-/** Builds the woven bomb and restores `stored` into it, as the worker does. */
-function armFromState(stored: StoredSettledState, stick = STICK_PRESETS.standard): DemoScene {
-  const scene = new DemoScene({ preset: 'basket-weave', stick });
+/** Builds the woven bomb (or `preset`) and restores `stored` into it, as the worker does. */
+function armFromState(
+  stored: StoredSettledState,
+  stick = STICK_PRESETS.standard,
+  preset: BakedBomb['preset'] = 'basket-weave',
+): DemoScene {
+  const scene = new DemoScene({ preset, stick });
   const { world, settler } = decodeSettledState(stored);
   expect(scene.world.restoreSerializedState(world)).toBe(true);
   scene.weave!.restore(settler);
@@ -88,6 +92,12 @@ describe('settledStateKey', () => {
         stickDefinition: { ...scene.stickDefinition, staticFriction: 0.5 },
       }),
     ).not.toBe(key);
+  });
+
+  it('covers the preset: each built-in woven bomb has its own', () => {
+    const arrowhead = settledStateKey({ ...scene, preset: 'arrowhead' });
+    expect(arrowhead).toBeDefined();
+    expect(arrowhead).not.toBe(settledStateKey(scene));
   });
 
   it('is undefined for scenes that do not settle at load', () => {
@@ -196,12 +206,16 @@ describe('PhysicsWorld.serializeState', () => {
 //            stored energy           ≤ 0.15 %            0.95 %       0.014 %       0.12 %
 //            arming frame            up to −349          −218         +391          −296
 //
+// The Arrowhead (#121), the same way over ±1e-7 to ±3e-5 (11 runs): furthest segment ≤ 0.25 mm,
+// stored energy ≤ 0.48 %, arming time 2.98–3.51 s (3.21 s unperturbed). Its stored energy alone
+// cannot tell a 1% change in E from noise, so for it the hold check below carries the guard.
+//
 // Position and arming time overlap: a weave rests anywhere inside its friction cones (the standard
 // bomb has two rest poses 1.2 mm apart) and they cannot tell a small physics change from noise.
 // Two checks do (ζ changes nothing: the bomb settles at the settling damping, so a shipped state
 // stays valid when it changes):
 //
-// - Stored energy against a fresh settle, within ENERGY_TOLERANCE.
+// - Stored energy against a fresh settle, within the bomb's energy tolerance.
 // - The shipped state, restored into today's code, stays at rest: the fastest segment's peak speed
 //   over HOLD_FRAMES stays below the rest speed (DEFAULT_REST_SPEED, 0.05 cm/s). Measured peak:
 //   as shipped 0.0006 (jumbo) and 0.011 (standard) cm/s; built with E ±1%, 0.055–0.075 (jumbo)
@@ -212,10 +226,20 @@ describe('PhysicsWorld.serializeState', () => {
 
 /** Relative difference allowed in the stored energy: 3× the natural spread, under E ±1%'s 0.95%. */
 const ENERGY_TOLERANCE = 0.005;
+/** The Arrowhead's: 3× its natural spread (0.48 %). */
+const ARROWHEAD_ENERGY_TOLERANCE = 0.015;
 /** How long a restored shipped state is held to see that it stays at rest, frames (1 s). */
 const HOLD_FRAMES = 240;
 /** How far any segment may be from a fresh settle's, cm (2.5 mm): 2× the natural spread. */
 const LAYOUT_TOLERANCE = 0.25;
+
+const bakedKey = ({ preset, stick }: BakedBomb) =>
+  settledStateKey({
+    preset,
+    stickDefinition: STICK_PRESETS[stick],
+    surface: 'table',
+    gravitySI: 9.81,
+  });
 
 /** Every segment's position, in body order. */
 function positions(scene: DemoScene): number[] {
@@ -237,48 +261,33 @@ function peakSpeed(scene: DemoScene, frames: number): number {
 }
 
 describe('the shipped settled states (settled-states.data.ts)', () => {
-  it('cover every baked stick', () => {
-    expect(BAKED_SETTLED_STATES.map((s) => s.key)).toEqual(
-      BAKED_STICKS.map((stick) =>
-        settledStateKey({
-          preset: 'basket-weave',
-          stickDefinition: STICK_PRESETS[stick],
-          surface: 'table',
-          gravitySI: 9.81,
-        }),
-      ),
-    );
+  it('cover every baked bomb', () => {
+    expect(BAKED_SETTLED_STATES.map((s) => s.key)).toEqual(BAKED_BOMBS.map(bakedKey));
   });
 
-  describe.each(BAKED_STICKS)('the %s woven bomb', (stick) => {
+  describe.each(BAKED_BOMBS)('the $stick $preset bomb', (bomb) => {
     it(
       'still matches a fresh settle, and stays at rest (else run `npm run bake:settled`)',
       { timeout: 300_000 },
       () => {
-        const shipped = BAKED_SETTLED_STATES.find(
-          (s) =>
-            s.key ===
-            settledStateKey({
-              preset: 'basket-weave',
-              stickDefinition: STICK_PRESETS[stick],
-              surface: 'table',
-              gravitySI: 9.81,
-            }),
-        )!;
-        const fresh = bakeWovenBomb(stick);
+        const shipped = BAKED_SETTLED_STATES.find((s) => s.key === bakedKey(bomb))!;
+        const fresh = bakeWovenBomb(bomb);
         const hint = 'the physics changed: run `npm run bake:settled` and commit the result';
         // Both armed (settled); not bit for bit, nor on the same frame (see above).
         expect(fresh.settler.phase, hint).toBe(shipped.settler.phase);
         expect(fresh.settler.outcome?.settled, hint).toBe(true);
         expect(shipped.settler.outcome?.settled, hint).toBe(true);
-        const a = armFromState(shipped, STICK_PRESETS[stick]);
-        const b = armFromState(fresh, STICK_PRESETS[stick]);
+        const stick = STICK_PRESETS[bomb.stick];
+        const a = armFromState(shipped, stick, bomb.preset);
+        const b = armFromState(fresh, stick, bomb.preset);
         try {
           const ea = a.weave!.weave.elasticEnergy();
           const eb = b.weave!.weave.elasticEnergy();
           const energyApart = Math.abs(ea - eb) / eb;
+          const tolerance =
+            bomb.preset === 'arrowhead' ? ARROWHEAD_ENERGY_TOLERANCE : ENERGY_TOLERANCE;
           expect(energyApart, `${hint} (stored energy apart: ${energyApart})`).toBeLessThanOrEqual(
-            ENERGY_TOLERANCE,
+            tolerance,
           );
           const pa = positions(a);
           const pb = positions(b);

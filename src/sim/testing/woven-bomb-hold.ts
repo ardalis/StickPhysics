@@ -9,6 +9,7 @@ import { DEFAULT_REST_SPEED, EquilibriumDetector } from '../equilibrium';
 import type { SegmentPose } from '../stick-body';
 import { DEFAULT_STICK, type StickDefinition } from '../stick-definition';
 import { energyToSim, forceToSim } from '../units';
+import type { WeaveDesign } from '../weave';
 import {
   WOVEN_BOMB_MAX_ARM_TIME,
   loadWovenBomb,
@@ -55,11 +56,9 @@ function movement(a: readonly SegmentPose[][], b: readonly SegmentPose[][]) {
   return { inPlane, vertical };
 }
 
-/** Loads the perturbed bomb as `DemoScene` does (`buildWovenBomb`), then holds it once armed. */
-function armAndHold(perturbation: WeavePerturbation, definition: StickDefinition): Run {
-  const { world, weave, loader, armedAfter } = loadWovenBomb(
-    perturbedBasketWeave(perturbation, definition),
-  );
+/** Loads the bomb as `DemoScene` does (`buildWovenBomb`), then holds it once armed. */
+function armAndHold(design: WeaveDesign): Run {
+  const { world, weave, loader, armedAfter } = loadWovenBomb(design);
   try {
     const segments = new Set(weave.sticks.flatMap((s) => s.segments));
     const detector = new EquilibriumDetector([...segments]);
@@ -123,6 +122,21 @@ export interface ArmAndHoldOptions {
    * a joint split into extra contacts (#99: 20 for 9 crossings). Default: no limit.
    */
   readonly maxLoadBearing?: number;
+  /** Fewest load-bearing contacts: one per crossing. Default 9 (the 3 × 3 weave's crossings). */
+  readonly minLoadBearing?: number;
+  /**
+   * Most of its friction any load-bearing contact may use, or `'unchecked'` for a bomb that holds
+   * with a contact at its limit (the Arrowhead, #121). Default 0.8.
+   */
+  readonly maxUtilization?: number | 'unchecked';
+  /**
+   * The bomb, perturbed. Default: the woven bomb for {@link definition}
+   * (`perturbedBasketWeave`). The label names the bomb in the suite names.
+   */
+  readonly bomb?: {
+    readonly label: string;
+    readonly design: (p: WeavePerturbation) => WeaveDesign;
+  };
 }
 
 /**
@@ -137,11 +151,17 @@ export function describeArmAndHold(
   const definition = options.definition ?? DEFAULT_STICK;
   const minStored = options.minStored ?? energyToSim(0.1);
   const sticks = definition === DEFAULT_STICK ? '' : ` (${definition.name} sticks)`;
-  describe.each(perturbations)(`woven bomb${sticks}, $label`, (perturbation) => {
+  const bomb = options.bomb ?? {
+    label: `woven bomb${sticks}`,
+    design: (p: WeavePerturbation) => perturbedBasketWeave(p, definition),
+  };
+  const minLoadBearing = options.minLoadBearing ?? 9;
+  const maxUtilization = options.maxUtilization ?? MAX_LOAD_BEARING_UTILIZATION;
+  describe.each(perturbations)(`${bomb.label}, $label`, (perturbation) => {
     let run: Run;
 
     beforeAll(() => {
-      run = armAndHold(perturbation, definition);
+      run = armAndHold(bomb.design(perturbation));
     }, 180_000);
 
     it('arms: it comes to rest under the settling ratio', () => {
@@ -158,12 +178,14 @@ export function describeArmAndHold(
       expect(run.maxVertical).toBeLessThan(MAX_VERTICAL_SETTLING);
     });
 
-    it('keeps every load-bearing contact inside its friction cone, with margin', () => {
-      expect(run.loadBearing).toBeGreaterThanOrEqual(9); // the nine crossings
+    it('keeps every load-bearing contact inside its friction cone', () => {
+      expect(run.loadBearing).toBeGreaterThanOrEqual(minLoadBearing); // one per crossing
       if (options.maxLoadBearing !== undefined) {
         expect(run.loadBearing).toBeLessThanOrEqual(options.maxLoadBearing);
       }
-      expect(run.maxUtilization).toBeLessThan(MAX_LOAD_BEARING_UTILIZATION);
+      // Jolt's friction holds |F_t| ≤ μ·F_n; with margin unless the bomb is known not to have it.
+      expect(run.maxUtilization).toBeLessThanOrEqual(1 + 1e-6);
+      if (maxUtilization !== 'unchecked') expect(run.maxUtilization).toBeLessThan(maxUtilization);
     });
   });
 }

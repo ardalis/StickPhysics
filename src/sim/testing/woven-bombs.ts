@@ -85,6 +85,38 @@ export function perturbedBasketWeave(
   };
 }
 
+/**
+ * Any `design` perturbed as {@link perturbedBasketWeave} perturbs the woven bomb, for layouts
+ * that are not a grid (the Arrowhead, #121): every stick centre moved `spacing` cm further from
+ * the sticks' mean centre, then each stick's x, z and yaw scaled by 1 + jitter·cᵢ (the same cᵢ)
+ * plus the same small offsets.
+ */
+export function perturbedDesign(
+  design: WeaveDesign,
+  { spacing, jitter }: WeavePerturbation,
+): WeaveDesign {
+  const n = design.sticks.length;
+  const cx = design.sticks.reduce((sum, s) => sum + s.center.x, 0) / n;
+  const cz = design.sticks.reduce((sum, s) => sum + s.center.z, 0) / n;
+  return {
+    ...design,
+    sticks: design.sticks.map((s, i) => {
+      const dx = s.center.x - cx;
+      const dz = s.center.z - cz;
+      const r = Math.hypot(dx, dz) || 1;
+      const scale = 1 + jitter * (((i * 7919) % 13) / 6 - 1);
+      return {
+        ...s,
+        center: {
+          x: (s.center.x + (spacing * dx) / r) * scale + jitter * 1e-3 * (i % 2),
+          z: (s.center.z + (spacing * dz) / r) * scale,
+        },
+        heading: s.heading * scale + jitter * (i - 2.5),
+      };
+    }),
+  };
+}
+
 export interface LoadedWovenBomb {
   readonly world: PhysicsWorld;
   readonly weave: Weave;

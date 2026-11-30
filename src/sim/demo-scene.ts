@@ -1,7 +1,8 @@
 /**
  * The app's scenes: a ground slab, gravity, and either one flexible stick, dropped onto the
  * ground (`'drop'`, the default) or held bent between three press points
- * (`'three-point-bend'`, #10), or a woven stick bomb loaded live (`'basket-weave'`, #15), or the
+ * (`'three-point-bend'`, #10), or a woven stick bomb loaded live (`'basket-weave'`, #15;
+ * `'arrowhead'`, #121), or the
  * sticks of a {@link SceneDescription} (`'builder'`, #12; woven descriptions, #14, are built as a
  * weave).
  *
@@ -15,7 +16,13 @@ import { THREE_POINT_BEND, pressLayoutSpecs, type PressLayout } from './press-la
 import { PressPoints } from './press-points';
 import { EMPTY_SCENE, isWoven, stickRotation, type SceneDescription } from './scene-description';
 import { validDescription, validGravity, validLayout, validSurface } from './scene-load';
-import { DEFAULT_PRESET, isScenePreset, type ScenePreset } from './scene-presets';
+import {
+  DEFAULT_PRESET,
+  isScenePreset,
+  isWovenPreset,
+  type ScenePreset,
+  type WovenPreset,
+} from './scene-presets';
 import { STICK_SIM_TUNING, type StickSimOptions } from './stick-mapping';
 import { WeaveLoader } from './weave-loader';
 import { StickFriction } from './friction-control';
@@ -23,6 +30,7 @@ import { createStick, type SegmentedStick } from './stick-body';
 import { DEFAULT_STICK, stickDefinitionToSI, type StickDefinition } from './stick-definition';
 import { STANDARD_GRAVITY_SI, accelerationFromSim, accelerationToSim } from './units';
 import {
+  arrowheadDesign,
   buildWeave,
   createStickOnProfile,
   weaveDesignFromDescription,
@@ -105,7 +113,7 @@ export class DemoScene {
   readonly stickDefinition: StickDefinition;
   /** The press points holding the stick (three-point bend only). */
   readonly pressPoints: PressPoints | undefined;
-  /** Loads and arms the woven bomb (`basket-weave` only); see {@link WeaveLoader}. */
+  /** Loads and arms the woven bomb (`basket-weave`, `arrowhead`); see {@link WeaveLoader}. */
   readonly weave: WeaveLoader | undefined;
   /**
    * The weave of a woven builder scene (#14): built stress-free; the builder's Settle
@@ -143,8 +151,8 @@ export class DemoScene {
         this.builderWeave = built.weave;
         this.pressPoints = undefined;
         this.weave = undefined;
-      } else if (this.preset === 'basket-weave') {
-        const bomb = buildWovenBomb(this.world, this.stickDefinition);
+      } else if (isWovenPreset(this.preset)) {
+        const bomb = buildWovenBomb(this.world, this.preset, this.stickDefinition);
         this.sticks = bomb.sticks;
         this.weave = bomb.loader;
         this.builderWeave = undefined;
@@ -222,19 +230,22 @@ export class DemoScene {
 }
 
 /**
- * `wovenBombDesign`'s layout for `definition` (`BASKET_WEAVE` for the standard stick: crossings
- * three segment lengths apart, each on a segment centre; a stick wider than its segments, such as
- * jumbo, is woven on fewer, longer ones, #99), built bent and
- * stress-free at the settling damping ratio, with a {@link WeaveLoader} that tensions it and arms
- * it at the definition's play damping. Proven to arm and hold for the standard and jumbo sticks
- * under layout perturbations (`woven-bomb-*.test.ts`); custom sticks get the same rule, and the
- * loader reports one that does not come to rest.
+ * A built-in woven bomb for `definition` sticks: `wovenBombDesign`'s 3 × 3 layout
+ * (`basket-weave`; `BASKET_WEAVE` for the standard stick: crossings three segment lengths apart,
+ * each on a segment centre; a stick wider than its segments, such as jumbo, is woven on fewer,
+ * longer ones, #99) or `arrowheadDesign`'s (`arrowhead`, #121). It is built bent and stress-free
+ * at the settling damping ratio, with a {@link WeaveLoader} that tensions it and arms it at the
+ * definition's play damping. The woven bomb is proven to arm and hold for the standard and jumbo
+ * sticks under layout perturbations (`woven-bomb-*.test.ts`), the Arrowhead for the standard
+ * stick (`arrowhead-bomb.test.ts`); other sticks get the same layout rule, and the loader reports
+ * one that does not come to rest.
  */
 function buildWovenBomb(
   world: PhysicsWorld,
+  preset: WovenPreset,
   definition: StickDefinition,
 ): { sticks: SceneStick[]; loader: WeaveLoader } {
-  const design = wovenBombDesign(definition);
+  const design = preset === 'arrowhead' ? arrowheadDesign(definition) : wovenBombDesign(definition);
   const weave = buildWeave(world, design, {
     sim: {
       dampingRatio: STICK_SIM_TUNING.settlingDampingRatio,

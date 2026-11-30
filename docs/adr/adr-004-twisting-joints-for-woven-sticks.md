@@ -10,6 +10,9 @@ weight: 4
 - **Amended:** 2026-11-30, [#99](https://github.com/ardalis/StickPhysics/issues/99): a woven
   stick's crossings must fit on one segment, so jumbo sticks are woven on 7 segments (see
   [Amendment](#amendment-crossings-fit-on-one-segment-99))
+- **Amended:** 2026-11-30, [#120](https://github.com/ardalis/StickPhysics/issues/120) and
+  [#121](https://github.com/ardalis/StickPhysics/issues/121): which diagonal bombs can hold, and
+  the five-stick Arrowhead that does (see [Amendment](#amendment-diagonal-bombs-120-121))
 
 ## Context
 
@@ -196,7 +199,9 @@ impulses gives a utilization that is exact by construction and needs no listener
   which slows a woven stick's roll after release, as × 10 bend inertia already slows its spin.
 - **Diagonal weaves still do not hold** (the classic 4- and 5-stick bombs). A tilted straight-stick
   solution exists for them in this model; real ones may rely on effects not modelled here
-  (width-wise bending, stick-end shape).
+  (width-wise bending, stick-end shape). (Partly resolved: a diagonal bomb whose bars each cross
+  three sticks can hold, and the Arrowhead ships; see the
+  [Amendment](#amendment-diagonal-bombs-120-121).)
 
 ## Open Issues
 
@@ -343,8 +348,67 @@ over the 20 layouts (the standard bomb's is 23–27%). Its tradeoffs:
   tests show no creep (< 20 µm in 5 s).
 - A woven stick with fewer segments bends more coarsely. Mini sticks already use N = 7.
 
+## Amendment: Diagonal Bombs (#120, #121)
+
+**Which weaves can hold.** A straight stick's height along its length has two free parameters, and
+tilting the whole weave as one plane changes no crossing. So n straight sticks have 2n − 3 height
+parameters that matter, and each crossing fixes one height difference. A weave needs bent sticks
+only if no straight placement satisfies its over/under order. In this model that has to stay
+true after the sticks slide a few millimetres in plan, which friction (μ 0.4) does not stop while
+the weave loads. A stick with only two crossings can always tilt to satisfy them. A stick that
+crosses three sticks in a row, over-under-over, cannot, unless its neighbours tilt to suit it.
+
+- **Four sticks** have five such parameters and at most six crossings. #120 measured every layout
+  family it could build (headless, standard sticks, loaded like the woven bomb). A cross with a bar
+  across each end: 2 angles × all 32 orders, all 0.00 mJ stored. Four sticks tangent to a circle:
+  3 radii × 64 orders; 173 are refused by `planWeave` (#129's 30° limit), and the other 19 store
+  0.00 mJ. 21 random arrangements where all six pairs cross, × 64 orders: of the 376 plans that
+  need a gentle bend, the 60 strongest all relax to 0.00 mJ. In the strongest (planned 400 mJ),
+  one stick slides 4.1 mm and lifts 8 mm, and the four end as a tilted straight stack. No
+  four-stick bomb ships; the measurements are on
+  [#120](https://github.com/ardalis/StickPhysics/issues/120#issuecomment-7289030081).
+- **The Arrowhead** (#121, `arrowheadDesign` in `weave.ts`): three sticks fanned from one apex,
+  the centre one on top there, with a bar across the middle (under the outer sticks, over the
+  centre one) and a bar across the bottom (the reverse). Each bar crosses three sticks. With
+  straight sticks, the centre stick would have to be at least 1.5 thicknesses above the outer
+  sticks' average and two below it at once, and no small slide changes that. The other bar order
+  relaxes to 0 mJ.
+
+**Measurements** (standard sticks, table, 10 m ground; the plan,
+[`docs/plans/2026-11-30-issue-121-arrowhead-bomb.md`](../plans/2026-11-30-issue-121-arrowhead-bomb.md),
+has the screens):
+
+| Arrowhead, as shipped (apex 4.1 cm out, bottom bar 3.2 cm below the middles) | Result                                                        |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| As designed                                                                  | arms at 3.2 s, 222 mJ, peak stress 0.88 of rupture            |
+| #14's hold set (as designed, ±0.1 mm, ±1e-9)                                 | 5 of 5 arm and hold 5 s at play damping (≤ 0.01 cm/s)         |
+| #84's 20 layouts                                                             | 14 hold; 4 (1e-6 jitter) refused by `planWeave`; 2 come apart |
+| Float-level noise (gravity × 1 ± 1e-7…3e-5, 11 runs)                         | all arm, energy ±0.48 %, positions ±0.25 mm                   |
+| Table, wood floor, carpet; 1, 2, 10 m grounds; gravity 7–24.79 m/s²          | arm and hold                                                  |
+| Gravity 5, 3.71, 1.62 m/s²                                                   | comes apart (0 mJ)                                            |
+| Friction trigger at 0.3× the predicted threshold                             | releases fully; peak KE 9–24 % of what it stores              |
+
+**Tradeoffs.**
+
+- The Arrowhead holds with some load-bearing contact near its friction limit: 0.74 as designed,
+  up to 1.0 over the perturbations, most often at the apex, where three sticks cross at 36° and a
+  10 mm crossing spans two segments. It does not move, but the stability readout lists contacts
+  near slipping and predicts a holding threshold close to the sticks' μ. Its hold test therefore
+  checks motion, creep and energy drift, not a utilization margin.
+- All three fan sticks cross at one point. `planWeave` plans that, but a 1e-6 cm change splits it
+  into three crossings a hair apart, and the corner correction diverges. Moving the centre stick
+  sideways by 5 mm does the same; by 2.5 mm, it plans with the left stick over the right but not
+  the reverse, and then holds no better.
+- Gravity helps hold it: below about 7 m/s² it comes apart while loading, and the loader still
+  reports it armed at rest with nothing stored ([#143](https://github.com/ardalis/StickPhysics/issues/143)).
+- Jumbo and mini sticks do not make a working Arrowhead (jumbo lets go of about half its energy
+  when triggered; mini comes apart; [#142](https://github.com/ardalis/StickPhysics/issues/142)). Only the standard Arrowhead's settled state ships.
+
 ## Related Links
 
+- Issues [#120](https://github.com/ardalis/StickPhysics/issues/120) (4-stick bomb, not shipped)
+  and [#121](https://github.com/ardalis/StickPhysics/issues/121) (Arrowhead), plan
+  [`docs/plans/2026-11-30-issue-121-arrowhead-bomb.md`](../plans/2026-11-30-issue-121-arrowhead-bomb.md)
 - Issue [#99](https://github.com/ardalis/StickPhysics/issues/99) (jumbo weave), plan
   [`docs/plans/2026-11-30-issue-099-jumbo-weave.md`](../plans/2026-11-30-issue-099-jumbo-weave.md)
 

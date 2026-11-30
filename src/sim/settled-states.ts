@@ -13,6 +13,7 @@
  * Headless; plain data in, plain data out.
  */
 import type { SceneLoadOptions } from './scene-load';
+import { isWovenPreset } from './scene-presets';
 import type { SettlerState } from './scene-settler';
 import type { StickDefinition } from './stick-definition';
 import type { SerializedWorldState } from './world';
@@ -39,11 +40,12 @@ export interface SettledStateScene {
 
 /**
  * The key a scene's settled state is stored under, or undefined for a scene that has none (only
- * the woven bomb, `basket-weave`, loads by settling at build). The stick's name does not change
- * the physics and is left out, so a custom stick with a preset's values shares its state.
+ * the built-in woven bombs, `basket-weave` and `arrowhead`, load by settling at build). The
+ * stick's name does not change the physics and is left out, so a custom stick with a preset's
+ * values shares its state.
  */
 export function settledStateKey(scene: SettledStateScene): string | undefined {
-  if (scene.preset !== 'basket-weave') return undefined;
+  if (!isWovenPreset(scene.preset)) return undefined;
   // The name does not change the physics: a custom stick with a preset's values shares its state.
   const stick: Record<string, unknown> = { ...scene.stickDefinition };
   delete stick['name'];

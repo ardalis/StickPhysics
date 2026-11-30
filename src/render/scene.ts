@@ -11,7 +11,12 @@ import {
   probeRenderer,
   type QualityTier,
 } from './render-quality';
-import { SEGMENT_POSE_STRIDE, StickMeshDeformer, buildStickMeshTemplate } from './stick-curve';
+import {
+  SEGMENT_POSE_STRIDE,
+  StickMeshDeformer,
+  buildStickMeshTemplate,
+  type PoseLike,
+} from './stick-curve';
 import { TensionColorizer, type Rgb } from './tension-colors';
 
 /**
@@ -40,6 +45,8 @@ export interface StickPoseSource {
    * allocate (#36).
    */
   readSegmentPoses(out: Float64Array): number;
+  /** The same poses as objects, for occasional reads (the poke tool's pointer events). */
+  segmentPoses(): readonly PoseLike[];
 }
 
 /** What a press point view reads every frame (a `PressPointState` fits). Sim units. */

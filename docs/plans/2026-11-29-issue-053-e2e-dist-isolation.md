@@ -82,4 +82,5 @@ Test-infrastructure change; the e2e suite itself is the test.
 
 ### 6. Verification
 
-- [ ] `npm run verify` and `npm run test:e2e` pass after the last change
+- [x] `npm run verify` and `npm run test:e2e` pass after the last change (two concurrent suites
+      in this checkout, after merging origin/main)

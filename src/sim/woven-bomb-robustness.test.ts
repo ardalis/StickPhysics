@@ -5,9 +5,9 @@
 // settling damping ratio) within a bound and then hold for 5 s at play damping, held by friction
 // alone.
 //
-// Until #84 how long arming took was chaotic: 1.3–10.8 s or never, depending on the float path.
-// The cause was Jolt's position correction (Baumgarte) doing net work while the weave rocked on
-// its middle row; ADR 001's amendment lowered it. The rest of #84's 20-layout set, and other
+// Until #84 how long arming took was chaotic: 1.3–10.8 s or never, depending on the float path,
+// as the weave kept rocking on its middle row. Lowering Jolt's Baumgarte factor (ADR 001's
+// amendment) stops that. The rest of #84's 20-layout set, and other
 // ground sizes, are armed in `woven-bomb-arming*.test.ts` (split so the files run in parallel).
 import { beforeAll, describe, expect, it } from 'vitest';
 import { readContacts } from './contact-forces';

@@ -22,7 +22,7 @@ never armed in 15 s.
 - **Sustained, not slowly damped.** Under ζ = 0.5 the stored elastic energy creeps _up_
   (1178 → 1181.5 sim units in 7 s, with jumps of +7). Joint damping cannot touch the mode,
   because nothing bends.
-- **Energy source: Jolt's position correction (Baumgarte), not restitution or friction.**
+- **Lowering Jolt's Baumgarte factor stops it; restitution, friction and damping do not.**
   Each setting was switched on the _same_ stuck state (snapshots at t = 4–12 s, run 4 s more),
   so the comparison is not swamped by chaos:
 
@@ -36,18 +36,20 @@ never armed in 15 s.
   | penetration slop 0.001 / 0.003 cm                                                                                               | 4 of 4       | +7–9%: another equilibrium |
   | position steps 0 / 8, ζ 0.9, friction ×3 or ×0.3, 40 velocity steps, warm start off, no manifold reduction, angular damping 5/s | 0            | —                          |
 
-  How likely the cycle is to die off rises steadily as the Baumgarte factor drops, and the
-  stored energy stays put. The penetration correction at the heavily loaded crossings (≈ 8 N
-  each) moves the bodies without any matching velocity change. While the weave rocks, that does
-  net work on the weave. #83's observation (the ground slab's size decides whether the bomb arms)
-  fits this: any bit-level change to the contacts picks whether the cycle starts.
+  The lower the Baumgarte factor, the more often the cycle dies off, and the stored energy
+  stays put. The suspected mechanism: the penetration correction at the heavily loaded crossings
+  (≈ 8 N each) moves the bodies without changing their velocities, so while the weave rocks it
+  can do net work on the weave. No energy budget was measured. Zero position steps (no
+  correction, so penetration builds up) did not stop the cycle either, which this does not
+  explain. #83's observation (the ground slab's size decides whether the bomb arms) fits a cycle
+  that bit-level changes to the contacts can start or not.
 
 - Settling procedures tried as whole-run sweeps (20 perturbations × ground sizes 2, 4, 10, 20 m;
   arm cap 15 s; then a 5 s hold at play damping):
 
   | Variant                                    | Armed               | Arm time max | Hold peak (rest speed 0.05)  |
   | ------------------------------------------ | ------------------- | ------------ | ---------------------------- |
-  | current (Baumgarte 0.2), 2 / 4 / 10 / 20 m | 19/18/18/17         | 10.8 s       | ≤ 0.01 cm/s                  |
+  | current (Baumgarte 0.2), 2 / 4 / 10 / 20 m | 19/19/18/17         | 10.8 s       | ≤ 0.01 cm/s                  |
   | restitution 0 while loading                | worse (9/20 at 2 m) | —            | —                            |
   | stick and ground friction ×2 while loading | 19/20               | 11.9 s       | —                            |
   | body damping 20/s while loading            | 79/80               | 13.3 s       | ≤ 0.014                      |
@@ -56,9 +58,9 @@ never armed in 15 s.
   | Baumgarte 0.02                             | 80/80               | 5.8 s        | up to 0.29: soft             |
 
   Damping while loading only hides the cycle: at 50/s and above it "arms" bombs that start
-  flapping again at play. Baumgarte 0.05 removes the source. Arming time is 1.2–4.1 s on every
-  ground and perturbation (median ≈ 3 s, up from 1.9 s), so it is no longer chaotic, and every
-  armed bomb holds.
+  flapping again at play. Baumgarte 0.05 stops the cycle in every whole run. Arming time is
+  1.2–4.1 s on every ground and perturbation (median ≈ 3 s, up from 1.9 s): it still varies, but
+  it is bounded, and every armed bomb holds.
 
 ## Decision
 
@@ -68,8 +70,9 @@ never armed in 15 s.
    ground, weaves) was run with it. Only `weave.test.ts`'s 3 s settle cap failed, because loading
    now takes ≈ 3 s. Recorded as an ADR 001 amendment (§4's settings), as ADR 004 did for #61.
 2. **Bounded arming with a clear outcome:** `WeaveLoader` runs on #67's `SceneSettler`, so the
-   woven bomb and the builder's woven Settle share one "load, then wait for rest" path, with
-   #67's 20 s cap. The loader gains an `unsettled` phase: still moving when time ran out, at play
+   woven bomb and the builder's woven Settle share one "load, then wait for rest" path. The bomb
+   gives up after `WEAVE_LOAD_MAX_SECONDS` = 10 s (2.5× the slowest measured, 4.1 s); the
+   builder keeps #67's 20 s for arbitrary layouts. The loader gains an `unsettled` phase: still moving when time ran out, at play
    damping, nothing saved, and the Explosion panel says so. It never waits silently.
 3. No settling-only workaround (damping, restitution, friction): the measurements show those
    either do nothing or hide the cycle.
@@ -86,38 +89,66 @@ never armed in 15 s.
 ### Phase 2: model fix
 
 - [x] `PhysicsSettings.baumgarte` (default 0.05), applied in `PhysicsWorld`
-- [ ] `weave.test.ts`: settle cap from the new measurement; re-run it under the perturbation set
+- [x] `weave.test.ts`: settle cap from the new measurement; re-run it under the perturbation set
       (#84 task 4)
-- [ ] ADR 001 amendment: cause, measurements, the new setting; ADR 004 cross-reference
+- [x] ADR 001 amendment: cause, measurements, the new setting; ADR 004 cross-reference
 
 ### Phase 3: one bounded loading path
 
-- [ ] `WEAVE_TENSION_SECONDS` moves to `weave.ts` (no import cycle); re-exported where it was
-- [ ] `SceneSettler.onFinish(listener)`: called on the frame settling ends
-- [ ] `WeaveLoader` on `SceneSettler`: phases `loading | armed | unsettled`, `onArmed` kept,
-      `onFinish(outcome)` added, capture/restore via the settler, save on arming, 20 s cap
-- [ ] Explosion panel: user friction applies once loading ends (armed _or_ unsettled); an
+- [x] `WEAVE_TENSION_SECONDS` moves to `weave.ts` (no import cycle); re-exported where it was
+- [x] `SceneSettler.onFinish(listener)`: called on the frame settling ends
+- [x] `WeaveLoader` on `SceneSettler`: phases `loading | armed | unsettled`, `onArmed` kept,
+      `onFinish(outcome)` added, capture/restore via the settler, save on arming, 10 s cap
+- [x] Explosion panel: user friction applies once loading ends (armed _or_ unsettled); an
       `unsettled` bomb is announced in the panel's status line
-- [ ] Comments that call arming chaotic (`woven-scenes.ts`, `scene-settler.ts`, `demo-scene.ts`,
+- [x] Comments that call arming chaotic (`woven-scenes.ts`, `scene-settler.ts`, `demo-scene.ts`,
       tests) updated
 
 ### Phase 4: automated tests (Vitest; e2e unchanged in behaviour)
 
-- [ ] `woven-bomb-robustness.test.ts`: the five arm-and-hold cases stay (arm ≤ 8 s, then 5 s hold)
-- [ ] The rest of the 20-perturbation set (spacing 0, ±0.05, ±0.1 mm × jitter 0, ±1e-9, 1e-6), plus
+- [x] `woven-bomb-robustness.test.ts`: the five arm-and-hold cases stay (arm ≤ 8 s, then 5 s hold)
+- [x] The rest of the 20-perturbation set (spacing 0, ±0.05, ±0.1 mm × jitter 0, ±1e-9, 1e-6), plus
       incidental changes (ground 2, 4, 20 m), arm-only, each ≤ 8 s, in parallel test files so
       `npm run verify` stays reasonable
-- [ ] `weave-loader.test.ts`: arming via the settler (save frame, Reset, resume); an `unsettled`
+- [x] `weave-loader.test.ts`: arming via the settler (save frame, Reset, resume); an `unsettled`
       outcome (a rest speed no weave reaches, short cap) fires `onFinish`, saves nothing, and
       leaves play damping
-- [ ] `world.test.ts`: the Baumgarte setting reaches Jolt
-- [ ] e2e: `explosion.spec.ts` arm timeout comment (≈ 3 s of sim time now)
+- [x] `world.test.ts`: the Baumgarte setting reaches Jolt
+- [x] e2e: `explosion.spec.ts` arm timeout comment (≈ 3 s of sim time now)
 
 ### Phase 5: independent review
 
-- [ ] A separate agent with fresh context reviews the full diff against #84: correctness,
+- [x] A separate agent with fresh context reviews the full diff against #84: correctness,
       missed requirements, test coverage, regressions, security, performance, accessibility
-- [ ] Address every significant finding, or record here why not
+- [x] Address every significant finding, or record here why not
+
+Review findings (fresh-context agent; it re-ran the issue's case: still loading at 8 s at
+Baumgarte 0.2, armed at 3.18 s at 0.05; no state-machine bugs found). Addressed:
+
+1. **The cause was stated more firmly than the evidence.** The ADR, the plan and the code
+   comments now say that lowering `mBaumgarte` stops the cycle, and name position correction
+   only as the suspected mechanism, noting that zero position steps did not help and that no
+   energy budget was measured.
+2. **The global change also affects joints, and that was unmeasured.** Re-measured at 0.05 vs 0.2
+   (ADR 001 amendment table): three-point bend unchanged; joint gap 5× larger but ≤ 0.81 µm;
+   release peak KE ÷ stored within 1.4 points; cascade peak shares 15–26% (were 22–28%).
+3. **No test for the "could not settle" UI message.** It is now `wovenBombOutcomeMessage` in
+   `src/ui/settle-format.ts`, unit tested, and it names the fastest stick.
+4. **The message outlived a Reset.** A Reset that reloads the bomb now replaces it with "Loading
+   the bomb again…".
+5. **A 20 s give-up is longer than the 8–10 s asked for.** The woven bomb now gives up after 10 s
+   (`WEAVE_LOAD_MAX_SECONDS`), and `weave-loader.test.ts` asserts that.
+6. **"No longer chaotic" overstated it.** Now "bounded (1.2–4.1 s)".
+7. **`WeaveLoaderState`'s phase names differ from the loader's.** Documented as the settler's
+   state, to pass back to `restore` only.
+8. Nits: the grounds test's 4 m case is now a layout that really failed there at 0.2 (the 4 m
+   baseline was run for this: 19 of 20 armed, so the plan's 18 was corrected); ADR 004's 1.9 s
+   now notes 3.3 s; the issue comment's plan path was corrected.
+
+Found while checking other sticks: a jumbo-stick woven bomb never comes to rest, at either
+setting (0.40 cm/s at 0.2, 0.16 cm/s at 0.05, after 15 s). It is older than this change (#14's
+table had it), so it is filed as #99. With this change the panel reports it instead of loading
+for ever.
 
 ### Phase 6: verification and PR
 
@@ -129,5 +160,7 @@ never armed in 15 s.
 - #84's task "ship #14's presets" is done already: #14 closed with #15's woven bomb as the one
   preset (PR #81). The mini-stick weave is not a preset; it is measured here as an observation
   only.
+- The mini-stick weave (an observation, not a test): 20 of 20 layouts armed in 1.5–2.8 s on the
+  10 m ground, and each then held (peak ≤ 0.0064 cm/s).
 - The robustness bound asserted in tests is 8 s (the guidance's 8–10 s); the runtime cap is #67's
   20 s, shared with the builder.

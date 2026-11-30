@@ -23,6 +23,7 @@ import type { SimController } from '../sim/sim-controller';
 import type { SegmentedStick } from '../sim/stick-body';
 import { impulseToSim } from '../sim/units';
 import type { TriggersTestHook } from '../test-hook';
+import { WOVEN_BOMB_RELOADING, wovenBombOutcomeMessage } from './settle-format';
 
 /** The time scale slow motion switches to when an explosion is detected. */
 export const EXPLOSION_TIME_SCALE = 0.1;
@@ -216,10 +217,14 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
   const handle: TriggerPanelHandle = {
     attach(scene, controller) {
       attached?.offReset();
+      // Whether the status line says the bomb did not come to rest (#84), until a Reset reloads it.
+      let unsettledShown = false;
       const offResetListener = controller.onReset(() => {
         forget();
         // The weave loader (bound before this) has re-applied its phase: loading means own μ.
         applySettings(scene);
+        if (unsettledShown && loading(scene)) status.textContent = WOVEN_BOMB_RELOADING;
+        unsettledShown = false;
         if (scaleBeforeSlow !== undefined) {
           controller.timeScale = scaleBeforeSlow;
           scaleBeforeSlow = undefined;
@@ -230,7 +235,10 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
       const offArmed = scene.weave?.onFinish((outcome) => {
         applySettings(scene);
         if (!outcome.settled) {
-          status.textContent = `The bomb did not come to rest within ${Math.round(outcome.seconds)} s, so it is not armed and may not hold.`;
+          const fastest =
+            outcome.fastestStick === undefined ? undefined : scene.sticks[outcome.fastestStick];
+          status.textContent = wovenBombOutcomeMessage(outcome, fastest?.name);
+          unsettledShown = true;
         }
       });
       const offReset = () => {

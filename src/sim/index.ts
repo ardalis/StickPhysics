@@ -143,6 +143,7 @@ export { ExplosionDetector, DEFAULT_EXPLOSION_OPTIONS, type ExplosionOptions } f
 export {
   WeaveLoader,
   WEAVE_TENSION_SECONDS,
+  WEAVE_LOAD_MAX_SECONDS,
   type WeavePhase,
   type WeaveLoaderState,
   type WeaveLoaderOptions,

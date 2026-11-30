@@ -12,7 +12,7 @@ import { STICK_SIM_TUNING } from './stick-mapping';
 import { relativeError } from './testing/helpers';
 import { energyToSim } from './units';
 import { BASKET_WEAVE, buildWeave } from './weave';
-import { WEAVE_TENSION_SECONDS, WeaveLoader } from './weave-loader';
+import { WEAVE_LOAD_MAX_SECONDS, WEAVE_TENSION_SECONDS, WeaveLoader } from './weave-loader';
 import { PhysicsWorld } from './world';
 
 /** The bomb arms within this long, s of sim time (measured 3.3 s; 2.7–3.7 s perturbed, #84). */
@@ -52,6 +52,8 @@ describe('the basket-weave scene', () => {
         'column-3',
       ]);
       expect(fresh.weave!.phase).toBe('loading');
+      // Bounded: it gives up (and the Explosion panel says so) after this long.
+      expect(fresh.weave!.maxSeconds).toBe(WEAVE_LOAD_MAX_SECONDS);
       for (const s of fresh.sticks) {
         expect(s.stick.dampingRatio).toBe(STICK_SIM_TUNING.settlingDampingRatio);
       }

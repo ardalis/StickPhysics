@@ -380,7 +380,7 @@ reused or `Jolt.destroy`ed, so `src/sim` should wrap it (see Consequences).
 **Problem.** Whether a woven bomb came to rest depended on the last bits of its layout
 ([#84](https://github.com/ardalis/StickPhysics/issues/84)). The basket weave (ADR 004) under
 ±0.05–0.1 mm spacing changes or 1e-9 relative jitter came to rest in 1.3–10.8 s, or never: 1–3 of
-20 layouts never did on each ground slab size tried (2, 4, 10 and 20 m). The ground's size alone
+the 20 layouts never did, on each ground slab size tried (2, 4, 10 and 20 m). The ground's size alone
 changed the outcome ([#83](https://github.com/ardalis/StickPhysics/issues/83)).
 
 **Cause.** In the runs that never came to rest, the whole weave rocked as one rigid body at about
@@ -399,9 +399,20 @@ changed on the same rocking state (snapshots 4–12 s into a failing run, each f
 | `mPenetrationSlop` 0.001 or 0.003 cm                                                                                         | 4 of 4       | +7–9% (another equilibrium) |
 | position steps 0 or 8; ζ 0.9; friction ×3 or ×0.3; 40 velocity steps; no warm start; no manifold reduction; body damping 5/s | 0            | —                           |
 
-The position correction is the energy source. At the crossings, each carrying about 8 N, it moves
-the bodies with no matching change in velocity. While the weave rocks, that does net work on it,
-and how often the rocking dies out rises steadily as `mBaumgarte` falls. Settling procedures were
+What the measurements show is that lowering `mBaumgarte` stops the cycle, and the lower it is,
+the more often the cycle stops, without changing the equilibrium: the stored energy stays put.
+Neither restitution, friction nor damping had that effect. The suspected mechanism is Jolt's
+position correction at the crossings, each of which carries about 8 N. The correction moves the
+bodies without changing their velocities, so while the weave rocks it can do net work on it. That
+was not measured as an energy budget, and two results do not fit it simply:
+
+- With no position steps at all, the cycle went on. Penetration is then never corrected and builds
+  up, which may feed the rocking some other way.
+- A smaller penetration slop, which means more correction, also stopped it. It does so by moving
+  the weave to another equilibrium (+7–9% stored energy), so it changes the model and was not
+  used.
+
+`mBaumgarte` also sets how fast joint drift is corrected, not only contact penetration. Settling procedures were
 measured too, across the 20 layouts on all four ground sizes (80 runs, a 15 s cap, then 5 s at
 play damping). Body damping while loading hid the cycle rather than removing it: at 50–100/s,
 bombs that "armed" started flapping again at play damping, at up to 9 cm/s. Restitution 0 and
@@ -414,15 +425,26 @@ within ~3 ms. 0.02 also removed the cycle but was too soft: after arming, the ho
 
 | Basket weave, 80 runs | Armed    | Arm time            | Peak speed in the 5 s hold |
 | --------------------- | -------- | ------------------- | -------------------------- |
-| `mBaumgarte` 0.2      | 72 of 80 | 1.3–10.8 s or never | ≤ 0.010 cm/s               |
+| `mBaumgarte` 0.2      | 73 of 80 | 1.3–10.8 s or never | ≤ 0.010 cm/s               |
 | **`mBaumgarte` 0.05** | 80 of 80 | 1.2–4.1 s           | ≤ 0.012 cm/s               |
 
-**Consequences.** Arming is bounded and no longer chaotic: 2.7–3.7 s on the app's 10 m ground for
-every layout, up from 1.9 s for the unperturbed one. The other measured results did not move
-enough to fail any test: the three-point bend, the release energy, presets, the ground,
-`weave.test.ts`'s hold and the explosion tests. The one exception was `weave.test.ts`'s 3 s settle
-cap, which is now 5 s. The numbers in this ADR's tables were measured at 0.2 and were not
-re-measured. `woven-bomb-robustness.test.ts` and `woven-bomb-arming-*.test.ts` arm 24 perturbed
+**Consequences.** Arming is bounded: 2.7–3.7 s on the app's 10 m ground for every layout, up from
+1.9 s for the unperturbed one. It still varies (1.2–4.1 s over all the runs above), but it always
+ends. Re-measured at 0.05 against 0.2 (`stick-validation.test.ts`'s scenarios, standard / jumbo /
+mini stick, and `explosion.test.ts`'s three cascades):
+
+| Quantity                              | `mBaumgarte` 0.2       | 0.05                   |
+| ------------------------------------- | ---------------------- | ---------------------- |
+| Three-point bend error                | −2.02 / −2.47 / −3.77% | −2.03 / −2.48 / −3.75% |
+| Largest joint gap in a held 5% bend   | 0.04 / 0.04 / 0.15 µm  | 0.20 / 0.16 / 0.81 µm  |
+| Release, peak KE ÷ stored             | 57.5 / 53.9 / 43.1%    | 58.8 / 54.0 / 44.0%    |
+| Woven bomb cascades, peak KE ÷ stored | 22–28%                 | 15–26%                 |
+
+The joints drift about 5× more, but stay well under a micrometre. The cascades start from a
+different armed state, so their spread is that of the explosion itself, not a measure of
+accuracy. Every test passes, including the release-energy bounds. The one tolerance changed was
+`weave.test.ts`'s 3 s settle cap, now 5 s (measured 3.3 s). This ADR's spike tables were measured
+at 0.2 and were not re-run. `woven-bomb-robustness.test.ts` and `woven-bomb-arming-*.test.ts` arm 24 perturbed
 bombs (four of them on 2, 4 and 20 m grounds) within 8 s. Plan:
 [`docs/plans/2026-11-30-issue-084-woven-settling.md`](../plans/2026-11-30-issue-084-woven-settling.md).
 

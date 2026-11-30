@@ -73,9 +73,10 @@ export interface PhysicsSettings {
 export const DEFAULT_PHYSICS_SETTINGS: PhysicsSettings = Object.freeze({
   numVelocitySteps: 20, // Jolt default 10; 20 brings release energy to ~100% of stored
   numPositionSteps: 2,
-  // Jolt's default is 0.2. At 0.2 the position correction at a woven bomb's heavily loaded
-  // crossings does net work on the weave while it rocks on the ground, so on some float paths it
-  // never came to rest (#84). 0.05 still closes a penetration within ~3 ms at 3840 Hz.
+  // Jolt's default is 0.2. At 0.2 a woven bomb could keep rocking on the ground for good on some
+  // float paths (#84; suspected: the position correction at its heavily loaded crossings does net
+  // work while it rocks). 0.05 stops that, and still closes a penetration, or a joint's drift,
+  // within ~3 ms at 3840 Hz (ADR 001's amendment has the measurements).
   baumgarte: 0.05,
   penetrationSlop: 0.01, // 0.1 mm
   speculativeContactDistance: 0.1, // 1 mm

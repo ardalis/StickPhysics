@@ -6,10 +6,11 @@
  * It is #67's {@link SceneSettler} with the weave (the builder's woven Settle runs the same
  * code), started at once. Phases: `loading` (the tension ramp, then settling, at
  * `STICK_SIM_TUNING.settlingDampingRatio`) → `armed` (at rest; play damping: each stick's
- * definition ζ) or `unsettled` (still moving after {@link WeaveLoaderOptions.maxSeconds}; play
- * damping, nothing saved). Arming is therefore bounded, and a bomb that does not come to rest is
+ * definition ζ) or `unsettled` (still moving after {@link WEAVE_LOAD_MAX_SECONDS}; play damping,
+ * nothing saved). Arming is therefore bounded, and a bomb that does not come to rest is
  * reported rather than waited on silently. Since #84's fix (ADR 001's Baumgarte amendment), the
- * basket weave arms within 1.2–4.1 s under every layout perturbation measured.
+ * standard basket weave arms within 1.2–4.1 s under every layout perturbation measured; with
+ * jumbo sticks it does not come to rest (#99), and the Explosion panel says so.
  *
  * Jolt snapshots hold neither the tension ramp (a JS substep listener) nor spring settings.
  * {@link WeaveLoader.bind} therefore records the loader's state with every save and re-applies
@@ -33,14 +34,26 @@ export { WEAVE_TENSION_SECONDS } from './weave';
 
 export type WeavePhase = 'loading' | 'armed' | 'unsettled';
 
-/** What {@link WeaveLoader.capture} records; plain data (the settler's state). */
+/**
+ * How long a woven bomb may take to load before it is reported as not coming to rest, s of sim
+ * time: 2.5× the slowest standard or mini basket weave measured since #84 (4.1 s, under layout
+ * perturbations, other ground sizes, surfaces and gravities). Shorter than the builder's
+ * `MAX_SETTLE_SECONDS` (20 s), which allows for any layout a user builds.
+ */
+export const WEAVE_LOAD_MAX_SECONDS = 10;
+
+/**
+ * What {@link WeaveLoader.capture} records: the settler's state, plain data, to pass back to
+ * {@link WeaveLoader.restore} only. Its `phase` is the settler's (`settling` while the loader is
+ * `loading`, `settled` once `armed`, `unsettled`).
+ */
 export type WeaveLoaderState = SettlerState;
 
 export interface WeaveLoaderOptions {
   /** The joints' damping ratio once loading ends. Default: each stick's ratio when the loader is made. */
   readonly playDampingRatio?: number;
   readonly equilibrium?: EquilibriumOptions;
-  /** Loading gives up after this, s of sim time. Default `MAX_SETTLE_SECONDS` (#67's 20 s). */
+  /** Loading gives up after this, s of sim time. Default {@link WEAVE_LOAD_MAX_SECONDS}. */
   readonly maxSeconds?: number;
 }
 
@@ -67,7 +80,7 @@ export class WeaveLoader {
     this.settler = new SceneSettler(world, weave.sticks, {
       weave,
       ...(options.equilibrium && { equilibrium: options.equilibrium }),
-      ...(options.maxSeconds !== undefined && { maxSeconds: options.maxSeconds }),
+      maxSeconds: options.maxSeconds ?? WEAVE_LOAD_MAX_SECONDS,
     });
     this.settler.startSettle();
     this.initial = this.settler.capture();

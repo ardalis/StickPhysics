@@ -168,7 +168,7 @@ impulses gives a utilization that is exact by construction and needs no listener
 ### Positive
 
 - `src/sim/weave.test.ts` proves it: `BASKET_WEAVE` settles within 2 s of starting to load
-  (1.9 s with #74), then holds for 5 s at the play damping ratio with KE ≤ 3.5e-13 J, 0.02 µm
+  (1.9 s with #74; about 3.3 s since #84's Baumgarte change), then holds for 5 s at the play damping ratio with KE ≤ 3.5e-13 J, 0.02 µm
   in-plane and 0.3 µm vertical movement, 117.9 mJ stored (stable within 0.001%), peak stress 62%
   of birch's modulus of rupture, every load-bearing contact at ≤ 0.37 of μ. (As first written:
   ζ = 0.5, 1.5 s, 1.8e-11 J, 6.6 µm and 22 µm.) With stick friction lowered to 0.02 the same

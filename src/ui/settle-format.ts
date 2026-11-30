@@ -27,3 +27,22 @@ export function settleOutcomeMessage(outcome: SettleOutcome, label?: string): st
     'so nothing was saved. Back to building to change it.'
   );
 }
+
+/**
+ * The Explosion panel's status line once the woven bomb has finished loading (#84): empty when it
+ * armed (the bomb itself shows that), otherwise that it did not come to rest, naming the fastest
+ * stick (`label`) if known.
+ */
+export function wovenBombOutcomeMessage(outcome: SettleOutcome, label?: string): string {
+  if (outcome.settled) return '';
+  const who = label
+    ? `${label} was still moving at ${formatSpeed(outcome.maxSpeed)}`
+    : 'it was still moving';
+  return (
+    `The bomb did not come to rest within ${outcome.seconds.toFixed(1)} s (${who}), so it is ` +
+    'not armed and may not hold. Reset loads it again.'
+  );
+}
+
+/** The Explosion panel's status line while the woven bomb loads again after a Reset. */
+export const WOVEN_BOMB_RELOADING = 'Loading the bomb again…';

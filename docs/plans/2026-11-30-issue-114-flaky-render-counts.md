@@ -28,7 +28,10 @@ machine. Real contention also slows the physics worker and the GPU process.
    at rest draws nothing, so the draw count was bounded by the frame rate during that fall. #130
    runs the fall at 0.05× (about 2.8 s of wall time), so the `> start + 5` check holds down to
    about 2 fps. Reviewed: the check still fails if a playing, moving scene stops drawing, and the
-   slow-motion test right after it checks that every display frame draws. No further change.
+   slow-motion test right after it checks that every display frame draws. One leftover (found in
+   review): the test turned the debug overlay on only after the draw count passed, then expected
+   a number for its frame rate. On a slow page that read could fall after the landing, when the
+   overlay rightly says "idle". The overlay now goes up before Reset and is read during the fall.
 3. **Other draw-count assertions** (`render.frames` is read only in these two specs):
    - Release in the three-point bend (`> idleFrames + 5` at 1×): the released stick is still
      moving 5 s later (the sim advances only 0.3–0.65 s in that time), so it drew 62–148 frames
@@ -43,6 +46,8 @@ machine. Real contention also slows the physics worker and the GPU process.
       (`waitForSynced`) and one display frame has passed. That frame may draw the frame the worker
       paused on. Then expect **exactly 0** draws over 500 ms, as before. The guarantee is
       unchanged: a paused replay never redraws.
+- [x] `render-on-demand.spec.ts`: show the debug overlay before Reset and read its frame rate
+      during the fall (review finding).
 - [x] Mutation check: a paused replay that redraws every frame (or once later) still fails the
       test.
 
@@ -58,8 +63,12 @@ machine. Real contention also slows the physics worker and the GPU process.
 
 ## Phase 3: Independent review
 
-- [ ] Review of the full diff by a separate agent (fresh context).
-- [ ] Address significant findings.
+- [x] Review of the full diff by a separate agent (fresh context). It agreed with the diagnosis
+      and the rAF ordering argument.
+- [x] Address significant findings: the overlay read above. Out of scope, filed as #134: the
+      "no poke happened" checks in `mobile.spec.ts` wait a fixed 500 ms for a worker reply, so
+      they can pass when they should fail. Not addressed: a `ResizeObserver` draw after the ack
+      (theoretical; the canvas size does not depend on the replay controls' text).
 
 ## Phase 4: Verification
 

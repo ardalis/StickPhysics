@@ -72,13 +72,14 @@ test('a playing scene draws, a paused one goes idle, and the overlay says so', a
   await expect
     .poll(() => page.evaluate(() => window.__stickPhysics!.sim!.timeScale))
     .toBeCloseTo(0.05, 9);
-  const start = await frames(page);
-  await page.getByRole('button', { name: 'Reset simulation' }).click();
-  await expect.poll(() => frames(page)).toBeGreaterThan(start + 5);
-
+  // The overlay goes up before the fall, so its frame rate is read while the stick still falls:
+  // after the landing it would rightly say "idle" (#114).
   await page.getByRole('checkbox', { name: 'Show debug overlay' }).check();
   const fps = page.getByRole('region', { name: 'Debug overlay' }).locator('[data-stat="fps"]');
+  const start = await frames(page);
+  await page.getByRole('button', { name: 'Reset simulation' }).click();
   await expect(fps).toHaveText(/^\d+$/);
+  await expect.poll(() => frames(page)).toBeGreaterThan(start + 5);
 
   await page.getByRole('button', { name: 'Pause' }).click();
   await expectIdle(page);

@@ -250,3 +250,45 @@ test('add a stick to a woven basket, flip crossings, Settle (#78)', async ({ pag
   await expect(page.locator('#builder-status')).toContainText('Settling: the weave is loaded');
   expect((await builder(page)).phase).toBe('settling');
 });
+
+test('warn about overlapping sticks, raise one, and Settle anyway (#49)', async ({ page }) => {
+  await page.getByRole('button', { name: 'Pause' }).click();
+  const add = page.getByRole('button', { name: 'Add stick' });
+  await add.click();
+  await add.click();
+  // Turned across stick 1 at the same lift: one inside the other by a thickness (2 mm).
+  await page.getByRole('spinbutton', { name: 'Turn (degrees)' }).fill('90');
+  await page.getByRole('spinbutton', { name: 'Z (mm)' }).fill('0');
+  const overlaps = page.getByRole('group', { name: 'Overlapping sticks' });
+  await expect(overlaps).toContainText('Stick 1 and Stick 2 overlap by 2.0 mm');
+  expect((await builder(page)).overlaps).toMatchObject([
+    { a: 'stick-1', b: 'stick-2', raise: 'stick-2' },
+  ]);
+  await expect(page.locator('#builder-plan .plan-stick.overlapping')).toHaveCount(2);
+
+  // Settle warns first, and does not settle.
+  const settle = page.locator('#builder-settle');
+  await settle.click();
+  await expect(page.locator('#builder-status')).toContainText(
+    'Stick 1 and Stick 2 start inside each other',
+  );
+  await expect(settle).toHaveText('Settle anyway');
+  expect((await builder(page)).phase).toBe('building');
+
+  // Raise lifts stick 2 to rest on stick 1: the warning goes, and Settle is plain Settle again.
+  await overlaps.getByRole('button', { name: 'Raise Stick 2' }).click();
+  await expect(overlaps).toBeHidden();
+  expect((await builder(page)).overlaps).toEqual([]);
+  const raised = (await builder(page)).sticks[1]!.pose.height;
+  expect(raised).toBeGreaterThan(0.3);
+  expect(raised).toBeLessThan(0.32);
+  await expect(settle).toHaveText('Settle');
+
+  // Undo brings the overlap back; Settle anyway (the second press) settles.
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(overlaps).toBeVisible();
+  await settle.click();
+  await expect(settle).toHaveText('Settle anyway');
+  await settle.click();
+  await expect.poll(async () => (await builder(page)).phase).not.toBe('building');
+});

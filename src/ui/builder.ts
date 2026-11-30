@@ -9,6 +9,9 @@
  * saved, so Reset returns to the settled structure. If they are still moving when Settle gives up,
  * the panel says so and nothing is saved.
  *
+ * Overlaps (#49): sticks that start inside each other are listed, with a Raise button, and drawn
+ * in a warning colour; Settle then warns once and needs a second press ("Settle anyway").
+ *
  * Keyboard: Delete removes the selected stick; Ctrl/⌘ + Z undoes, Ctrl/⌘ + Shift + Z or
  * Ctrl + Y redoes. They are not single-character shortcuts (WCAG 2.1.4), and they are left to
  * text fields when one has focus.
@@ -36,6 +39,7 @@ import {
   weaveScene,
 } from '../sim/scene-crossings';
 import { History } from '../sim/scene-history';
+import { raiseClear, sceneOverlaps, type StickOverlap } from '../sim/scene-overlaps';
 import { SceneSettler } from '../sim/scene-settler';
 import type { SimController } from '../sim/sim-controller';
 import type { StickDefinition } from '../sim/stick-definition';
@@ -80,7 +84,8 @@ export interface BuilderOptions {
    * panel is still applying it.
    */
   definition(): StickDefinition;
-  readonly colors: { readonly stick: number; readonly selected: number };
+  /** Stick colours in the 3D view; `overlap` marks a stick inside another (#49). */
+  readonly colors: { readonly stick: number; readonly selected: number; readonly overlap: number };
 }
 
 export interface BuilderAttachment {
@@ -122,6 +127,14 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
   /** A field edit waits for its rebuild (see {@link FIELD_REBUILD_INTERVAL}). */
   let rebuildPending = false;
   let lastRebuildAt = -Infinity;
+  /** The description Settle last warned about overlaps in: a second press settles it (#49). */
+  let settleWarnedFor: SceneDescription | undefined;
+  /** {@link sceneOverlaps} of the last description asked about (descriptions are immutable). */
+  let overlapMemo: { scene: SceneDescription; overlaps: readonly StickOverlap[] } | undefined;
+  const overlapsOf = (scene: SceneDescription): readonly StickOverlap[] => {
+    if (overlapMemo?.scene !== scene) overlapMemo = { scene, overlaps: sceneOverlaps(scene) };
+    return overlapMemo.overlaps;
+  };
 
   const addDefinition = () => attached?.scene.stickDefinition ?? options.definition();
 
@@ -202,7 +215,9 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     }
     if (announceCrossings) message = withCrossingNews(edited, next, message);
     if (refuse(sceneDescriptionErrors(next))) return;
+    message = withOverlapNews(history.present, next, message);
     history.push(next, coalesceKey);
+    settleWarnedFor = undefined;
     status = message;
     if (coalesceKey === undefined) {
       if (!rebuildNow(() => history.discard())) return;
@@ -216,6 +231,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
   const restore = (value: SceneDescription | undefined, message: string, back: () => void) => {
     if (!value) return;
     fieldRun = undefined;
+    settleWarnedFor = undefined;
     if (!value.sticks.some((s) => s.id === selectedId)) selectedId = value.sticks.at(-1)?.id;
     status = message;
     if (!rebuildNow(back)) return;
@@ -257,6 +273,21 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       news.push(`${added} new crossing${added === 1 ? '' : 's'}, over and under alternating.`);
     if (dropped > 0) news.push(`${dropped} crossing${dropped === 1 ? '' : 's'} no longer cross.`);
     return news.length > 0 ? join(news.join(' ')) : message;
+  };
+
+  /**
+   * `message`, plus a warning when an edit leaves more overlapping pairs than before (#49). A
+   * field edit's (empty) message stays empty: the Overlapping sticks group shows them.
+   */
+  const withOverlapNews = (
+    before: SceneDescription,
+    next: SceneDescription,
+    message: string,
+  ): string => {
+    if (!message) return message;
+    const n = overlapsOf(next).length;
+    if (n <= overlapsOf(before).length) return message;
+    return `${message} ${n === 1 ? 'Two sticks start' : `${n} pairs of sticks start`} inside each other.`;
   };
 
   /** The crossings for the panel: each listed one, with where it is in plan view. */
@@ -368,6 +399,19 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
           { announceCrossings: false },
         );
       }),
+    onRaise: (id) =>
+      run(() => {
+        const height = raiseClear(history.present, id);
+        if (height === undefined) {
+          status = `${stickLabel(id)} cannot be raised clear: move it instead.`;
+          render();
+          return;
+        }
+        commit(
+          updateStick(history.present, id, { pose: { height } }),
+          `Raised ${stickLabel(id)} to rest on the sticks it overlapped.`,
+        );
+      }),
     onFieldDone: () => endFieldRun(),
     onUndo: () => run(undo),
     onRedo: () => run(redo),
@@ -390,6 +434,19 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
   }
 
   function settle(): void {
+    // Overlapping sticks get pushed apart hard: warn once, then a second press settles (#49).
+    const overlaps = overlapsOf(history.present);
+    if (overlaps.length > 0 && settleWarnedFor !== history.present) {
+      settleWarnedFor = history.present;
+      const pairs = overlaps.map((o) => `${stickLabel(o.a)} and ${stickLabel(o.b)}`);
+      const shown = pairs.length > 3 ? [...pairs.slice(0, 3), 'more'] : pairs;
+      status =
+        `Not settled yet: ${shown.join(', ')} start inside each other, and Settle would push ` +
+        'them apart hard. Raise or move one, or press Settle anyway.';
+      render();
+      return;
+    }
+    settleWarnedFor = undefined;
     // A field edit still waiting for its rebuild must be built before it settles.
     if (rebuildPending && !rebuildNow(() => history.discard())) return;
     if (!attached || !attached.settler.startSettle()) return;
@@ -410,8 +467,15 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
   }
 
   function paintSelection(): void {
+    const overlapping = new Set(overlapsOf(history.present).flatMap((o) => [o.a, o.b]));
     for (const [id, view] of attached?.views ?? []) {
-      view.setColor(id === selectedId ? options.colors.selected : options.colors.stick);
+      view.setColor(
+        id === selectedId
+          ? options.colors.selected
+          : overlapping.has(id)
+            ? options.colors.overlap
+            : options.colors.stick,
+      );
     }
   }
 
@@ -428,6 +492,8 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       addName: addDefinition().name,
       woven: isWoven(history.present),
       crossings: crossingViews(history.present),
+      overlaps: overlapsOf(history.present),
+      settleConfirm: settleWarnedFor !== undefined && settleWarnedFor === history.present,
     });
   }
 
@@ -511,7 +577,9 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
           if (outcome.settled) controller.saveState();
           const fastest = outcome.fastestStick;
           const id = fastest === undefined ? undefined : attached.scene.sticks[fastest]?.name;
-          status = settleOutcomeMessage(outcome, id && stickLabel(id));
+          // A woven scene says when it settled relaxed, holding no tension (#78).
+          const weave = attached.scene.builderWeave;
+          status = settleOutcomeMessage(outcome, id && stickLabel(id), weave?.elasticEnergy());
           options.playbackChanged();
           render();
         }
@@ -548,6 +616,14 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       },
       get woven() {
         return isWoven(history.present);
+      },
+      get overlaps() {
+        return overlapsOf(history.present).map(({ a, b, depth, raise }) => ({
+          a,
+          b,
+          depth,
+          raise,
+        }));
       },
       get crossings() {
         return (history.present.crossings ?? []).map(({ a, b, over }) => ({ a, b, over }));

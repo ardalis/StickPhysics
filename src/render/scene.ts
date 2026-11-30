@@ -235,6 +235,8 @@ const SLIP_GLOW_COLOR = 0x00b7ff;
 const SLIP_GLOW_INTENSITY = 0.6;
 /** The builder's selected stick (#12): a clear blue against birch and the ground. */
 export const SELECTED_STICK_COLOR = 0x6f9fe0;
+/** A builder stick that starts inside another (#49): magenta, apart from tension red and slip cyan. */
+export const OVERLAP_STICK_COLOR = 0xc64fd0;
 const PRESS_POINT_COLOR = 0x3f6fb5;
 /** Arrow colour while the press point touches the stick, and while it does not. */
 const ARROW_COLOR_LOADED = 0xc0392b;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { formatSettling, settleOutcomeMessage } from './settle-format';
+import { energyToSim } from '../sim/units';
+import { RELAXED_ENERGY, formatSettling, settleOutcomeMessage } from './settle-format';
 
 describe('formatSettling', () => {
   it('shows the running time to a tenth of a second', () => {
@@ -18,6 +19,17 @@ describe('settleOutcomeMessage', () => {
       fastestStick: 0,
     });
     expect(message).toBe('Settled after 1.9 s. Reset simulation returns to this settled state.');
+  });
+
+  it('says when a settled weave relaxed and holds no tension (#78, #49)', () => {
+    const outcome = { settled: true, seconds: 1.1, maxSpeed: 0, fastestStick: 0 };
+    const relaxed = settleOutcomeMessage(outcome, undefined, energyToSim(0.0001));
+    expect(relaxed).toMatch(/^Settled after 1\.1 s\./);
+    expect(relaxed).toContain('This layout relaxed: the sticks hold no tension');
+    // A tensioned weave (the basket stores about 118 mJ) gets no hint, nor does a plain scene.
+    expect(settleOutcomeMessage(outcome, undefined, energyToSim(0.118))).not.toContain('relaxed');
+    expect(settleOutcomeMessage(outcome)).not.toContain('relaxed');
+    expect(RELAXED_ENERGY).toBe(energyToSim(0.001));
   });
 
   it('says clearly that an unsettled structure did not settle, which stick moved, and how fast', () => {

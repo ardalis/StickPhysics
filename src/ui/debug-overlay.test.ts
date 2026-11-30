@@ -3,6 +3,7 @@ import type { SimStats, StabilityReport } from '../sim/sim-controller';
 import { energyToSim } from '../sim/units';
 import {
   formatFriction,
+  formatHolding,
   formatMillijoules,
   formatOverlayRows,
   formatSettled,
@@ -37,6 +38,7 @@ describe('formatOverlayRows', () => {
       elastic: 'n/a',
       settled: '—',
       friction: '—',
+      holding: '—',
     });
   });
 
@@ -78,7 +80,7 @@ describe('stability rows (#13)', () => {
     restingFor: 0,
     maxSpeed: 0.123,
     restSpeed: 0.05,
-    friction: { loadedContacts: 9, maxUtilization: 0.374, nearSlipping: 0 },
+    friction: { loadedContacts: 9, maxUtilization: 0.374, nearSlipping: 0, holdingFriction: 0.149 },
   };
 
   it('shows whether the structure has settled', () => {
@@ -86,6 +88,14 @@ describe('stability rows (#13)', () => {
     expect(formatSettled({ ...report, maxSpeed: 31 })).toBe('no (0.310 m/s)');
     expect(formatSettled({ ...report, settled: true, restingFor: 2.34 })).toBe('yes (2.3 s)');
     expect(formatSettled({ ...report, maxSpeed: 0.01 })).toBe('settling');
+  });
+
+  it('shows the predicted holding threshold (#15)', () => {
+    expect(formatHolding(report)).toBe('μ 0.15');
+    expect(formatHolding(undefined)).toBe('—');
+    expect(formatHolding({ ...report, friction: { ...report.friction, holdingFriction: 0 } })).toBe(
+      '—',
+    );
   });
 
   it('shows the highest friction use and the contacts near slipping', () => {

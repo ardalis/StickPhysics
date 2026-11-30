@@ -11,6 +11,7 @@
  * | mass                              | kg               | 1 kg             |
  * | time                              | s                | 1 s              |
  * | force                             | kg·cm/s²         | 0.01 N           |
+ * | impulse (momentum)                | kg·cm/s          | 0.01 N·s         |
  * | torque, energy, angular stiffness | kg·cm²/s²        | 1e-4 N·m (J)     |
  * | angular damping                   | kg·cm²/s         | 1e-4 N·m·s       |
  * | linear stiffness                  | kg/s² (= N/m)    | 1 N/m            |
@@ -58,6 +59,11 @@ export const timeFromSim = (sim: number): number => sim / TIME_SCALE;
 
 export const forceToSim = (newtons: number): number => newtons * FORCE_SCALE;
 export const forceFromSim = (sim: number): number => sim / FORCE_SCALE;
+
+/** Impulse (momentum), N·s → sim (kg·cm/s). */
+export const impulseToSim = (newtonSeconds: number): number =>
+  newtonSeconds * FORCE_SCALE * TIME_SCALE;
+export const impulseFromSim = (sim: number): number => sim / (FORCE_SCALE * TIME_SCALE);
 
 /** Torque, N·m → sim. */
 export const torqueToSim = (newtonMetres: number): number => newtonMetres * ENERGY_SCALE;

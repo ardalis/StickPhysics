@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Quat, Vec3 } from '../sim/math';
 import type { StickSimParameters } from '../sim/stick-mapping';
-import { lengthFromSim } from '../sim/units';
+import { lengthFromSim, lengthToSim } from '../sim/units';
 import { stressRatioPerRadian } from '../sim/tension';
 import { RenderGate } from './render-gate';
 import {
@@ -69,6 +69,22 @@ export interface StickViewOptions {
   readonly highlight?: () => boolean;
 }
 
+/**
+ * A poke (#15): where the user clicked or dragged on a stick. Sim units; the direction is a unit
+ * vector in the world frame (render and sim axes agree).
+ */
+export interface PokeHit {
+  /** The view's source, as passed to {@link SceneHandle.addStickView}. */
+  readonly source: StickPoseSource;
+  /** The point on the stick's surface that was hit, cm. */
+  readonly point: Vec3;
+  /**
+   * A click: along the view ray, into the stick as seen. A drag that started on the stick: from
+   * the hit point towards where the pointer was released, in the plane facing the camera.
+   */
+  readonly direction: Vec3;
+}
+
 /** Changes a stick view after it was added (#12: the builder highlights the selected stick). */
 export interface StickViewHandle {
   /**
@@ -119,6 +135,14 @@ export interface SceneHandle {
   ): void;
   /** Removes every body, stick and press point view (e.g. before rebuilding the scene). */
   clearViews(): void;
+  /**
+   * Turns the poke tool on (a handler) or off (#15). While on, a click on any stick, or a drag
+   * that starts on one, calls the handler instead of picking, and such a drag does not move the
+   * camera. Press points still take a click first.
+   */
+  setPokeHandler(handler: ((hit: PokeHit) => void) | undefined): void;
+  /** Where a sim point (cm) shows on the page, CSS px (client coordinates); for the e2e hook. */
+  project(point: Vec3): { x: number; y: number };
   /** Sets the ground's colour (e.g. per surface preset). */
   setGroundColor(color: THREE.ColorRepresentation): void;
   /** Returns the camera to its starting position and target. */
@@ -417,6 +441,149 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointermove', onPointerMove);
 
+  // The poke tool (#15). Its listeners run in the capture phase, so they see a press before
+  // OrbitControls (a target's capture listeners run first) and can keep the camera still.
+  let pokeHandler: ((hit: PokeHit) => void) | undefined;
+  let poke:
+    | {
+        source: StickPoseSource;
+        /** The hit, in the frame of the segment nearest it (sim cm), so it moves with the stick. */
+        segment: number;
+        local: THREE.Vector3;
+        ray: THREE.Vector3;
+        x: number;
+        y: number;
+        pointerId: number;
+      }
+    | undefined;
+  const scratchQuat = new THREE.Quaternion();
+  /** Sim point → (nearest segment, offset in its frame), and back, from the current poses. */
+  const toSegmentFrame = (source: StickPoseSource, simPoint: THREE.Vector3) => {
+    const poses = source.segmentPoses();
+    let segment = 0;
+    let best = Number.POSITIVE_INFINITY;
+    poses.forEach((pose, i) => {
+      const d = simPoint.distanceToSquared(pose.position as THREE.Vector3Like);
+      if (d < best) {
+        best = d;
+        segment = i;
+      }
+    });
+    const pose = poses[segment]!;
+    const q = pose.rotation;
+    scratchQuat.set(q.x, q.y, q.z, q.w).invert();
+    const local = simPoint
+      .clone()
+      .sub(pose.position as THREE.Vector3Like)
+      .applyQuaternion(scratchQuat);
+    return { segment, local };
+  };
+  const fromSegmentFrame = (source: StickPoseSource, segment: number, local: THREE.Vector3) => {
+    const pose = source.segmentPoses()[segment];
+    if (!pose) return undefined;
+    const q = pose.rotation;
+    scratchQuat.set(q.x, q.y, q.z, q.w);
+    return local
+      .clone()
+      .applyQuaternion(scratchQuat)
+      .add(pose.position as THREE.Vector3Like);
+  };
+  const dragPlane = new THREE.Plane();
+  const dragEnd = new THREE.Vector3();
+  const setRay = (event: PointerEvent) => {
+    const rect = canvas.getBoundingClientRect();
+    pointer.set(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    raycaster.setFromCamera(pointer, camera);
+  };
+  /** The stick under the pointer, unless a press point is in front of it. */
+  const stickUnder = (event: PointerEvent) => {
+    if (stickViews.length === 0) return undefined;
+    setRay(event);
+    const targets = pressViews.filter((v) => v.group.visible).map((v) => v.hit);
+    if (raycaster.intersectObjects(targets, false)[0]) return undefined;
+    const hit = raycaster.intersectObjects(
+      stickViews.map((v) => v.mesh),
+      false,
+    )[0];
+    const view = hit && stickViews.find((v) => v.mesh === hit.object);
+    return view && hit ? { source: view.source, point: hit.point.clone() } : undefined;
+  };
+  const onPokeDown = (event: PointerEvent) => {
+    if (!pokeHandler || event.button !== 0) return;
+    const hit = stickUnder(event);
+    if (!hit) return;
+    controls.enabled = false; // this press pokes; it does not rotate the camera
+    // Capture the pointer, so a release outside the canvas still ends the poke.
+    try {
+      canvas.setPointerCapture(event.pointerId);
+    } catch {
+      // Not capturable (e.g. a synthetic event): pointerup on the canvas still ends it.
+    }
+    const sim = hit.point.clone().multiplyScalar(lengthToSim(1));
+    poke = {
+      source: hit.source,
+      ...toSegmentFrame(hit.source, sim),
+      ray: raycaster.ray.direction.clone(),
+      x: event.clientX,
+      y: event.clientY,
+      pointerId: event.pointerId,
+    };
+  };
+  const endPoke = () => {
+    const id = poke?.pointerId;
+    poke = undefined;
+    controls.enabled = true;
+    if (id !== undefined && canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+  };
+  const onPokeUp = (event: PointerEvent) => {
+    const start = poke;
+    if (!start || event.button !== 0) return;
+    endPoke();
+    downAt = undefined; // not a pick as well
+    // Where the hit point is now: the stick may have moved since the press (while playing).
+    const simPoint = fromSegmentFrame(start.source, start.segment, start.local);
+    if (!simPoint) return;
+    const point = simPoint.clone().multiplyScalar(simToRender(1)); // render m
+    let direction = start.ray;
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > CLICK_SLOP_PX) {
+      setRay(event);
+      const facing = camera.getWorldDirection(new THREE.Vector3());
+      dragPlane.setFromNormalAndCoplanarPoint(facing, point);
+      if (raycaster.ray.intersectPlane(dragPlane, dragEnd)) {
+        const drag = dragEnd.clone().sub(point);
+        if (drag.lengthSq() > 0) direction = drag.normalize();
+      }
+    }
+    pokeHandler?.({
+      source: start.source,
+      point: { x: simPoint.x, y: simPoint.y, z: simPoint.z },
+      direction: { x: direction.x, y: direction.y, z: direction.z },
+    });
+  };
+  /** Capture lost without a pointerup reaching us (e.g. the window lost focus): no poke. */
+  const onLostCapture = (event: PointerEvent) => {
+    if (poke?.pointerId === event.pointerId) {
+      // pointerup releases capture before `onPokeUp` runs; let that one finish.
+      setTimeout(() => {
+        if (poke?.pointerId === event.pointerId) endPoke();
+      }, 0);
+    }
+  };
+  const onPokeHover = (event: PointerEvent) => {
+    if (!pokeHandler || event.buttons !== 0 || event.pointerType === 'touch') return;
+    if (stickUnder(event)) canvas.style.cursor = 'crosshair';
+    else if (canvas.style.cursor === 'crosshair') canvas.style.cursor = '';
+  };
+  canvas.addEventListener('pointerdown', onPokeDown, { capture: true });
+  canvas.addEventListener('pointerup', onPokeUp, { capture: true });
+  canvas.addEventListener('pointercancel', endPoke);
+  canvas.addEventListener('lostpointercapture', onLostCapture);
+  // After the pick hover above has set its cursor.
+  canvas.addEventListener('pointermove', onPokeHover);
+
   const render = (simStateKey?: string): boolean => {
     // Every frame, so damping keeps easing the camera.
     controls.update();
@@ -593,6 +760,22 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       canvas.style.cursor = '';
       requestRender();
     },
+    setPokeHandler(handler) {
+      pokeHandler = handler;
+      if (!handler) {
+        endPoke();
+        canvas.style.cursor = '';
+      }
+    },
+    project(point) {
+      const v = new THREE.Vector3(simToRender(point.x), simToRender(point.y), simToRender(point.z));
+      v.project(camera);
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: rect.left + ((v.x + 1) / 2) * rect.width,
+        y: rect.top + ((1 - v.y) / 2) * rect.height,
+      };
+    },
     setGroundColor(color) {
       groundMaterial.color.set(color);
       requestRender();
@@ -634,6 +817,11 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerdown', onPokeDown, { capture: true });
+      canvas.removeEventListener('pointerup', onPokeUp, { capture: true });
+      canvas.removeEventListener('pointercancel', endPoke);
+      canvas.removeEventListener('lostpointercapture', onLostCapture);
+      canvas.removeEventListener('pointermove', onPokeHover);
       controls.dispose();
       for (const d of [...viewDisposables, ...disposables]) d.dispose();
       renderer.dispose();

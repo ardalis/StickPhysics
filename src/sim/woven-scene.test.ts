@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { basketWeaveDescription } from './woven-scenes';
 import { DemoScene } from './demo-scene';
+import { DEFAULT_REST_SPEED, EquilibriumDetector } from './equilibrium';
 import {
   addStick,
   isWoven,
@@ -23,6 +24,36 @@ const BASKET = basketWeaveDescription(STICK_PRESETS.standard);
 /** The tensioned basket weave stores ≈ 118 mJ (`weave.test.ts`). */
 const TENSIONED = energyToSim(0.1);
 const SLOW_TEST = { timeout: 120_000 };
+/** Longest the perturbed weaves get to come to rest in these tests, s (measured ≤ 4.5 s). */
+const MAX_SETTLE = 8;
+
+/**
+ * `description` with every non-zero centre coordinate moved `spacing` cm further out, then each
+ * stick's x, z and yaw scaled by 1 + jitter·cᵢ (a fixed different cᵢ in [−1, 1] per stick), as
+ * `woven-bomb-robustness.test.ts` perturbs the woven bomb.
+ */
+function perturbed(
+  description: SceneDescription,
+  spacing: number,
+  jitter: number,
+): SceneDescription {
+  const out = (v: number) => (v === 0 ? 0 : Math.sign(v) * (Math.abs(v) + spacing));
+  return {
+    ...description,
+    sticks: description.sticks.map((s, i) => {
+      const scale = 1 + jitter * (((i * 7919) % 13) / 6 - 1);
+      return {
+        ...s,
+        pose: {
+          ...s.pose,
+          x: out(s.pose.x) * scale + jitter * 1e-3 * (i % 2),
+          z: out(s.pose.z) * scale,
+          yaw: s.pose.yaw * scale + jitter * (i - 2.5),
+        },
+      };
+    }),
+  };
+}
 
 const scenes: DemoScene[] = [];
 const controllers: SimController[] = [];
@@ -36,7 +67,7 @@ afterEach(() => {
   for (const s of scenes.splice(0)) s.dispose();
 });
 
-const energy = (scene: DemoScene) => scene.weave!.elasticEnergy();
+const energy = (scene: DemoScene) => scene.builderWeave!.elasticEnergy();
 
 describe('woven scene descriptions', () => {
   it('validates crossings by stick id', () => {
@@ -74,7 +105,7 @@ describe('woven scene descriptions', () => {
 describe("DemoScene 'builder' preset with a woven description", () => {
   it('builds the weave bent and held, each stick named by its id', () => {
     const scene = build(BASKET);
-    expect(scene.weave).toBeDefined();
+    expect(scene.builderWeave).toBeDefined();
     expect(scene.sticks.map((s) => s.name)).toEqual(BASKET.sticks.map((s) => s.id));
     expect(scene.sticks.every((s) => s.stick.held)).toBe(true);
     // Bent over and under: its joints are not straight.
@@ -97,38 +128,64 @@ describe("DemoScene 'builder' preset with a woven description", () => {
 });
 
 describe('SceneSettler with a weave', () => {
-  // Only outcomes that hold for every float path are asserted here. How long a weave takes to come
-  // to rest is chaotic (#84): the basket weave rests within 2 s in most runs and keeps a
-  // cm/s tip flap past 8 s in some, under ±0.1 mm or 1e-9 changes to its layout. What does not
-  // change is that it is loaded and stays tensioned.
-  it(
-    'Settle loads the weave, ends once (at rest or at the cap), and it stays tensioned',
-    SLOW_TEST,
-    () => {
-      const scene = build(BASKET);
+  // As #15's `WeaveLoader`, Settle switches a weave to play damping only once it is at rest, and
+  // a woven bomb at rest holds there (`woven-bomb-robustness.test.ts`). It is checked on the same
+  // perturbations as that test (±0.1 mm spacing, ±1e-9 jitter): how long coming to rest takes is
+  // chaotic, and on some other perturbations it never does (#84).
+  it.each([
+    ['as designed', 0, 0],
+    ['+0.1 mm spacing', 0.01, 0],
+    ['−0.1 mm spacing', -0.01, 0],
+    ['+1e-9 jitter', 0, 1e-9],
+    ['−1e-9 jitter', 0, -1e-9],
+  ])(
+    'Settle loads the weave (%s) and ends once it is at rest, at play damping',
+    (_label, spacing, jitter) => {
+      const scene = build(perturbed(BASKET, spacing, jitter));
       const sticks = scene.sticks.map((s) => s.stick);
-      const settler = new SceneSettler(scene.world, sticks, undefined, scene.weave);
+      const settler = new SceneSettler(scene.world, sticks, undefined, scene.builderWeave);
       expect(settler.startSettle()).toBe(true);
       expect(sticks.every((s) => !s.held)).toBe(true);
       let finished = 0;
-      const frames = Math.round(WEAVE_SETTLE_SECONDS / scene.world.frameDt);
-      for (let i = 0; i < frames; i++) {
+      for (let i = 0; i < Math.round(MAX_SETTLE / scene.world.frameDt); i++) {
         scene.world.step();
         if (settler.update()) finished++;
+        if (settler.phase === 'settled') break;
       }
-      expect(finished).toBe(1);
-      expect(settler.phase).toBe('settled');
-      expect(scene.weave!.tensioned).toBe(true);
+      expect(finished).toBe(1); // measured 1.8–4.5 s on this set
+      expect(settler.progress).toBe(1);
+      expect(scene.builderWeave!.tensioned).toBe(true);
       expect(sticks.every((s) => s.dampingRatio === STICK_SIM_TUNING.playDampingRatio)).toBe(true);
 
-      // Loaded, and it keeps its load at play damping: friction holds the crossings, so the stored
-      // energy stays put (within 1%) even in the runs where a tip is still flapping.
+      // At rest when switched, so it stays at rest at play damping.
       const stored = energy(scene);
       expect(stored).toBeGreaterThan(TENSIONED);
-      for (let i = 0; i < Math.round(2 / scene.world.frameDt); i++) scene.world.step();
-      expect(Math.abs(energy(scene) - stored) / stored).toBeLessThan(0.01);
+      const detector = new EquilibriumDetector(scene.bodies.map((b) => b.body));
+      let maxSpeed = 0;
+      for (let i = 0; i < Math.round(1 / scene.world.frameDt); i++) {
+        scene.world.step();
+        maxSpeed = Math.max(maxSpeed, detector.update(scene.world.time).maxSpeed);
+      }
+      expect(maxSpeed).toBeLessThan(DEFAULT_REST_SPEED);
+      expect(Math.abs(energy(scene) - stored) / stored).toBeLessThan(0.001);
     },
+    120_000,
   );
+
+  it('keeps the progress bar short of done while a weave is still settling', () => {
+    const scene = build(BASKET);
+    const settler = new SceneSettler(
+      scene.world,
+      scene.sticks.map((s) => s.stick),
+      0.1,
+      scene.builderWeave,
+    );
+    settler.startSettle();
+    for (let i = 0; i < 48; i++) scene.world.step(); // 0.2 s: past the time scale, not at rest
+    expect(settler.update()).toBe(false);
+    expect(settler.phase).toBe('settling');
+    expect(settler.progress).toBe(0.99);
+  });
 
   it(
     'Reset restores the loading of the state it returns to: built, part-loaded or settled',
@@ -138,7 +195,7 @@ describe('SceneSettler with a weave', () => {
       const sticks = scene.sticks.map((s) => s.stick);
       const controller = new SimController(scene.world, { paused: true, countContacts: false });
       controllers.push(controller);
-      const settler = new SceneSettler(scene.world, sticks, undefined, scene.weave);
+      const settler = new SceneSettler(scene.world, sticks, undefined, scene.builderWeave);
       settler.bind(controller);
       const step = (seconds: number) => {
         for (let i = 0; i < Math.round(seconds / scene.world.frameDt); i++) {
@@ -167,7 +224,7 @@ describe('SceneSettler with a weave', () => {
       // Back to the settled state the builder saved: still straight rest shapes, still loaded.
       expect(controller.reset()).toBe('saved');
       expect(settler.phase).toBe('settled');
-      expect(scene.weave!.tensioned).toBe(true);
+      expect(scene.builderWeave!.tensioned).toBe(true);
       step(0.5);
       expect(Math.abs(energy(scene) - settledEnergy) / settledEnergy).toBeLessThan(0.01);
 
@@ -176,7 +233,7 @@ describe('SceneSettler with a weave', () => {
       expect(controller.reset()).toBe('initial');
       expect(settler.phase).toBe('building');
       expect(sticks.every((s) => s.held)).toBe(true);
-      expect(scene.weave!.tensioned).toBe(false);
+      expect(scene.builderWeave!.tensioned).toBe(false);
     },
   );
 });

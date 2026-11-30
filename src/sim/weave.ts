@@ -124,9 +124,12 @@ export interface Weave {
   /**
    * Starts loading the weave: every joint's rest angle (built as the planned bend, so the weave
    * starts stress-free) ramps to straight over `seconds` of sim time (smoothstep), set before
-   * every substep. Returns a function that stops the ramp early.
+   * every substep. `elapsed` (s, default 0) starts the ramp part-way, e.g. to resume one after a
+   * snapshot restore. Returns a function that stops the ramp early.
    */
-  tension(seconds: number): () => void;
+  tension(seconds: number, elapsed?: number): () => void;
+  /** How far the current or last {@link tension} ramp has got, s of sim time. */
+  readonly tensionElapsed: number;
   /**
    * True once every rest angle is straight: a {@link tension} ramp finished, or
    * {@link setTension} was given 1.
@@ -135,8 +138,8 @@ export interface Weave {
   /**
    * Sets how far the weave is loaded, at once: every joint's rest angle becomes its built bend
    * times 1 − smoothstep(`fraction`), so 0 is the built (stress-free) shape and 1 is straight
-   * (fully tensioned). Stops a running {@link tension} ramp. Deterministic, so an owner that
-   * runs the ramp itself (`SceneSettler`) can re-apply it after a snapshot restore.
+   * (fully tensioned). Stops a running {@link tension} ramp. For an owner that restores a
+   * state outside a ramp (`SceneSettler`'s built and settled phases).
    */
   setTension(fraction: number): void;
   /** Sets every stick's damping ratio ζ (`SegmentedStick.setDampingRatio`). */
@@ -349,6 +352,7 @@ function createWeave(
 ): Weave {
   let tensioned = false;
   let stopRamp: (() => void) | undefined;
+  let elapsed = 0;
   /** Rest angles for loading fraction `f` (0–1, eased by smoothstep). */
   const applyTension = (f: number) => {
     const keep = 1 - f * f * (3 - 2 * f);
@@ -362,13 +366,19 @@ function createWeave(
     get tensioned() {
       return tensioned;
     },
-    tension(seconds: number) {
+    get tensionElapsed() {
+      return elapsed;
+    },
+    tension(seconds: number, from = 0) {
       if (!(seconds >= 0) || !Number.isFinite(seconds)) {
         throw new RangeError(`tension: seconds must be a finite number ≥ 0, got ${seconds}`);
       }
+      if (!(from >= 0) || !Number.isFinite(from)) {
+        throw new RangeError(`tension: elapsed must be a finite number ≥ 0, got ${from}`);
+      }
       stopRamp?.(); // one ramp at a time: a new one restarts from the built shape
       tensioned = false;
-      let elapsed = 0;
+      elapsed = from;
       const stop = world.onBeforeSubstep((h) => {
         if (sticks.some((s) => s.isRemoved)) {
           stop();

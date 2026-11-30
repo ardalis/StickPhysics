@@ -56,6 +56,7 @@ export { ContactCounter } from './contacts';
 export {
   readContacts,
   summarizeFriction,
+  holdingFriction,
   NEAR_SLIP_UTILIZATION,
   LOAD_BEARING_SHARE,
   loadBearingForce,
@@ -133,6 +134,16 @@ export {
 } from './press-points';
 export { SCENE_PRESETS, DEFAULT_PRESET, isScenePreset, type ScenePreset } from './scene-presets';
 export { basketWeaveDescription } from './woven-scenes';
+export { StickFriction, MAX_STICK_FRICTION, type FrictionStick } from './friction-control';
+export { pokeStick, type PokeResult } from './poke';
+export { ExplosionDetector, DEFAULT_EXPLOSION_OPTIONS, type ExplosionOptions } from './explosion';
+export {
+  WeaveLoader,
+  WEAVE_TENSION_SECONDS,
+  type WeavePhase,
+  type WeaveLoaderState,
+  type WeaveLoaderOptions,
+} from './weave-loader';
 export * from './scene-description';
 export * from './scene-file';
 export { History, DEFAULT_HISTORY_DEPTH } from './scene-history';

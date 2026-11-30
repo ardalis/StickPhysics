@@ -3,7 +3,48 @@
 Issue: [#14](https://github.com/ardalis/StickPhysics/issues/14) (story [#3](https://github.com/ardalis/StickPhysics/issues/3)).
 Branch: `feat/14-bomb-presets`.
 
-## Outcome: no presets ship yet (perturbation check, after CI)
+## Unified with #15's woven bomb (latest)
+
+#15 (PR #85) merged a woven bomb scene (`'basket-weave'`, "Woven bomb (3 × 3)"): the same
+basket weave layout, loaded live by `WeaveLoader` (tension at ζ = 0.5, wait until it is at rest
+with no time limit, arm at play damping, save a snapshot so Reset returns to the armed bomb).
+This branch ships no preset of its own, so the Scene dropdown has that one bomb and no
+duplicate. Unification:
+
+- #15's arm-then-snapshot flow is the cleaner one, because it never switches to play damping
+  while the weave still moves. The builder's woven Settle now works the same way. It uses #15's
+  resumable `Weave.tension(seconds, elapsed)` (a save records how far the ramp had got, and Reset
+  resumes it there), it ends only once the weave is at rest (no 4 s cap; the progress bar stops
+  at 99% until then), and it then switches to play damping. My own per-substep listener and
+  `STICK_SIM_TUNING.weaveTensionSeconds` are gone in favour of #15's `WEAVE_TENSION_SECONDS`.
+- `basketWeaveDescription` (the builder's woven description) is now derived from `weave.ts`'s
+  `basketWeave`, the layout #15's bomb uses, so the layout exists once.
+- `DemoScene.weave` stays #15's `WeaveLoader`; the builder's woven weave is
+  `DemoScene.builderWeave`.
+
+**Perturbation check of #15's preset flow** (Node 24, the version CI pins since #82; table
+surface; `WeaveLoader` as `DemoScene` builds it; arming waits up to 15 s, then a 5 s hold at play
+damping):
+
+| Spacing change | jitter 0     | +1e-9           | −1e-9  | +1e-6   |
+| -------------- | ------------ | --------------- | ------ | ------- |
+| 0              | armed 1.94 s | 4.50 s          | 1.80 s | 10.84 s |
+| +0.1 mm        | 3.20 s       | 2.55 s          | 5.67 s | 3.54 s  |
+| −0.1 mm        | 2.22 s       | 1.63 s          | 8.09 s | 3.49 s  |
+| +0.05 mm       | 2.87 s       | **not in 15 s** | 5.62 s | 4.52 s  |
+| −0.05 mm       | 4.63 s       | 2.01 s          | 1.30 s | 4.38 s  |
+
+All 19 runs that armed then held for 5 s, with peak point speed 0.0040–0.0095 cm/s (the rest
+speed is 0.05). The builder's woven Settle gave the same times on the same cases (same
+dynamics). `src/sim/woven-bomb-robustness.test.ts` asserts the requested set (as designed,
+±0.1 mm spacing, ±1e-9 jitter: armed in 1.8–4.5 s): each arms within 8 s and then holds for 5 s
+(peak speed below the rest speed, KE < 1e-9 J, < 20 µm creep, energy drift < 0.1%, nine
+load-bearing contacts below 0.8 μ). `woven-scene.test.ts` runs the builder's Settle on the same
+set. The one case that did not arm within 15 s is #84: arming time is chaotic, and some float
+paths keep a cm/s flap under the settling ratio for a long time. The preset never arms while
+moving, so it never holds a moving bomb at play damping. On such a path it simply keeps loading.
+
+## Earlier outcome: this branch's own presets were dropped (perturbation check, after CI)
 
 The two presets below (basket weave, mini basket weave) were shipped in PR #81 at head
 `c19e4ea` and then **removed**. CI (Linux, Node 22) failed the mini weave: it never came to rest,

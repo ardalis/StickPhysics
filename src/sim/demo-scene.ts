@@ -81,8 +81,8 @@ const BEND_PEAK_STRAIN = 0.006;
  * which pushes the stick through its supports. At δ = 0.1·span:
  * - the slope at the supports, 3δ/span = 0.3 rad, is still small (tan θ is 3% above θ), so the
  *   Euler–Bernoulli formulas the scene is checked against still hold;
- * - the supports' contact forces tilt by that slope, and tan 0.3 = 0.31 is under birch's
- *   μs = 0.4, so the ends do not slide on them;
+ * - the supports' contact forces tilt by ±θ, symmetrically, so they cancel sideways and the
+ *   stick stays centred while its ends slide in over them;
  * - the bend draws the ends in by ≈ 2.4·δ²/span in all, 1.2% of the span each, well inside the
  *   overhang past each support (6% of the length).
  * Every preset is under it (standard 5.0%, jumbo 7.3%, mini 3.8%), so they keep the strain.

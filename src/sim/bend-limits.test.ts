@@ -15,13 +15,14 @@ import type { SegmentedStick } from './stick-body';
 import {
   STICK_LIMITS,
   createStickDefinition,
+  mmToMetres,
   stickDefinitionToSI,
   type StickDefinition,
 } from './stick-definition';
 import { stickSimulationErrors } from './stick-mapping';
 import { relativeError, stepFor } from './testing/helpers';
 import { centrelineHeightAt } from './testing/stick-fixtures';
-import { GRAVITY_SIM, energyFromSim, lengthFromSim } from './units';
+import { GRAVITY_SIM, energyFromSim, lengthFromSim, lengthToSim } from './units';
 
 const { lengthMm: L, widthMm: W, thicknessMm: T, densityKgPerM3: RHO } = STICK_LIMITS;
 const { youngsModulusGPa: E } = STICK_LIMITS;
@@ -52,6 +53,12 @@ const CORNERS: readonly {
     capped: true,
   },
   {
+    // Where the cap takes over: the constant-strain depth is exactly 10% of the span at 57 × 0.5 mm.
+    name: 'just past the cap (58 × 0.5 mm)',
+    def: createStickDefinition({ lengthMm: 58, thicknessMm: T.min }),
+    capped: true,
+  },
+  {
     name: 'longest, widest, thickest, stiffest and heaviest',
     def: createStickDefinition({
       lengthMm: L.max,
@@ -73,6 +80,9 @@ const CORNERS: readonly {
 // measured 0.2–5.5% (the 0.25 cm press on the 40 mm stick loses most to the slop). 10%, as in
 // press-points.test.ts, would still catch a stick pushed through its supports (δ ≫ depth).
 const BEAM_THEORY_TOLERANCE = 0.1;
+// Stored Σ½kθ² vs. the beam's 24·EI·δ²/L³ at the measured δ: within 4% at these corners. The
+// same 10% as press-points.test.ts's energy check; a stick pushed through stores ≈ 0.
+const STORED_ENERGY_TOLERANCE = 0.1;
 // ADR 001's release margin: peak kinetic energy may overshoot the stored energy by ≤ 5%.
 const RELEASE_ENERGY_MARGIN = 1.05;
 // Ramp, then hold, as in press-points.test.ts.
@@ -122,7 +132,7 @@ describe.each(CORNERS)('three-point bend at the limits: $name', ({ def, capped }
     // span from each end; measured 10–20% of the overhang).
     expect(press.rampComplete).toBe(true);
     expect(press.list().every((p) => p.touching)).toBe(true);
-    const overhang = def.lengthMm / 20 - right!.x; // cm
+    const overhang = lengthToSim(mmToMetres(def.lengthMm)) / 2 - right!.x;
     const [minX, maxX] = endsX(stick);
     expect(minX).toBeLessThan(left!.x - overhang / 2);
     expect(maxX).toBeGreaterThan(right!.x + overhang / 2);
@@ -143,7 +153,7 @@ describe.each(CORNERS)('three-point bend at the limits: $name', ({ def, capped }
     const EI = (si.youngsModulus * si.width * si.thickness ** 3) / 12; // N·m²
     const theory = (24 * EI * lengthFromSim(delta) ** 2) / lengthFromSim(span) ** 3; // J
     const stored = stick.elasticEnergy();
-    expect(relativeError(energyFromSim(stored), theory)).toBeLessThan(BEAM_THEORY_TOLERANCE);
+    expect(relativeError(energyFromSim(stored), theory)).toBeLessThan(STORED_ENERGY_TOLERANCE);
     expect(stick.kineticEnergy('solver') / stored).toBeLessThan(1e-6); // measured ≤ 2e-8
   });
 

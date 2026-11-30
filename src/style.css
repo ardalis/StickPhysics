@@ -68,6 +68,42 @@ body,
   }
 }
 
+.press-points {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.press-points h2 {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.press-points ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.press-points li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.press-points .press-force {
+  font-variant-numeric: tabular-nums;
+}
+
+.press-points li.removed .press-name {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+
 .panel .hint {
   margin: 0;
   opacity: 0.8;

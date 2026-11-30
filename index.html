@@ -20,6 +20,24 @@
       ></canvas>
       <section class="panel" aria-label="Scene settings">
         <label>
+          Scene
+          <select id="scene-preset" disabled></select>
+        </label>
+        <button id="reset-scene" type="button" disabled>Reset scene</button>
+        <section
+          id="press-points"
+          class="press-points"
+          aria-labelledby="press-points-heading"
+          hidden
+        >
+          <h2 id="press-points-heading">Press points</h2>
+          <ul id="press-point-list"></ul>
+          <p class="hint">
+            Remove one to release the stick: click it in the view, press its number key, or use its
+            Remove button. Reset scene bends it again.
+          </p>
+        </section>
+        <label>
           Surface
           <select id="surface" disabled></select>
         </label>

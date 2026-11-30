@@ -85,7 +85,6 @@ test('replay the explosion, scrub it, and return to the live scene', async ({ pa
   await replayButton.click();
   const exitButton = page.getByRole('button', { name: 'Exit replay' });
   await expect(exitButton).toBeVisible();
-  await expect(exitButton).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#replay-badge')).toBeVisible();
   await expect(page.locator('#replay-badge')).toContainText('Replay');
   const entered = await state(page);
@@ -148,4 +147,29 @@ test('Exit replay returns to a paused scene; Play during a replay ends it', asyn
   await expect.poll(async () => (await state(page)).replay.active).toBe(false);
   await expect(page.locator('#replay-announcer')).toContainText('live simulation changed');
   expect((await state(page)).playing).toBe(true);
+});
+
+test('a paused replay stays idle; Reset ends it and starts the recording over', async ({
+  page,
+}) => {
+  await expect
+    .poll(async () => (await state(page)).replay.samples, { timeout: RELEASE_TIMEOUT_MS })
+    .toBeGreaterThan(30);
+  const replayButton = page.getByRole('button', { name: /^Replay last/ });
+  await replayButton.click();
+  await page.getByRole('button', { name: 'Pause replay' }).click();
+  await expect(page.getByRole('button', { name: 'Play replay' })).toBeVisible();
+  // Render on demand (#44): nothing moves, so nothing redraws.
+  const frames = await page.evaluate(() => window.__stickPhysics!.render?.frames);
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => window.__stickPhysics!.render?.frames)).toBe(frames);
+
+  // R (Reset) with focus on the replay's own Play button, which then hides.
+  await expect(page.getByRole('button', { name: 'Play replay' })).toBeFocused();
+  await page.keyboard.press('r');
+  await expect.poll(async () => (await state(page)).replay.active).toBe(false);
+  await expect(page.locator('#replay-badge')).toBeHidden();
+  // Focus lands on the replay button, not the page.
+  await expect(replayButton).toBeFocused();
+  expect((await state(page)).replay.samples).toBe(0);
 });

@@ -207,17 +207,66 @@ describe('PoseRecorder', () => {
     recorder.dispose();
   });
 
-  it('can be paused and stops listening once disposed', () => {
+  it('allocates on the first sample and stops listening once disposed', () => {
     const { world, stick } = fallingStick();
     const recorder = new PoseRecorder(world, { sticks: [stick], enabled: false });
     stepFor(world, 0.05);
     expect(recorder.sampleCount).toBe(0);
+    expect(recorder.byteLength).toBe(0);
     recorder.enabled = true;
     stepFor(world, 0.05);
     expect(recorder.sampleCount).toBe(12);
+    expect(recorder.byteLength).toBe(recorder.plan.bytes);
     recorder.dispose();
     stepFor(world, 0.05);
     expect(recorder.sampleCount).toBe(0);
+    expect(recorder.byteLength).toBe(0);
+  });
+
+  it('keeps a recording while off and paused, but drops it once the world steps unrecorded', () => {
+    const { world, stick } = fallingStick();
+    const recorder = new PoseRecorder(world, { sticks: [stick] });
+    stepFor(world, 0.05);
+    recorder.enabled = false;
+    expect(recorder.sampleCount).toBe(12);
+    const version = recorder.version;
+    world.step();
+    expect(recorder.sampleCount).toBe(0);
+    expect(recorder.version).toBeGreaterThan(version);
+    // Back on: a fresh recording, with no gap in it.
+    recorder.enabled = true;
+    stepFor(world, 0.05);
+    expect(recorder.sampleCount).toBe(12);
+    expect(recorder.duration).toBeCloseTo(11 * FRAME_DT, 12);
+    recorder.dispose();
+  });
+
+  it('samples every k-th frame when planned so, and reads across the ring wrap', () => {
+    const { world, stick } = fallingStick();
+    const floats = stick.segmentCount * SEGMENT_POSE_STRIDE;
+    // 0.1 s needs 25 samples at every frame; 13 fit, so every 2nd frame.
+    const recorder = new PoseRecorder(world, {
+      sticks: [stick],
+      seconds: 0.1,
+      maxBytes: 13 * (floats * 4 + 8),
+    });
+    expect(recorder.plan.sampleInterval).toBe(2);
+    expect(recorder.plan.capacity).toBe(13);
+    stepFor(world, 0.3); // 36 samples through 13 slots: wrapped
+    expect(recorder.sampleCount).toBe(13);
+    expect(recorder.duration).toBeCloseTo(12 * 2 * FRAME_DT, 12);
+    expect(recorder.endTime).toBeCloseTo(world.time, 12);
+    const live = new Float64Array(floats);
+    const replayed = new Float64Array(floats);
+    stick.readSegmentPoses(live);
+    recorder.readStick(0, world.time, replayed);
+    live.forEach((v, i) => expect(replayed[i]).toBeCloseTo(v, 4));
+    // The unsampled frame between two samples: halfway, still unit rotations, and higher up
+    // than the newest sample (the stick is falling).
+    recorder.readStick(0, world.time - FRAME_DT, replayed);
+    expect(replayed[1]!).toBeGreaterThan(live[1]!);
+    expect(Math.hypot(replayed[3]!, replayed[4]!, replayed[5]!, replayed[6]!)).toBeCloseTo(1, 9);
+    recorder.dispose();
   });
 
   it('records press points, discrete flags from the nearer frame', () => {
@@ -276,6 +325,8 @@ describe('memory budget (#29)', () => {
       // Every frame, all 10 s: (10 × 240 + 1) samples × (floats × 4 B + 8 B of time).
       expect(plan.sampleInterval).toBe(1);
       expect(plan.seconds).toBeCloseTo(10, 9);
+      expect(recorder.byteLength).toBe(0); // nothing until the first sample
+      scene.world.step();
       expect(recorder.byteLength).toBe(plan.bytes);
       expect(plan.bytes).toBe(2401 * (floats * 4 + 8));
       // Measured: 6 sticks, 54 segments, no press points → 1520 B/sample, 3.48 MiB for 10 s.

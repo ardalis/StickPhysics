@@ -238,8 +238,13 @@ type RecordedWorld = Pick<
 /**
  * Samples `sticks` and `pressPoints` after every `sampleInterval`-th physics frame of `world`,
  * keeping the last {@link RecordingPlan.seconds}. The recording starts over (is cleared) when
- * the world's time goes backwards (a reset or snapshot restore) or its topology changes (bodies
- * or constraints added or removed): what came before no longer leads to the live state.
+ * the world's time goes backwards (a reset or snapshot restore), its topology changes (bodies
+ * or constraints added or removed), or the world steps while recording is off: what came before
+ * no longer leads to the live state. The buffer is allocated on the first sample, so a scene
+ * that never steps with recording on (a paused builder being edited) allocates nothing.
+ *
+ * Press points are read through `list()` every sample, which also estimates their forces: a few
+ * µs against a physics frame of ≈ 1.5 ms (measured on the three-point bend; see #29's plan).
  */
 export class PoseRecorder {
   readonly plan: RecordingPlan;
@@ -247,7 +252,8 @@ export class PoseRecorder {
   private readonly stickOffsets: number[];
   private readonly pressOffset: number;
   private readonly pressCount: number;
-  private readonly buffer: PoseRingBuffer;
+  private buffer: PoseRingBuffer | undefined;
+  private readonly floatsPerSample: number;
   private readonly scratch: Float64Array;
   private readonly span: SampleSpan = { lower: 0, upper: 0, alpha: 0 };
   private readonly stopListening: () => void;
@@ -273,14 +279,17 @@ export class PoseRecorder {
     this.pressCount = options.pressPoints?.list().length ?? 0;
     floats += this.pressCount * PRESS_POINT_STRIDE;
     this.plan = planRecording(floats, world.frameDt, options);
-    this.buffer = new PoseRingBuffer(floats, this.plan.capacity);
+    this.floatsPerSample = floats;
     this.scratch = new Float64Array(maxSegments * SEGMENT_POSE_STRIDE);
     this.topology = world.topologyVersion;
     this.isEnabled = options.enabled ?? true;
     this.stopListening = world.onAfterStep(() => this.onStep());
   }
 
-  /** Whether frames are being recorded. Turning it off keeps what was recorded. */
+  /**
+   * Whether frames are being recorded. Turning it off keeps what was recorded until the world
+   * next steps (then it no longer leads to the live state, and is cleared).
+   */
   get enabled(): boolean {
     return this.isEnabled;
   }
@@ -292,18 +301,18 @@ export class PoseRecorder {
   /** Samples held. */
   get sampleCount(): number {
     this.checkTopology();
-    return this.buffer.length;
+    return this.buffer?.length ?? 0;
   }
 
   /** Recorded window, simulated s: [startTime, endTime]. NaN when empty. */
   get startTime(): number {
     this.checkTopology();
-    return this.buffer.oldestTime;
+    return this.buffer?.oldestTime ?? Number.NaN;
   }
 
   get endTime(): number {
     this.checkTopology();
-    return this.buffer.newestTime;
+    return this.buffer?.newestTime ?? Number.NaN;
   }
 
   /** Length of the recorded window, s (0 with fewer than two samples). */
@@ -311,9 +320,9 @@ export class PoseRecorder {
     return this.sampleCount < 2 ? 0 : this.endTime - this.startTime;
   }
 
-  /** Bytes the recording allocated. */
+  /** Bytes the recording allocated: 0 until the first sample, then {@link RecordingPlan.bytes}. */
   get byteLength(): number {
-    return this.buffer.byteLength;
+    return this.buffer?.byteLength ?? 0;
   }
 
   /** Changes whenever the recording is cleared, so a replay of it can tell it is gone. */
@@ -330,8 +339,8 @@ export class PoseRecorder {
   }
 
   clear(): void {
-    if (this.buffer.length > 0) this.changes++;
-    this.buffer.clear();
+    if (this.buffer && this.buffer.length > 0) this.changes++;
+    this.buffer?.clear();
     this.lastTime = Number.NEGATIVE_INFINITY;
   }
 
@@ -345,11 +354,12 @@ export class PoseRecorder {
     const stick = this.options.sticks[index];
     if (offset === undefined || !stick) throw new RangeError(`PoseRecorder: no stick ${index}`);
     this.checkTopology();
-    const span = this.buffer.locate(time, this.span);
-    if (!span) return 0;
-    const { data } = this.buffer;
-    const a = this.buffer.offsetOf(span.lower) + offset;
-    const b = this.buffer.offsetOf(span.upper) + offset;
+    const buffer = this.buffer;
+    const span = buffer?.locate(time, this.span);
+    if (!buffer || !span) return 0;
+    const { data } = buffer;
+    const a = buffer.offsetOf(span.lower) + offset;
+    const b = buffer.offsetOf(span.upper) + offset;
     const n = stick.segmentCount;
     for (let i = 0; i < n; i++) {
       const o = i * SEGMENT_POSE_STRIDE;
@@ -364,12 +374,13 @@ export class PoseRecorder {
       throw new RangeError(`PoseRecorder: no press point ${index}`);
     }
     this.checkTopology();
-    const span = this.buffer.locate(time, this.span);
-    if (!span) return false;
-    const { data } = this.buffer;
+    const buffer = this.buffer;
+    const span = buffer?.locate(time, this.span);
+    if (!buffer || !span) return false;
+    const { data } = buffer;
     const s = this.pressOffset + index * PRESS_POINT_STRIDE;
-    const a = this.buffer.offsetOf(span.lower) + s;
-    const b = this.buffer.offsetOf(span.upper) + s;
+    const a = buffer.offsetOf(span.lower) + s;
+    const b = buffer.offsetOf(span.upper) + s;
     const t = span.alpha;
     const lerp = (k: number) => data[a + k]! + (data[b + k]! - data[a + k]!) * t;
     const p = out.position;
@@ -394,7 +405,8 @@ export class PoseRecorder {
     if (this.disposed) return;
     this.disposed = true;
     this.stopListening();
-    this.buffer.clear();
+    this.clear();
+    this.buffer = undefined; // frees the memory even if something still holds the recorder
   }
 
   /** Clears a recording that no longer leads to the live state, without waiting for a step. */
@@ -412,15 +424,21 @@ export class PoseRecorder {
     const time = this.world.time;
     if (!(time > this.lastTime)) this.clear(); // a restore to the same time, then a step
     this.lastTime = time;
-    if (!this.isEnabled || this.world.frameCount % this.plan.sampleInterval !== 0) return;
-    const offset = this.buffer.push(time);
-    const { data } = this.buffer;
+    if (!this.isEnabled) {
+      this.clear(); // the live state moved on without being recorded
+      return;
+    }
+    if (this.world.frameCount % this.plan.sampleInterval !== 0) return;
+    const buffer = (this.buffer ??= new PoseRingBuffer(this.floatsPerSample, this.plan.capacity));
+    const offset = buffer.push(time);
+    const { data } = buffer;
     const scratch = this.scratch;
-    this.options.sticks.forEach((stick, i) => {
-      const n = stick.readSegmentPoses(scratch) * SEGMENT_POSE_STRIDE;
+    const { sticks } = this.options;
+    for (let i = 0; i < sticks.length; i++) {
+      const n = sticks[i]!.readSegmentPoses(scratch) * SEGMENT_POSE_STRIDE;
       const o = offset + this.stickOffsets[i]!;
       for (let k = 0; k < n; k++) data[o + k] = scratch[k]!;
-    });
+    }
     if (this.pressCount > 0) {
       const states = this.options.pressPoints!.list();
       for (let i = 0; i < this.pressCount; i++) {

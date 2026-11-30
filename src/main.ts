@@ -256,12 +256,14 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
     // A restore can return to the frame number already drawn, with different poses; and the
     // views must jump to the restored poses, not glide there from the old ones (#30).
     controller.onReset(() => view?.snapPoses());
-    // The last seconds, for replay (#29). Entering or leaving it jumps the views, too.
-    recorder = new PoseRecorder(d.world, {
+    // The last seconds, for replay (#29). A reset starts the recording over (it no longer leads
+    // to the live state), and entering or leaving a replay jumps the views, too.
+    const rec = (recorder = new PoseRecorder(d.world, {
       sticks: d.sticks.map((s) => s.stick),
       pressPoints: d.pressPoints,
       enabled: replayControls.recording,
-    });
+    }));
+    controller.onReset(() => rec.clear());
     session = new ReplaySession({
       recorder,
       playback: controller,
@@ -377,7 +379,10 @@ function addPressPointViews(demo: DemoScene, session: ReplaySession): void {
     view.addPressPointView(
       session.pressPointState(() => states()[p.index - 1]!, p.index - 1),
       shape,
-      () => removePressPoint(p.index),
+      // A replay shows recorded press points: clicking one must not release the live one.
+      () => {
+        if (!session.active) removePressPoint(p.index);
+      },
     );
   }
 }

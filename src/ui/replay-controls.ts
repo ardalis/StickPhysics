@@ -1,5 +1,6 @@
 import type { ReplaySession, ReplayState } from '../app/replay';
 import type { ReplayTestHook } from '../test-hook';
+import { acceptsShortcut } from './sim-controls';
 
 /**
  * The replay controls in the "Simulation controls" panel (#29): "Replay last N s" / "Exit
@@ -63,10 +64,15 @@ export function bindReplayControls(options: ReplayControlsOptions): ReplayContro
   const show = (state: ReplayState | undefined) => {
     const active = state?.active ?? false;
     const seconds = session?.recorder.plan.seconds;
+    // The label says what the button does; no aria-pressed on top of a changing label.
     toggle.textContent = active
       ? 'Exit replay'
-      : `Replay last ${seconds === undefined ? '' : `${Math.round(seconds)} s`}`.trim();
-    toggle.setAttribute('aria-pressed', String(active));
+      : seconds === undefined
+        ? 'Replay'
+        : `Replay last ${Number.isInteger(seconds) ? seconds : seconds.toFixed(1)} s`;
+    // Hiding a focused control would drop focus to the page: keep it on the toggle.
+    const focused = document.activeElement;
+    if (!active && (focused === playButton || scrubRow.contains(focused))) toggle.focus();
     playButton.hidden = !active;
     scrubRow.hidden = !active;
     badge.hidden = !active;
@@ -78,8 +84,10 @@ export function bindReplayControls(options: ReplayControlsOptions): ReplayContro
     const shown = state.time - state.startTime;
     scrubber.max = String(duration);
     scrubber.value = String(shown);
-    const text = `${shown.toFixed(3)} s of ${duration.toFixed(3)} s`;
-    scrubber.setAttribute('aria-valuetext', text);
+    // Not every frame while it plays: a screen reader on the slider would read it constantly.
+    if (!state.playing) {
+      scrubber.setAttribute('aria-valuetext', `${shown.toFixed(3)} s of ${duration.toFixed(3)} s`);
+    }
     timeOutput.textContent = `${shown.toFixed(2)} s`;
     badge.textContent = `Replay · ${shown.toFixed(2)} / ${duration.toFixed(2)} s`;
   };
@@ -134,6 +142,8 @@ export function bindReplayControls(options: ReplayControlsOptions): ReplayContro
   );
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || event.defaultPrevented || !session?.active) return;
+    // Text fields keep their Escape (e.g. to clear a search field).
+    if (!acceptsShortcut(event.target, event.key)) return;
     event.preventDefault();
     run((s) => s.exit());
   });

@@ -24,7 +24,7 @@ detector never reports the scene as settled.
 1. **A larger ground**: a 10 × 10 m static box (`GROUND_HALF_SIZE = 500` cm), drawn at the same
    size, so the visible ground is what the sticks stand on. A floor that size is physically
    honest (a room), and it changes nothing for sticks that stay near the centre. Measured reach
-   is ≤ 2.4 m; the issue's worst estimate (5 m/s, sliding 3.6 m) still fits inside 5 m.
+   is ≤ 2.3 m at 0.02–0.1× the threshold (2.2 m at 0.1×); the issue's worst estimate (5 m/s, sliding 3.6 m) still fits inside 5 m.
 2. **Out of the world**: a body below `OUT_OF_WORLD_HEIGHT` (−100 cm, a metre under the floor)
    has left the world. The equilibrium detector and the kinetic energy readouts (`SimController`
    stats) leave it out, so a scene can still settle if something does get past the edge (e.g.
@@ -45,7 +45,8 @@ Rejected:
 
 Observation (pre-existing, reported in the PR): the woven bomb's settling and arming is
 sensitive to bit-level contact differences. The ground box's size alone flips it: 2, 6, 8 and
-10 m pass all weave/explosion tests; 4 and 20 m make the bomb never settle or arm.
+10 m pass all weave/explosion tests; 4 and 20 m make the bomb never settle or arm. This is
+open issue #84 (woven bombs settle chaotically).
 
 ## Phases
 
@@ -72,10 +73,21 @@ sensitive to bit-level contact differences. The ground box's size alone flips it
 
 ### 4. Independent review
 
-- [ ] A separate agent reviews the full diff (correctness, tests, regressions, security,
+- [x] A separate agent reviews the full diff (correctness, tests, regressions, security,
       performance, accessibility); significant findings addressed or recorded here.
 
 ### 5. Verification
 
 - [x] `npm run verify` passes.
-- [ ] `npm run test:e2e` passes.
+- [x] `npm run test:e2e` passes (38 passed).
+
+## Review findings
+
+An independent review found nothing significant. Nits addressed: linked #84 where the weave's
+sensitivity is recorded, made the measured reach consistent, reflowed `explosion.ts`'s doc
+line, updated `friction-control.ts`'s "2 m slab" remark and the `physics-testing` skill's
+kinetic-energy helper note. Not changed:
+
+- No test at exactly y = −100 cm: the boundary is a plain `>=`, and the tests cover ±1 cm.
+- Sticks thrown 1–2.3 m out land outside the ±0.4 m shadow area and the 2 m grid. That is
+  cosmetic, and the shadow area is the software-WebGL budget from #57.

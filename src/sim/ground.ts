@@ -31,14 +31,16 @@ export const DEFAULT_SURFACE: SurfaceId = 'table';
  * sticks stand on.
  *
  * It was 2 × 2 m, and an explosion can throw a stick farther than that: at low stick friction
- * (μ ≈ 0.015) a woven bomb's sticks were measured up to 2.4 m out, and a 1.5 g stick holding
- * 20 mJ can reach ~5 m/s and slide ~3.6 m at the table's pair friction (0.35). A stick that left
+ * (0.02–0.1× the holding threshold, μ ≈ 0.003–0.015) a woven bomb's sticks were measured up to
+ * 2.3 m out, and a 1.5 g stick holding 20 mJ can reach ~5 m/s and slide ~3.6 m at the table's
+ * pair friction (0.35). A stick that left
  * the slab fell forever, so the scene never settled. 5 m from the centre to each edge covers both.
  *
  * Why not larger, or a Jolt plane: the woven bomb's settling is sensitive to bit-level
  * differences in its contacts with the ground, and the box's size alone changes them. Measured on
  * the weave, explosion and loader tests: 2, 6, 8 and 10 m boxes pass, 4 and 20 m boxes and a
- * `PlaneShape` leave the bomb creeping so it never arms. Changing this size means re-running them.
+ * `PlaneShape` leave the bomb creeping so it never arms (#84). Changing this size means re-running
+ * them.
  */
 export const GROUND_HALF_SIZE = 500;
 /** Half the ground slab's thickness, cm. */

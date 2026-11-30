@@ -64,15 +64,14 @@ const SOFT_ALPHA_KNEE = 0.9;
 /**
  * `raw` (≥ 0) as it is up to {@link SOFT_ALPHA_KNEE}, then easing towards 1 but rising for as long
  * as `raw` does: when the worker's next frame is late (a busy machine), the views slow down
- * rather than freeze on one pose, and each display frame still draws (#30).
+ * rather than freeze on one pose, and each display frame still draws (#30). Hyperbolic, not
+ * exponential, so it stays distinguishable from 1 in floating point for seconds of lateness.
  */
 export function softAlpha(raw: number): number {
   if (raw <= SOFT_ALPHA_KNEE) return raw;
   const room = 1 - SOFT_ALPHA_KNEE;
-  return Math.min(
-    SOFT_ALPHA_KNEE + room * (1 - Math.exp(-(raw - SOFT_ALPHA_KNEE) / room)),
-    MAX_ALPHA,
-  );
+  const over = raw - SOFT_ALPHA_KNEE;
+  return Math.min(SOFT_ALPHA_KNEE + (room * over) / (over + room), MAX_ALPHA);
 }
 
 type Listener<T> = (value: T) => void;

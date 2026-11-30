@@ -17,6 +17,9 @@ import type { StickDefinition } from '../sim/stick-definition';
 import type { StickSimParameters } from '../sim/stick-mapping';
 import type { WeavePhase } from '../sim/weave-loader';
 
+/** Wall time over which {@link Snapshot.keepingUp} is judged, s. */
+export const PACE_WINDOW_SECONDS = 0.5;
+
 /** Numbers per segment in {@link Snapshot.velocities}: linear then angular velocity, cm/s, rad/s. */
 export const VELOCITY_STRIDE = 6;
 
@@ -167,6 +170,12 @@ export interface Snapshot {
   readonly timeScale: number;
   readonly simSpeed: number;
   readonly isBehind: boolean;
+  /**
+   * Over the last {@link PACE_WINDOW_SECONDS} of wall time playing, the simulation advanced at
+   * least half as far as the time scale asks: it keeps up. True until a window has been measured
+   * (after a load, a reset, play or a new time scale), and while paused.
+   */
+  readonly keepingUp: boolean;
   /** `SimController.interpolationAlpha` when this was taken; undefined while paused. */
   readonly alpha: number | undefined;
   readonly poseVersion: number;

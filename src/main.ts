@@ -41,9 +41,10 @@ const PANEL_REFRESH_SECONDS = 0.2;
  * On software WebGL (#57), drawing between frames (#30) is CPU work in the browser's GPU process,
  * and it starves the physics worker: with two or more such pages on one machine (parallel e2e
  * workers), the worker got 4–20× less sim speed while the pages drew 30–40 fps, and its speed came
- * back when draws were capped. So there, while the worker cannot keep up (`isBehind`), at most
- * this many draws show each physics frame; a new frame, a camera move or anything else visible
- * still draws at once, and a scene that keeps up (slow motion) draws every display frame.
+ * back when draws were capped. So there, while the worker cannot keep up (`Snapshot.keepingUp`:
+ * under half the time scale over half a second; one late tick does not count), at most this
+ * many draws show each physics frame; a new frame, a camera move or anything else visible still
+ * draws at once, and a scene that keeps up (slow motion) draws every display frame.
  */
 const MAX_SOFTWARE_DRAWS_PER_FRAME = 2;
 
@@ -234,7 +235,8 @@ startFrameDriver((dt) => {
     drawsOfFrame = 0;
   }
   // An unchanged α asks for no draw (see MAX_SOFTWARE_DRAWS_PER_FRAME).
-  if (softwareWebGL && state?.isBehind && alpha !== undefined && passedAlpha !== undefined) {
+  const behind = state?.keepingUp === false;
+  if (softwareWebGL && behind && alpha !== undefined && passedAlpha !== undefined) {
     if (drawsOfFrame >= MAX_SOFTWARE_DRAWS_PER_FRAME) alpha = passedAlpha;
   }
   passedAlpha = alpha;

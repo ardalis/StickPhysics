@@ -287,6 +287,30 @@ describe('SimHost', () => {
     expect(host.takeMessage()).toBeUndefined();
   });
 
+  it('says whether the simulation keeps up with the time scale, judged over half a second', () => {
+    create();
+    load({ preset: 'drop' });
+    expect(take().snapshot!.keepingUp).toBe(true); // until measured
+    for (let i = 0; i < 40; i++) host.tick(1 / 60);
+    expect(take().snapshot!.keepingUp).toBe(true);
+
+    // A clock that runs 50 ms per read: the 25 ms budget allows one frame of 1/240 s per tick.
+    host.dispose();
+    let slow = 0;
+    host = new SimHost({ now: () => (slow += 0.05) });
+    load({ preset: 'drop' });
+    take();
+    for (let i = 0; i < 6; i++) host.tick(0.1);
+    expect(take().snapshot!.keepingUp).toBe(false);
+    // Judged afresh after a reset; and paused, it does not matter.
+    send({ type: 'reset' });
+    expect(take().snapshot!.keepingUp).toBe(true);
+    for (let i = 0; i < 6; i++) host.tick(0.1);
+    expect(take().snapshot!.keepingUp).toBe(false);
+    send({ type: 'pause' });
+    expect(take().snapshot!.keepingUp).toBe(true);
+  });
+
   it('reads contacts and stability only while the overlay shows them', () => {
     create();
     load({ preset: 'drop' });

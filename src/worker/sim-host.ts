@@ -27,6 +27,7 @@ import { mapStickToSim } from '../sim/stick-mapping';
 import type { SegmentedStick } from '../sim/stick-body';
 import { impulseToSim } from '../sim/units';
 import {
+  PACE_WINDOW_SECONDS,
   STICK_ELASTIC_ENERGY,
   STICK_HELD,
   STICK_MAX_STRESS_RATIO,
@@ -53,6 +54,8 @@ import {
 export const STEP_BUDGET_SECONDS = 0.025;
 /** How often the stability readout's contact friction is re-read while tracked, s (#13). */
 export const STABILITY_REFRESH_SECONDS = 0.25;
+/** Commands after which the pace (`Snapshot.keepingUp`) is judged afresh. */
+const PACE_RESETS: ReadonlySet<Command['type']> = new Set(['load', 'reset', 'play', 'timeScale']);
 
 export interface SimHostOptions {
   /** Monotonic wall clock, s. */
@@ -99,6 +102,8 @@ export class SimHost {
   private sentBuild = '';
   private sentAlpha: number | undefined;
   private readonly budgetSeconds: number;
+  /** Wall and sim time of the pace window so far, and its last verdict (`Snapshot.keepingUp`). */
+  private pace = { wall: 0, sim: 0, keepingUp: true };
 
   constructor(private readonly options: SimHostOptions) {
     this.budgetSeconds = options.budgetSeconds ?? STEP_BUDGET_SECONDS;
@@ -126,6 +131,8 @@ export class SimHost {
     }
     this.ack = Math.max(this.ack, batch.seq);
     this.dirty = true;
+    // A load, reset, play or new time scale is judged afresh.
+    if (batch.commands.some((c) => PACE_RESETS.has(c.type))) this.resetPace();
     // A command can change energies without a step (a poke while paused): read them afresh.
     this.fullStats = undefined;
   }
@@ -135,7 +142,11 @@ export class SimHost {
     const h = this.hosted;
     if (!h || this.failed) return;
     try {
+      const before = h.demo.world.time;
+      const playing = h.controller.playing;
       h.controller.advance(realDtSeconds);
+      if (playing && h.controller.playing) this.measurePace(h, realDtSeconds, before);
+      else this.resetPace();
       h.session.update(realDtSeconds);
       const outcome = h.settler?.update();
       if (outcome) {
@@ -516,6 +527,7 @@ export class SimHost {
       timeScale: controller.timeScale,
       simSpeed: controller.simSpeed,
       isBehind: controller.playing && controller.loop.isBehind,
+      keepingUp: !controller.playing || this.pace.keepingUp,
       alpha: controller.interpolationAlpha,
       poseVersion: controller.poseVersion,
       posesMoving: controller.posesMoving,
@@ -557,6 +569,22 @@ export class SimHost {
       type: 'error',
       message: error instanceof Error ? (error.stack ?? error.message) : String(error),
     });
+  }
+
+  /** Adds a tick to the pace window, and judges it once it is long enough. */
+  private measurePace(h: HostedScene, realDt: number, timeBefore: number): void {
+    const p = this.pace;
+    p.wall += realDt;
+    p.sim += h.demo.world.time - timeBefore;
+    if (p.wall < PACE_WINDOW_SECONDS) return;
+    p.keepingUp = p.sim >= 0.5 * h.controller.timeScale * p.wall;
+    p.wall = 0;
+    p.sim = 0;
+  }
+
+  /** Starts judging the pace afresh (keeping up until a window says otherwise). */
+  private resetPace(): void {
+    this.pace = { wall: 0, sim: 0, keepingUp: true };
   }
 
   private emit(sceneId: number | undefined, event: HostEvent): void {

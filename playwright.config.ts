@@ -13,6 +13,8 @@ import { defineConfig, devices } from '@playwright/test';
 //   reuse, a port that is already taken fails the run before any test starts.
 // - Either way, e2e/support/global-setup.ts checks that the served page's build id matches this
 //   checkout's dist/index.html, and fails the run if it does not.
+// - Everything uses 127.0.0.1, not `localhost`, so the port probe, `vite preview` and the tests
+//   all use one address family (on Windows `localhost` resolves to ::1 first).
 const REUSE_SERVER = process.env.E2E_REUSE_SERVER === '1';
 if (REUSE_SERVER && !process.env.E2E_PORT) {
   throw new Error(
@@ -24,18 +26,20 @@ const PORT = Number(process.env.E2E_PORT);
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65_535) {
   throw new Error(`E2E_PORT must be a TCP port number, not '${process.env.E2E_PORT}'.`);
 }
-const BASE_URL = `http://localhost:${PORT}/StickPhysics/`;
+const HOST = '127.0.0.1';
+const BASE_URL = `http://${HOST}:${PORT}/StickPhysics/`;
 
 /**
  * Asks the OS for an unused port. The config is loaded synchronously, so this runs a short child
- * Node process that listens on port 0 and prints the port it got. Another process could take the
- * port before `vite preview` binds it; `--strictPort` and `reuseExistingServer: false` then make
- * the run fail instead of testing that process.
+ * Node process that listens on port 0 and prints the port it got. Another process could still take
+ * the port before `vite preview` binds it. If it is already there when Playwright starts, the
+ * run fails with "already used"; if it arrives while `npm run build` runs, Playwright's readiness
+ * poll sees it, and the build-id check in global setup fails the run.
  */
 function freePort(): number {
   const script =
     "const s = require('node:net').createServer();" +
-    "s.listen(0, 'localhost', () => { process.stdout.write(String(s.address().port)); s.close(); });";
+    "s.listen(0, '127.0.0.1', () => { process.stdout.write(String(s.address().port)); s.close(); });";
   return Number(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }));
 }
 
@@ -64,7 +68,7 @@ export default defineConfig({
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
-    command: `npm run build && npm run preview -- --port ${PORT} --strictPort`,
+    command: `npm run build && npm run preview -- --host ${HOST} --port ${PORT} --strictPort`,
     url: BASE_URL,
     reuseExistingServer: REUSE_SERVER,
     timeout: 120_000,

@@ -22,8 +22,12 @@ When several worktrees run e2e at once, a run that finds 4173 taken reuses the o
   to `index.html` on every production build (a fresh random UUID per build; no paths, so nothing
   about the build machine reaches GitHub Pages). Playwright's `globalSetup` (which runs after the
   `webServer` is up) reads the id from this checkout's `dist/index.html`, fetches the served page
-  and fails loudly if the ids differ. That catches a reused server from another checkout, and a
-  reused server of this checkout serving a stale build.
+  and fails loudly if the ids differ. That catches a server from another checkout (reused, or one
+  that grabbed the free port while this run was building). It does not catch a reused server of
+  this checkout whose `dist` is older than the source: `vite preview` serves `dist` from disk, so
+  its id always matches. Reuse is opt-in for that reason.
+- Everything binds and connects on `127.0.0.1`, so the port probe, `vite preview` and the tests use
+  one address family (`localhost` resolves to `::1` first on Windows).
 - CI behaviour is unchanged apart from the extra check: same port, no reuse, same command.
 
 ## Phases
@@ -54,10 +58,26 @@ Test-infrastructure change; the e2e suite itself is the test.
 
 ### 5. Independent review
 
-- [ ] Fresh-context agent reviews the full diff (correctness, security, performance,
-      accessibility)
-- [ ] Address significant findings, or record why not here
+- [x] Fresh-context agent reviews the full diff (correctness, security, performance,
+      accessibility). Nothing blocking; it confirmed against the Playwright 1.65.1 source that
+      workers reload the config with the runner's environment and that `webServer` is up before
+      `globalSetup`.
+- [x] Addressed:
+  - Free-port race comment credited `--strictPort`; corrected. Global setup now reports a missing
+    `dist/index.html` clearly, and its message fits whether or not reuse is on.
+  - Plan overstated the check (stale builds of this checkout); corrected above.
+  - Probe, server and URL used `localhost` (one family probed); all use `127.0.0.1` now.
+  - The served-page `fetch` had no timeout; 10 s now.
+- Not addressed, with reasons:
+  - Two runs in the same checkout (e.g. VS Code and a terminal) share `dist/`, and one run's build
+    rewrites it under the other's preview server. Same source, so flaky rather than wrong-branch;
+    out of scope, filed as #53.
+  - No unit test for the id comparison: Vitest only collects `src/**`, the match path runs at the
+    start of every e2e run, and the mismatch paths were exercised by hand (Phase 4).
+  - The meta name appears in `vite.config.ts` and the global-setup regex; importing
+    `vite.config.ts` from Playwright would pull in Vite and Vitest config, so both are
+    cross-referenced in comments instead.
 
 ### 6. Verification
 
-- [ ] `npm run verify` and `npm run test:e2e` pass after the last change
+- [x] `npm run verify` and `npm run test:e2e` pass after the last change

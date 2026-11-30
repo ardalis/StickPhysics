@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 
-/** The `<meta name>` that carries the build id. e2e/support/global-setup.ts reads the same name. */
+/** The `<meta name>` that carries the build id. The regex in e2e/support/global-setup.ts matches it. */
 const BUILD_ID_META = 'stickphysics-build';
 
 /**

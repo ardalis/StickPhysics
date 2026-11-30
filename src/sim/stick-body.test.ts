@@ -192,3 +192,105 @@ describe('jointAnglesFromRotations', () => {
     expect(jointAnglesFromRotations([q0!, negated])[0]).toBeCloseTo(-0.2, 9);
   });
 });
+
+describe('SegmentedStick hold and damping (#12)', () => {
+  // Held: kinematic at rest, so nothing may move it at all (float noise only).
+  const HELD_DRIFT = 1e-9;
+  // Semi-implicit Euler with 16 substeps per frame, float32 state (see world.test.ts).
+  const FREE_FALL_TOLERANCE = 0.005;
+
+  it('a held stick stays put under gravity; released, it falls freely from rest', () => {
+    const world = createWorld();
+    const stick = createStick(world, DEFAULT_STICK, { position: vec3(0, 20, 0) });
+    stick.setHeld(true);
+    expect(stick.held).toBe(true);
+    const start = stick.centerOfMass();
+    stepFor(world, 0.25);
+    const held = stick.centerOfMass();
+    expect(Math.abs(held.y - start.y)).toBeLessThan(HELD_DRIFT);
+    expect(stick.kineticEnergy()).toBe(0);
+
+    stick.setHeld(false);
+    expect(stick.held).toBe(false);
+    const t = 0.1;
+    stepFor(world, t);
+    const fallen = start.y - stick.centerOfMass().y;
+    const expected = 0.5 * 981 * t * t;
+    expect(Math.abs(fallen - expected) / expected).toBeLessThan(FREE_FALL_TOLERANCE);
+  });
+
+  it('holding a moving stick stops it', () => {
+    const world = createWorld();
+    const stick = createStick(world, DEFAULT_STICK, { position: vec3(0, 20, 0) });
+    stepFor(world, 0.05);
+    expect(stick.kineticEnergy()).toBeGreaterThan(0);
+    stick.setHeld(true);
+    const at = stick.centerOfMass();
+    stepFor(world, 0.05);
+    expect(stick.kineticEnergy()).toBe(0);
+    expect(Math.abs(stick.centerOfMass().y - at.y)).toBeLessThan(HELD_DRIFT);
+  });
+
+  it('a dynamic stick rests on a held one instead of passing through it', () => {
+    const world = createWorld();
+    const below = createStick(world, DEFAULT_STICK, { position: vec3(0, 5, 0) });
+    below.setHeld(true);
+    const turned = quatFromAxisAngle(vec3(0, 1, 0), Math.PI / 2);
+    const above = createStick(world, DEFAULT_STICK, { position: vec3(0, 6, 0), rotation: turned });
+    stepFor(world, 0.5);
+    // Resting across the held stick: centre one thickness (0.2 cm) above the held one's centre.
+    expect(above.centerOfMass().y).toBeGreaterThan(5.15);
+    expect(above.centerOfMass().y).toBeLessThan(5.3);
+  });
+
+  it('setDampingRatio rewrites every hinge damping, matching mapStickToSim', () => {
+    const world = createWorld(zeroGravity);
+    const stick = createStick(world, DEFAULT_STICK, { position: vec3(0, 5, 0) });
+    const play = mapStickToSim(DEFAULT_STICK).jointDamping;
+    expect(stick.dampingRatio).toBe(STICK_SIM_TUNING.playDampingRatio);
+    for (const c of stick.jointDampings()) expect(c).toBeCloseTo(play, 6);
+
+    stick.setDampingRatio(STICK_SIM_TUNING.settlingDampingRatio);
+    const settling = mapStickToSim(DEFAULT_STICK, {
+      dampingRatio: STICK_SIM_TUNING.settlingDampingRatio,
+    }).jointDamping;
+    expect(stick.dampingRatio).toBe(STICK_SIM_TUNING.settlingDampingRatio);
+    // Jolt stores floats: compare relative to float32 precision.
+    for (const c of stick.jointDampings()) expect(Math.abs(c - settling) / settling).toBeLessThan(1e-6);
+  });
+
+  it('a settling damping ratio drains a bent stick faster than the play ratio', () => {
+    // A cantilever: the first segment clamped (kinematic), a tip load for 20 ms, then 20 ms of
+    // free ringing. The clamp keeps the energy in bending instead of rigid motion.
+    const ringDown = (zeta: number) => {
+      const world = createWorld(zeroGravity);
+      const stick = createStick(world, DEFAULT_STICK, { position: vec3(0, 5, 0) });
+      stick.setDampingRatio(zeta);
+      const J = world.jolt;
+      world.bodyInterface.SetMotionType(
+        stick.segments[0]!.jolt.GetID(),
+        J.EMotionType_Kinematic,
+        J.EActivation_Activate,
+      );
+      const off = applyForce(world, stick.segments.at(-1)!, () => vec3(0, forceToSim(0.5), 0));
+      stepFor(world, 0.02);
+      off();
+      const before = stick.elasticEnergy() + stick.kineticEnergy('solver');
+      stepFor(world, 0.02);
+      return (stick.elasticEnergy() + stick.kineticEnergy('solver')) / before;
+    };
+    // The clamped cantilever also loses energy numerically at any ζ, so compare the two runs
+    // rather than against an analytic decay; deterministic stepping makes the order reliable.
+    const play = ringDown(STICK_SIM_TUNING.playDampingRatio);
+    const settling = ringDown(STICK_SIM_TUNING.settlingDampingRatio);
+    expect(settling).toBeLessThan(0.95 * play);
+  });
+
+  it('throws after the stick was removed', () => {
+    const world = createWorld(zeroGravity);
+    const stick = createStick(world, DEFAULT_STICK, { position: vec3(0, 5, 0) });
+    stick.remove();
+    expect(() => stick.setHeld(true)).toThrow(/removed/);
+    expect(() => stick.setDampingRatio(0.5)).toThrow(/removed/);
+  });
+});

@@ -1,7 +1,7 @@
 /**
- * The app's scenes: a ground slab, gravity, and one flexible stick, either dropped onto the
+ * The app's scenes: a ground slab, gravity, and either one flexible stick, dropped onto the
  * ground (`'drop'`, the default) or held bent between three press points
- * (`'three-point-bend'`, #10).
+ * (`'three-point-bend'`, #10), or the sticks of a {@link SceneDescription} (`'builder'`, #12).
  *
  * Headless: Vitest builds the same scene the browser shows. Inputs from the UI arrive in SI
  * (m/s²) and are converted here with `units.ts`.
@@ -15,6 +15,12 @@ import {
 } from './ground';
 import { vec3, type Quat, type Vec3 } from './math';
 import { PressPoints, type PressPointSpec } from './press-points';
+import {
+  EMPTY_SCENE,
+  sceneDescriptionErrors,
+  stickRotation,
+  type SceneDescription,
+} from './scene-description';
 import { DEFAULT_PRESET, isScenePreset, type ScenePreset } from './scene-presets';
 import { createStick, type SegmentedStick } from './stick-body';
 import { DEFAULT_STICK, stickDefinitionToSI } from './stick-definition';
@@ -63,6 +69,11 @@ export interface DemoSceneOptions {
   readonly surface?: SurfaceId;
   /** Which scene to build. Default `'drop'`. */
   readonly preset?: ScenePreset;
+  /**
+   * The sticks of the `'builder'` scene (ignored by the other presets). Default: no sticks.
+   * Held sticks start kinematic (`SegmentedStick.setHeld`).
+   */
+  readonly description?: SceneDescription;
   /** Passed to {@link PhysicsWorld} (gravity is set from {@link gravitySI}). */
   readonly world?: Omit<WorldOptions, 'gravity'>;
 }
@@ -79,6 +90,7 @@ export interface SceneBody {
 
 /** A named segmented stick; its segments are also listed in {@link DemoScene.bodies}. */
 export interface SceneStick {
+  /** `'stick'` in the single-stick scenes; the description's stick id in the builder. */
   readonly name: string;
   readonly stick: SegmentedStick;
   /** Where the stick's centre started, cm. */
@@ -88,7 +100,7 @@ export interface SceneStick {
 export class DemoScene {
   readonly world: PhysicsWorld;
   readonly ground: SimBody;
-  /** Every dynamic body: here, the stick's segments (`stick/segment-0` … from the −x end). */
+  /** Every dynamic body: the sticks' segments (`<stick name>/segment-0` … from the −x end). */
   readonly bodies: readonly SceneBody[];
   readonly sticks: readonly SceneStick[];
   readonly preset: ScenePreset;
@@ -113,29 +125,36 @@ export class DemoScene {
 
       this.preset = options.preset ?? DEFAULT_PRESET;
       if (!isScenePreset(this.preset)) throw new RangeError(`Unknown preset: ${this.preset}`);
-      const bend = this.preset === 'three-point-bend';
-      const spawnPosition = vec3(0, bend ? THREE_POINT_BEND.height : DEMO_STICK.dropHeight, 0);
-      // The bend starts straight and level; the drop is tilted so it does not land flat.
-      const rotation = bend ? undefined : DEMO_STICK.rotation;
-      const stick = createStick(this.world, DEMO_STICK.definition, {
-        position: spawnPosition,
-        ...(rotation && { rotation }),
-      });
-      this.pressPoints = bend
-        ? new PressPoints(
-            this.world,
-            stick,
-            { position: spawnPosition },
-            THREE_POINT_BEND.pressPoints,
-          )
-        : undefined;
-      this.sticks = [{ name: DEMO_STICK.name, stick, spawnPosition }];
-      this.bodies = stick.segments.map((body, i) => ({
-        name: `${DEMO_STICK.name}/segment-${i}`,
-        body,
-        halfExtents: stick.params.segmentHalfExtents,
-        spawnPosition: body.position(),
-      }));
+      if (this.preset === 'builder') {
+        this.sticks = buildDescription(this.world, options.description ?? EMPTY_SCENE);
+        this.pressPoints = undefined;
+      } else {
+        const bend = this.preset === 'three-point-bend';
+        const spawnPosition = vec3(0, bend ? THREE_POINT_BEND.height : DEMO_STICK.dropHeight, 0);
+        // The bend starts straight and level; the drop is tilted so it does not land flat.
+        const rotation = bend ? undefined : DEMO_STICK.rotation;
+        const stick = createStick(this.world, DEMO_STICK.definition, {
+          position: spawnPosition,
+          ...(rotation && { rotation }),
+        });
+        this.pressPoints = bend
+          ? new PressPoints(
+              this.world,
+              stick,
+              { position: spawnPosition },
+              THREE_POINT_BEND.pressPoints,
+            )
+          : undefined;
+        this.sticks = [{ name: DEMO_STICK.name, stick, spawnPosition }];
+      }
+      this.bodies = this.sticks.flatMap(({ name, stick }) =>
+        stick.segments.map((body, i) => ({
+          name: `${name}/segment-${i}`,
+          body,
+          halfExtents: stick.params.segmentHalfExtents,
+          spawnPosition: body.position(),
+        })),
+      );
     } catch (error) {
       this.world.dispose();
       throw error;
@@ -175,6 +194,21 @@ export class DemoScene {
       stickFriction,
     );
   }
+}
+
+/** One segmented stick per description entry, at its pose, held if the entry says so. */
+function buildDescription(world: PhysicsWorld, description: SceneDescription): SceneStick[] {
+  const errors = sceneDescriptionErrors(description);
+  if (errors.length > 0) throw new RangeError(`Invalid scene: ${errors.join('; ')}`);
+  return description.sticks.map(({ id, definition, pose, held }) => {
+    const spawnPosition = vec3(pose.x, pose.height, pose.z);
+    const stick = createStick(world, definition, {
+      position: spawnPosition,
+      rotation: stickRotation(pose),
+    });
+    if (held) stick.setHeld(true);
+    return { name: id, stick, spawnPosition };
+  });
 }
 
 function validGravity(value: number): number {

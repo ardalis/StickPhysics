@@ -95,4 +95,4 @@ Branch: `feat/13-stability`. Decisions and measurements: [ADR 004](../adr/adr-00
 
 - [x] `npm run verify` clean
 - [x] `npm run test:e2e` clean
-- [ ] PR with `Closes #13`; comments on #12 / #14 / #15
+- [x] PR with `Closes #13`; comments on #12 / #14 / #15; follow-ups #61, #62, #63, #67

@@ -5,33 +5,43 @@
  * Phases: `building` (sticks held as the description says, play damping: each definition's ζ)
  * → `settling` (all released, joints at `STICK_SIM_TUNING.settlingDampingRatio`) → `settled`
  * (at rest; play damping again) or `unsettled` (still moving when time ran out; play damping
- * again, sticks left released).
+ * again, sticks left released, nothing for the caller to save).
  *
- * Settling ends when #13's {@link EquilibriumDetector} reports every stick segment at rest (#67),
- * no sooner than {@link SettleOptions.minSeconds} after it started, or gives up after
- * {@link SettleOptions.maxSeconds}. The detector samples every fixed frame
- * (`PhysicsWorld.onAfterStep`), whatever the display rate. After settling, play damping is safe:
- * #61's play-damping flutter was Jolt skipping slow rotations, fixed in #74, and the woven bomb
- * holds at ζ = 0.05 (#77, ADR 004).
+ * **When it ends (#67).** Every scene settles the same way: until #13's
+ * {@link EquilibriumDetector} reports every stick segment at rest, no sooner than
+ * {@link SettleOptions.minSeconds} after Settle started, giving up after
+ * {@link SettleOptions.maxSeconds}. Rest only counts once the scene is fully loaded (below), so a
+ * structure is never judged settled while it is still being tensioned. The detector samples after
+ * every fixed frame (`PhysicsWorld.onAfterStep`) and the phase changes on that frame, so the
+ * outcome does not depend on how often the caller polls {@link SceneSettler.update}.
  *
- * Sticks held bent at build (#47) are loaded gently, as `weave.ts` loads a weave: when settling
- * starts, their rest angles are set to the built bend and ramp to straight over
+ * **Loading.** Sticks held bent at build (#47) are loaded gently, as `weave.ts` loads a weave:
+ * when settling starts, their rest angles are set to the built bend and ramp to straight over
  * {@link BEND_RAMP_SECONDS} (smoothstep), so they press on their neighbours as they try to
- * straighten instead of springing at once. Rest is only counted once that ramp is over, so a
- * bent structure cannot be judged settled while it is still being loaded. Outside the ramp every
- * rest angle is straight, so a bent stick stores its bending energy throughout.
+ * straighten instead of springing at once. Outside the ramp every rest angle is straight, so a
+ * bent stick stores its bending energy throughout. A woven scene (#14) is loaded through its weave
+ * instead: `Weave.tension` ramps the rest shapes from the built (stress-free) bend to straight
+ * over `WEAVE_TENSION_SECONDS`, every substep; a save records how far the ramp had got and a
+ * Reset resumes it there, as `WeaveLoader` does for the woven bomb scene (#15).
+ *
+ * **Play damping afterwards.** A woven bomb at rest holds at play damping (#61, fixed by #74), but
+ * one switched while still moving keeps a cm/s flap (#84), which is why Settle waits for rest
+ * rather than a fixed time. How long a weave takes is chaotic (#84): 1.3–11 s for the basket
+ * weave under small changes to its layout, and in about one run in twenty it never comes to rest;
+ * {@link MAX_SETTLE_SECONDS} catches those as `unsettled`.
  *
  * Jolt snapshots (`PhysicsWorld.saveState`) hold neither motion types nor spring settings, so a
  * restored snapshot keeps whatever the bodies had before the restore. {@link SceneSettler.bind}
  * records the settler's state with each save and re-applies the matching one after each reset.
  *
- * Headless: {@link settleUntilEquilibrium} runs a whole Settle synchronously (presets that load
- * already settled, #14; tests).
+ * Headless: {@link settleUntilEquilibrium} runs a whole Settle synchronously.
  */
 import { EquilibriumDetector, type EquilibriumOptions } from './equilibrium';
 import type { ResetTarget, SimController } from './sim-controller';
 import type { SegmentedStick } from './stick-body';
 import { STICK_SIM_TUNING } from './stick-mapping';
+import type { Weave } from './weave';
+import { WEAVE_TENSION_SECONDS } from './weave-loader';
 import type { PhysicsWorld, SimBody } from './world';
 
 /**
@@ -41,23 +51,35 @@ import type { PhysicsWorld, SimBody } from './world';
 export const MIN_SETTLE_SECONDS = 0.5;
 /**
  * Default longest settle, s of sim time: past this the structure is reported as not settling.
- * ~5× the builder's basket weave (settled ≈ 1.9 s after Settle starts, `prebent-sticks.test.ts`).
+ * Nearly twice the slowest basket weave measured coming to rest (11 s, #84); plain and bent-stick
+ * scenes settle in about a second.
  */
-export const MAX_SETTLE_SECONDS = 10;
+export const MAX_SETTLE_SECONDS = 20;
 /** How long a held bent stick's rest shape takes to straighten once settling starts, s (#47). */
 export const BEND_RAMP_SECONDS = 0.5;
 /** A built joint bent less than this is straight, rad. */
 const BENT_ANGLE = 1e-6;
+
+/** What the settler needs of a woven scene's weave (`Weave`). */
+export type SettlerWeave = Pick<Weave, 'tension' | 'tensionElapsed' | 'tensioned' | 'setTension'>;
 
 export type BuildPhase = 'building' | 'settling' | 'settled' | 'unsettled';
 
 export interface SettleOptions {
   /** Settling never ends sooner than this, s of sim time. Default {@link MIN_SETTLE_SECONDS}. */
   readonly minSeconds?: number;
-  /** Settling gives up after this, s of sim time. Default {@link MAX_SETTLE_SECONDS}. */
+  /**
+   * Settling gives up after this, s of sim time. Default {@link MAX_SETTLE_SECONDS}. It must
+   * leave room to load the scene and then rest for the detector's settle time.
+   */
   readonly maxSeconds?: number;
   /** Rest speed and hold time for the detector (defaults as `EquilibriumDetector`'s). */
   readonly equilibrium?: EquilibriumOptions;
+  /**
+   * The scene's weave, if it is woven (#14): Settle loads it (see the module comment) instead of
+   * ramping held bent sticks (#47) itself.
+   */
+  readonly weave?: SettlerWeave | undefined;
 }
 
 /** How a Settle ended. Plain data. */
@@ -77,6 +99,8 @@ export interface SettlerState {
   readonly phase: BuildPhase;
   /** Sim time settling started, s (settling only). */
   readonly settleStart?: number;
+  /** How far a weave's loading ramp had got, s (settling a woven scene only). */
+  readonly tensionElapsed?: number;
   /** How settling ended (settled and unsettled only). */
   readonly outcome?: SettleOutcome;
 }
@@ -91,10 +115,13 @@ export class SceneSettler {
   private readonly playRatios: readonly number[];
   /** The built joint angles of each stick held bent at build, else undefined (#47). */
   private readonly bentAngles: readonly (readonly number[] | undefined)[];
-  /** Rest only counts this long after settling starts, s: the bend ramp, if any. */
-  private readonly rampSeconds: number;
+  private readonly weave: SettlerWeave | undefined;
   private readonly detector: EquilibriumDetector;
   private readonly stickOf = new Map<SimBody, number>();
+  /** The outcome reached on a frame, until {@link update} hands it over. */
+  private pending: SettleOutcome | undefined;
+  /** Sim time before which settling may not give up (a restored state gets a fair hold). */
+  private giveUpFrom = 0;
   private stopRamp: (() => void) | undefined;
   private stopSampling: (() => void) | undefined;
 
@@ -103,27 +130,37 @@ export class SceneSettler {
     private readonly sticks: readonly SegmentedStick[],
     options: SettleOptions = {},
   ) {
+    this.weave = options.weave;
+    this.buildHolds = sticks.map((s) => s.held);
+    this.playRatios = sticks.map((s) => s.dampingRatio);
+    // A weave loads all its sticks through `weave` (they are built bent and stress-free).
+    this.bentAngles = sticks.map((s) => {
+      if (this.weave || !s.held) return undefined; // a free stick is already straightening
+      const angles = s.jointAngles();
+      return angles.some((a) => Math.abs(a) > BENT_ANGLE) ? angles : undefined;
+    });
+    sticks.forEach((s, i) => s.segments.forEach((b) => this.stickOf.set(b, i)));
+    this.detector = new EquilibriumDetector(
+      sticks.flatMap((s) => s.segments),
+      options.equilibrium,
+    );
+
     this.minSeconds = options.minSeconds ?? MIN_SETTLE_SECONDS;
     this.maxSeconds = options.maxSeconds ?? MAX_SETTLE_SECONDS;
     if (!(this.minSeconds > 0) || !Number.isFinite(this.minSeconds)) {
       throw new RangeError(`minSeconds must be a positive number, got ${this.minSeconds}`);
     }
-    if (!(this.maxSeconds >= this.minSeconds) || !Number.isFinite(this.maxSeconds)) {
+    const loading = this.weave
+      ? WEAVE_TENSION_SECONDS
+      : this.bentAngles.some((a) => a)
+        ? BEND_RAMP_SECONDS
+        : 0;
+    const shortest = Math.max(this.minSeconds, loading + this.detector.settleTime);
+    if (!(this.maxSeconds >= shortest) || !Number.isFinite(this.maxSeconds)) {
       throw new RangeError(
-        `maxSeconds must be a finite number ≥ minSeconds (${this.minSeconds}), got ${this.maxSeconds}`,
+        `maxSeconds must be a finite number ≥ ${shortest} s (the shortest this scene can settle in), got ${this.maxSeconds}`,
       );
     }
-    this.buildHolds = sticks.map((s) => s.held);
-    this.playRatios = sticks.map((s) => s.dampingRatio);
-    this.bentAngles = sticks.map((s) => {
-      if (!s.held) return undefined; // a free stick is already straightening
-      const angles = s.jointAngles();
-      return angles.some((a) => Math.abs(a) > BENT_ANGLE) ? angles : undefined;
-    });
-    this.rampSeconds = this.bentAngles.some((a) => a) ? BEND_RAMP_SECONDS : 0;
-    sticks.forEach((s, i) => s.segments.forEach((b) => this.stickOf.set(b, i)));
-    const segments = sticks.flatMap((s) => s.segments);
-    this.detector = new EquilibriumDetector(segments, options.equilibrium);
   }
 
   get phase(): BuildPhase {
@@ -151,28 +188,21 @@ export class SceneSettler {
   }
 
   /**
-   * Call after stepping. Ends settling once the structure is at rest (after
-   * {@link minSeconds}) or {@link maxSeconds} has run out, restores play damping, and returns
-   * the outcome that one time (so the caller can save a settled state); otherwise undefined.
+   * Call after stepping. Returns the outcome once, the first call after settling ended (at rest
+   * after {@link minSeconds}, or {@link maxSeconds} ran out), so the caller can save a settled
+   * state; otherwise undefined. The phase and damping change on the frame settling ends, whether
+   * or not this is called.
    */
   update(): SettleOutcome | undefined {
-    if (this.state.phase !== 'settling') return undefined;
-    const seconds = this.elapsed;
-    const atRest = seconds >= this.minSeconds && this.detector.settled;
-    if (!atRest && seconds < this.maxSeconds) return undefined;
-    const { maxSpeed, fastest } = this.detector.state;
-    const outcome: SettleOutcome = {
-      settled: atRest,
-      seconds,
-      maxSpeed,
-      fastestStick: fastest && this.stickOf.get(fastest),
-    };
-    this.apply({ phase: atRest ? 'settled' : 'unsettled', outcome });
+    const outcome = this.pending;
+    this.pending = undefined;
     return outcome;
   }
 
   capture(): SettlerState {
-    return this.state;
+    return this.weave && this.state.phase === 'settling'
+      ? { ...this.state, tensionElapsed: this.weave.tensionElapsed }
+      : this.state;
   }
 
   /** Re-applies a captured state: motion types and damping (after a snapshot restore). */
@@ -219,13 +249,33 @@ export class SceneSettler {
       if (stick.dampingRatio !== zeta) stick.setDampingRatio(zeta);
     });
     this.state = state;
+    this.pending = undefined;
+    if (this.weave) {
+      // Built (stress-free) while building, straight after settling; while settling,
+      // `Weave.tension` ramps them every substep, resumed where a restored snapshot left it.
+      const { phase } = state;
+      if (phase === 'settling') {
+        this.weave.tension(WEAVE_TENSION_SECONDS, state.tensionElapsed ?? 0);
+      } else {
+        this.weave.setTension(phase === 'building' ? 0 : 1);
+      }
+    }
     this.applyRamp();
     this.applySampling();
   }
 
+  /** Whether the scene is fully loaded at sim time `time` while settling. */
+  private loaded(time: number): boolean {
+    if (this.weave) return this.weave.tensioned;
+    if (!this.bentAngles.some((a) => a)) return true;
+    return time - (this.state.settleStart ?? 0) >= BEND_RAMP_SECONDS;
+  }
+
   /**
-   * While settling, samples the detector after every frame; rest during the bend ramp does not
-   * count. A restored settling state starts counting rest afresh.
+   * While settling, samples the detector after every frame and ends settling on the frame it is
+   * at rest (or out of time). Rest during loading does not count, and a restored settling state
+   * starts counting rest afresh, so it is given at least the detector's settle time before it can
+   * give up.
    */
   private applySampling(): void {
     this.stopSampling?.();
@@ -233,16 +283,33 @@ export class SceneSettler {
     this.detector.reset();
     const { phase, settleStart = 0 } = this.state;
     if (phase !== 'settling') return;
+    // Rest is first sampled a frame from now; one more frame covers float rounding.
+    this.giveUpFrom = this.world.time + this.detector.settleTime + 2 * this.world.frameDt;
     const stop = this.world.onAfterStep(() => {
       if (this.sticks.some((s) => s.isRemoved)) {
         stop();
         return;
       }
       const time = this.world.time;
-      if (time - settleStart < this.rampSeconds) this.detector.reset();
-      else this.detector.update(time);
+      if (this.loaded(time)) this.detector.update(time);
+      else this.detector.reset();
+      const seconds = time - settleStart;
+      const atRest = seconds >= this.minSeconds && this.detector.settled;
+      if (atRest || (seconds >= this.maxSeconds && time >= this.giveUpFrom)) this.finish(atRest);
     });
     this.stopSampling = stop;
+  }
+
+  private finish(settled: boolean): void {
+    const { maxSpeed, fastest } = this.detector.state;
+    const outcome: SettleOutcome = {
+      settled,
+      seconds: this.world.time - (this.state.settleStart ?? 0),
+      maxSpeed,
+      fastestStick: fastest && this.stickOf.get(fastest),
+    };
+    this.apply({ phase: settled ? 'settled' : 'unsettled', outcome });
+    this.pending = outcome;
   }
 
   /**
@@ -293,9 +360,14 @@ export class SceneSettler {
 
 /**
  * Runs a whole Settle headless: starts `settler` if it is still building, then steps its world
- * one fixed frame at a time until it settles or gives up (at most `maxSeconds` of sim time), and
- * returns how it ended. For presets that load already settled (#14) and for tests; the builder
- * UI steps through `SimController` instead so the user sees it happen.
+ * one fixed frame at a time until it is at rest or gives up (at most its `maxSeconds` of sim
+ * time, plus the detector's settle time after a restore), and returns how it ended. For scenes
+ * that should start settled (e.g. a preset built at load) and for tests; the builder UI steps
+ * through `SimController` instead, so the user sees it happen.
+ *
+ * It steps the world directly, so nothing is saved: a caller that wants Reset to return to the
+ * settled state saves it itself (`SimController.saveState`, or make the controller afterwards so
+ * its initial state is the settled one) and only when `settled` is true.
  *
  * Throws if `settler` has already finished settling.
  */
@@ -304,9 +376,17 @@ export function settleUntilEquilibrium(settler: SceneSettler): SettleOutcome {
   if (settler.phase !== 'settling') {
     throw new Error(`settleUntilEquilibrium: already ${settler.phase}; rebuild to settle again`);
   }
-  for (;;) {
-    settler.world.step();
+  // The settler gives up by then; the margin only guards against a scene whose sticks were
+  // removed mid-settle (it then stops sampling and would never end).
+  const world = settler.world;
+  const maxFrames = Math.ceil((settler.maxSeconds + MAX_SETTLE_MARGIN) / world.frameDt);
+  for (let i = 0; i < maxFrames; i++) {
+    world.step();
     const outcome = settler.update();
     if (outcome) return outcome;
   }
+  throw new Error('settleUntilEquilibrium: the settler stopped sampling (sticks removed?)');
 }
+
+/** Extra sim time {@link settleUntilEquilibrium} allows past `maxSeconds`, s (a restore's hold). */
+const MAX_SETTLE_MARGIN = 5;

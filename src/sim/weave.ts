@@ -32,6 +32,7 @@ import {
   type Quat,
   type Vec3,
 } from './math';
+import type { SceneDescription } from './scene-description';
 import {
   createStick,
   type CreateStickOptions,
@@ -123,11 +124,24 @@ export interface Weave {
   /**
    * Starts loading the weave: every joint's rest angle (built as the planned bend, so the weave
    * starts stress-free) ramps to straight over `seconds` of sim time (smoothstep), set before
-   * every substep. Returns a function that stops the ramp early.
+   * every substep. `elapsed` (s, default 0) starts the ramp part-way, e.g. to resume one after a
+   * snapshot restore. Returns a function that stops the ramp early.
    */
-  tension(seconds: number): () => void;
-  /** True once a {@link tension} ramp has finished (every rest angle is straight). */
+  tension(seconds: number, elapsed?: number): () => void;
+  /** How far the current or last {@link tension} ramp has got, s of sim time. */
+  readonly tensionElapsed: number;
+  /**
+   * True once every rest angle is straight: a {@link tension} ramp finished, or
+   * {@link setTension} was given 1.
+   */
   readonly tensioned: boolean;
+  /**
+   * Sets how far the weave is loaded, at once: every joint's rest angle becomes its built bend
+   * times 1 − smoothstep(`fraction`), so 0 is the built (stress-free) shape and 1 is straight
+   * (fully tensioned). Stops a running {@link tension} ramp. For an owner that restores a
+   * state outside a ramp (`SceneSettler`'s built and settled phases).
+   */
+  setTension(fraction: number): void;
   /** Sets every stick's damping ratio ζ (`SegmentedStick.setDampingRatio`). */
   setDampingRatio(dampingRatio: number): void;
   /** Total elastic energy stored in the sticks, sim energy units. */
@@ -227,6 +241,7 @@ export function planWeave(
     listed.set(key, c);
   }
 
+  const name = (i: number) => design.sticks[i]!.name;
   const crossings: WeaveCrossing[] = [];
   for (let a = 0; a < n; a++) {
     for (let b = a + 1; b < n; b++) {
@@ -237,10 +252,14 @@ export function planWeave(
         Math.abs(hit.u) < sizes[b]!.length / 2;
       const spec = listed.get(pairKey(a, b));
       if (within && !spec) {
-        throw new RangeError(`weave ${design.name}: sticks ${a} and ${b} cross but are not listed`);
+        throw new RangeError(
+          `${name(a)} and ${name(b)} cross, but the weave does not say which is over`,
+        );
       }
       if (!within && spec) {
-        throw new RangeError(`weave ${design.name}: sticks ${a} and ${b} do not cross`);
+        throw new RangeError(
+          `${name(a)} and ${name(b)} are listed as crossing, but they do not cross`,
+        );
       }
       if (within && spec) {
         crossings.push({ a, b, over: spec.over, sA: hit.s, sB: hit.u, cos: hit.cos });
@@ -333,6 +352,13 @@ function createWeave(
 ): Weave {
   let tensioned = false;
   let stopRamp: (() => void) | undefined;
+  let elapsed = 0;
+  /** Rest angles for loading fraction `f` (0–1, eased by smoothstep). */
+  const applyTension = (f: number) => {
+    const keep = 1 - f * f * (3 - 2 * f);
+    sticks.forEach((stick, i) => stick.setRestAngles(builtAngles[i]!.map((a) => a * keep)));
+    tensioned = f >= 1;
+  };
   return {
     design,
     plan,
@@ -340,13 +366,19 @@ function createWeave(
     get tensioned() {
       return tensioned;
     },
-    tension(seconds: number) {
+    get tensionElapsed() {
+      return elapsed;
+    },
+    tension(seconds: number, from = 0) {
       if (!(seconds >= 0) || !Number.isFinite(seconds)) {
         throw new RangeError(`tension: seconds must be a finite number ≥ 0, got ${seconds}`);
       }
+      if (!(from >= 0) || !Number.isFinite(from)) {
+        throw new RangeError(`tension: elapsed must be a finite number ≥ 0, got ${from}`);
+      }
       stopRamp?.(); // one ramp at a time: a new one restarts from the built shape
       tensioned = false;
-      let elapsed = 0;
+      elapsed = from;
       const stop = world.onBeforeSubstep((h) => {
         if (sticks.some((s) => s.isRemoved)) {
           stop();
@@ -354,18 +386,21 @@ function createWeave(
         }
         elapsed += h;
         const f = seconds > 0 ? Math.min(1, elapsed / seconds) : 1;
-        const keep = 1 - f * f * (3 - 2 * f);
-        sticks.forEach((stick, i) => stick.setRestAngles(builtAngles[i]!.map((a) => a * keep)));
-        if (f >= 1) {
-          tensioned = true;
-          stop();
-        }
+        applyTension(f);
+        if (f >= 1) stop();
       });
       stopRamp = () => {
         stop();
         stopRamp = undefined;
       };
       return stopRamp;
+    },
+    setTension(fraction: number) {
+      if (!Number.isFinite(fraction)) {
+        throw new RangeError(`setTension: fraction must be finite, got ${fraction}`);
+      }
+      stopRamp?.();
+      applyTension(Math.min(1, Math.max(0, fraction)));
     },
     setDampingRatio(dampingRatio: number) {
       for (const stick of sticks) stick.setDampingRatio(dampingRatio);
@@ -635,4 +670,32 @@ function solveDense(a: number[][], b: number[]): number[] {
     x[r] = sum / a[r]![r]!;
   }
   return x;
+}
+
+/**
+ * The weave a woven scene description (one with `crossings`, #14) describes: every stick at its
+ * pose's x, z and yaw (height and tilt come from the planned weave), named by its id, with its
+ * own definition.
+ */
+export function weaveDesignFromDescription(description: SceneDescription): WeaveDesign {
+  const index = new Map(description.sticks.map((s, i) => [s.id, i]));
+  const at = (id: string) => {
+    const i = index.get(id);
+    if (i === undefined) throw new RangeError(`No stick with id ${id}`);
+    return i;
+  };
+  return {
+    name: 'scene',
+    sticks: description.sticks.map((s) => ({
+      name: s.id,
+      center: { x: s.pose.x, z: s.pose.z },
+      heading: s.pose.yaw,
+      definition: s.definition,
+    })),
+    crossings: (description.crossings ?? []).map((c) => ({
+      a: at(c.a),
+      b: at(c.b),
+      over: at(c.over),
+    })),
+  };
 }

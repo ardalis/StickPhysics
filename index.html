@@ -64,6 +64,7 @@
               id="builder-progress"
               class="builder-progress"
               aria-label="Settling"
+              aria-describedby="builder-settle-time"
               hidden
             ></progress>
             <p id="builder-settle-time" class="hint" hidden></p>
@@ -104,6 +105,64 @@
               Up and down arrows nudge a field, Shift nudges further. Click a stick in the view or
               the top view to select it.
             </p>
+          </section>
+          <section class="triggers" aria-labelledby="triggers-heading">
+            <h2 id="triggers-heading">Explosion triggers</h2>
+            <label>
+              Friction of
+              <select id="friction-target" disabled>
+                <option value="">All sticks</option>
+              </select>
+            </label>
+            <div class="slider-row">
+              <span id="friction-label">Stick friction μ</span>
+              <input
+                id="friction"
+                aria-labelledby="friction-label"
+                aria-describedby="friction-help"
+                type="range"
+                min="0.005"
+                max="2"
+                step="0.005"
+                value="0.4"
+                disabled
+              />
+              <output id="friction-value" for="friction" aria-hidden="true">0.40</output>
+              <button id="friction-restore" type="button" disabled>Restore</button>
+            </div>
+            <p id="friction-help" class="hint">
+              “All sticks” changes the friction between sticks; the surface keeps its own grip. One
+              stick's own value also changes its grip on the surface.
+              <span id="friction-holding"></span>
+            </p>
+            <label class="checkbox">
+              <input id="poke-tool" type="checkbox" aria-describedby="poke-help" disabled />
+              Poke tool
+            </label>
+            <div class="slider-row">
+              <span id="poke-label">Poke impulse</span>
+              <input
+                id="poke-impulse"
+                aria-labelledby="poke-label"
+                type="range"
+                min="1"
+                max="50"
+                step="1"
+                value="10"
+                disabled
+              />
+              <output id="poke-value" for="poke-impulse" aria-hidden="true">10 mN·s</output>
+            </div>
+            <p id="poke-help" class="hint">
+              Click a stick to push it away from you, or drag from a stick to push it that way. Poke
+              where sticks cross to set a bomb off.
+            </p>
+            <button id="poke-selected" type="button" disabled>Poke selected stick</button>
+            <label class="checkbox">
+              <input id="auto-slow-motion" type="checkbox" checked />
+              Slow motion on explosion
+            </label>
+            <p id="trigger-status" class="hint" role="status"></p>
           </section>
           <label>
             Surface

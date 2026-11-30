@@ -201,6 +201,22 @@ describe('Settle with a stick held bent', () => {
     expect(stick.elasticEnergy()).toBeLessThan(0.02 * built);
   });
 
+  it('does not count rest until the ramp is over', () => {
+    // With a rest speed nothing exceeds, only the ramp gate holds settling back: it ends one
+    // settle time (0.5 s) after the 0.5 s ramp, not at the 0.1 s minimum.
+    const scene = build(oneStick(arc(0.4), true));
+    const settler = new SceneSettler(scene.world, [scene.sticks[0]!.stick], {
+      minSeconds: 0.1,
+      equilibrium: { restSpeed: 1e9 },
+    });
+    const outcome = settleUntilEquilibrium(settler);
+    expect(outcome.settled).toBe(true);
+    expect(outcome.seconds).toBeGreaterThanOrEqual(BEND_RAMP_SECONDS + DEFAULT_SETTLE_TIME);
+    expect(outcome.seconds).toBeLessThan(
+      BEND_RAMP_SECONDS + DEFAULT_SETTLE_TIME + 2 * scene.world.frameDt,
+    );
+  });
+
   it('would spring straight within the same time without the ramp (control)', () => {
     const scene = build(oneStick(arc(0.4), true));
     const stick = scene.sticks[0]!.stick;

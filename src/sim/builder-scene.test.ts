@@ -37,6 +37,8 @@ const REST_KINETIC_ENERGY = 1e-2;
 const SLOW_TEST = { timeout: 60_000 };
 
 const standard = STICK_PRESETS.standard;
+/** The shaken-stick test's time limit, s of sim time. */
+const SHAKEN_LIMIT = 4;
 
 const scenes: DemoScene[] = [];
 const controllers: SimController[] = [];
@@ -193,6 +195,56 @@ describe('SceneSettler', () => {
     expect(outcome.seconds).toBeLessThan(1 + 2 * scene.world.frameDt);
   });
 
+  it('ends on the frame it settles, however rarely update() is called', () => {
+    const scene = build(addStick(EMPTY_SCENE, standard).scene);
+    const settler = new SceneSettler(scene.world, [scene.sticks[0]!.stick]);
+    settler.startSettle();
+    // As the UI: several frames stepped per poll (here 0.25 s at a time).
+    stepFor(scene.world, 1);
+    expect(settler.phase).toBe('settled'); // before anyone polled
+    const outcome = settler.update()!;
+    expect(outcome.settled).toBe(true);
+    // At rest from the start: it ends after the 0.5 s hold, on that frame, not at the poll (1 s).
+    expect(outcome.seconds).toBeLessThan(MIN_SETTLE_SECONDS + 2 * scene.world.frameDt);
+    expect(settler.update()).toBeUndefined();
+  });
+
+  it('a state restored near the time limit still gets a full hold to prove it is at rest', () => {
+    // A resting stick that may not end before 0.9 s, with the limit at 1 s: saved at 0.8 s, then
+    // restored, it needs 0.5 s of rest again. Timed from the start it would run out at 1 s.
+    const scene = build(addStick(EMPTY_SCENE, standard).scene);
+    const controller = new SimController(scene.world, { paused: true, countContacts: false });
+    controllers.push(controller);
+    const settler = new SceneSettler(scene.world, [scene.sticks[0]!.stick], {
+      minSeconds: 0.9,
+      maxSeconds: 1,
+    });
+    settler.bind(controller);
+    settler.startSettle();
+    stepFor(scene.world, 0.8);
+    controller.saveState();
+    stepFor(scene.world, 0.2);
+    expect(settler.update()?.settled).toBe(true);
+    expect(controller.reset()).toBe('saved');
+    expect(settler.phase).toBe('settling');
+    const outcome = settleUntilEquilibrium(settler);
+    expect(outcome.settled).toBe(true);
+    expect(outcome.seconds).toBeCloseTo(0.8 + DEFAULT_SETTLE_TIME, 2);
+  });
+
+  it('stops sampling once unbound (the builder rebuilt the scene)', () => {
+    const scene = build(addStick(EMPTY_SCENE, standard).scene);
+    const controller = new SimController(scene.world, { paused: true, countContacts: false });
+    controllers.push(controller);
+    const settler = new SceneSettler(scene.world, [scene.sticks[0]!.stick]);
+    const unbind = settler.bind(controller);
+    settler.startSettle();
+    unbind();
+    stepFor(scene.world, 1);
+    expect(settler.phase).toBe('settling');
+    expect(settler.update()).toBeUndefined();
+  });
+
   it(
     'gives up after the maximum time when a stick never comes to rest, and saves nothing',
     SLOW_TEST,
@@ -209,7 +261,10 @@ describe('SceneSettler', () => {
       });
       const controller = new SimController(scene.world, { paused: true, countContacts: false });
       controllers.push(controller);
-      const settler = new SceneSettler(scene.world, sticks);
+      // A shorter limit than MAX_SETTLE_SECONDS (20 s) keeps the test quick; the default is
+      // checked below.
+      const settler = new SceneSettler(scene.world, sticks, { maxSeconds: SHAKEN_LIMIT });
+      expect(new SceneSettler(scene.world, sticks).maxSeconds).toBe(MAX_SETTLE_SECONDS);
       settler.bind(controller);
       let saves = 0;
       controller.onSave(() => saves++);
@@ -217,7 +272,7 @@ describe('SceneSettler', () => {
       const outcome = settleUntilEquilibrium(settler);
       for (const stop of stops) stop();
       expect(outcome.settled).toBe(false);
-      expect(outcome.seconds).toBeCloseTo(MAX_SETTLE_SECONDS, 6);
+      expect(outcome.seconds).toBeCloseTo(SHAKEN_LIMIT, 6);
       expect(settler.phase).toBe('unsettled');
       expect(settler.outcome).toEqual(outcome);
       // It names a moving stick (the shaken one, or the one riding on it), well over rest speed.

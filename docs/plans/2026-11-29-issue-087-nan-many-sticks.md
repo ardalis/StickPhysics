@@ -89,9 +89,9 @@ consequence, not the cause; the guard below catches it if it happens again for a
 
 ## Phase 6: Verification
 
-- [ ] Merge `origin/main`
-- [ ] `npm run verify` passes (typecheck, lint, format check, unit tests, build)
-- [ ] Push `fix/87-nan-many-sticks`, open PR with `Closes #87`
+- [x] Merge `origin/main`
+- [x] `npm run verify` passes (typecheck, lint, format check, unit tests, build)
+- [x] Push `fix/87-nan-many-sticks`, open PR with `Closes #87`
 
 ## Notes
 
@@ -123,3 +123,6 @@ Kept as is, with reasons:
   PR, not filed.
 - **30-stick test runtime** (5–11 s). It runs the issue's full 200 frames, past the reported
   frame 135, so the regression covers the failing run itself; other sim tests take as long.
+- After merging `origin/main` (#89, #36's `stick-frame.bench.ts`, which builds this same
+  scene with real sticks and now gets unit rotations): `npm run verify` passed, 49 files and
+  623 tests; `stick-frame.bench.ts` runs.

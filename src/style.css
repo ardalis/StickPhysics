@@ -108,6 +108,49 @@ body,
   opacity: 0.7;
 }
 
+/* Press point layout editor (#35). */
+.press-layout,
+.press-layout-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin: 0;
+}
+
+.press-layout-row {
+  align-items: start;
+}
+
+.press-layout-row .builder-fields {
+  align-self: stretch;
+}
+
+.press-layout .button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.press-layout button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.panel .press-layout select {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+/* Empty, these take no space but stay rendered, so screen readers keep watching them. */
+#press-layout-status:empty,
+#press-layout-error:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
 .panel .hint {
   margin: 0;
   opacity: 0.8;

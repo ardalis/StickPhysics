@@ -40,6 +40,21 @@
               its Remove button. Reset simulation bends it again; Save state first to return to the
               held bend directly.
             </p>
+            <fieldset id="press-layout" class="press-layout" disabled>
+              <legend>Layout</legend>
+              <p id="press-layout-help" class="hint">
+                Along is from the stick's centre; a point above presses down, one below pushes up.
+                Up and down arrows nudge a field, Shift nudges further. Each valid change bends the
+                stick again and clears a saved state.
+              </p>
+              <div id="press-layout-rows" class="press-layout-rows"></div>
+              <p id="press-layout-error" class="error" aria-live="polite"></p>
+              <div class="button-row">
+                <button id="press-layout-add" type="button">Add point</button>
+                <button id="press-layout-reset" type="button">Reset layout</button>
+              </div>
+              <p id="press-layout-status" class="hint" role="status"></p>
+            </fieldset>
           </section>
           <section id="builder" class="builder" aria-labelledby="builder-heading" hidden>
             <h2 id="builder-heading">Build</h2>

@@ -26,6 +26,10 @@ export interface PressPointSnapshot {
   /** 1-based; its number key removes it. */
   readonly index: number;
   readonly side: PressSide;
+  /** Along the stick from its centre, cm (#35: the layout's value). */
+  readonly x: number;
+  /** Press depth, cm. */
+  readonly depth: number;
   readonly position: Vec3;
   /** Estimated contact force, N. */
   readonly forceN: number;

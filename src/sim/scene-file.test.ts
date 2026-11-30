@@ -424,3 +424,63 @@ describe('parseSceneFile rejects bad input without throwing', () => {
     expect(parseSceneFile(undefined as unknown as string).ok).toBe(false);
   });
 });
+
+describe('version 4: press point layouts (#35)', () => {
+  const layout = [
+    { name: 'Left support', x: -4.5, side: 'below', depth: 0 },
+    { name: 'Right support', x: 5, side: 'below', depth: 0 },
+    { name: 'Press', x: 1.5, side: 'above', depth: 0.35 },
+  ] as const;
+  const bend: SceneConfiguration = {
+    ...configuration,
+    preset: 'three-point-bend',
+    stick: standard,
+    pressLayout: layout,
+  };
+
+  it('round-trips a layout, to the micrometre, frozen; null for the default', () => {
+    const noisy = { ...bend, pressLayout: layout.map((p) => ({ ...p, x: p.x + 1e-9 })) };
+    const text = serializeSceneFile(noisy);
+    expect(JSON.parse(text).pressLayout).toEqual(layout);
+    const result = parseSceneFile(text);
+    expect(result).toEqual({ ok: true, configuration: bend });
+    expect(result.ok && Object.isFrozen(result.configuration.pressLayout![0])).toBe(true);
+    expect(JSON.parse(serializeSceneFile(configuration)).pressLayout).toBeNull();
+  });
+
+  it('loads a version 3 file with the default layout', () => {
+    const v3: Record<string, any> = { ...doc(), version: 3 };
+    delete v3.pressLayout;
+    const result = parseSceneFile(JSON.stringify(v3));
+    expect(result.ok && result.configuration.pressLayout).toBeUndefined();
+    expect(result).toEqual({ ok: true, configuration });
+  });
+
+  it('refuses a layout that cannot bend the file’s stick, or that is malformed', () => {
+    const asV4 = (pressLayout: unknown, stick = JSON.parse(serializeSceneFile(bend)).stick) => ({
+      ...doc(),
+      stick,
+      pressLayout,
+    });
+    expect(errorsFor(asV4(layout.slice(1)))).toEqual([
+      'Press points: A layout needs 3 to 9 press points (it has 2).',
+      'Press points: Press presses, so it needs a point below the stick on each side of it (or set its depth to 0).',
+    ]);
+    // Fits the standard stick, not a mini one (its supports reach only ±28.5 mm).
+    const mini = JSON.parse(serializeSceneFile({ ...bend, stick: STICK_PRESETS.mini })).stick;
+    expect(errorsFor(asV4(layout, mini))[0]).toMatch(
+      /^Press points: Left support is too near the end/,
+    );
+    expect(errorsFor(asV4('lots'))).toEqual(['Press points must be a list or null (got "lots").']);
+    expect(errorsFor(asV4([{ ...layout[0], side: 'left' }, layout[1], layout[2]]))[0]).toMatch(
+      /^Press point 1 must have a name/,
+    );
+    expect(
+      errorsFor(asV4([{ ...layout[0], name: 'x'.repeat(41) }, layout[1], layout[2]]))[0],
+    ).toMatch(/^Press point 1 must have a name/);
+    // A huge list is refused before reading it.
+    expect(errorsFor(asV4(new Array(1000).fill(layout[0])))).toEqual([
+      'A layout has at most 9 press points (got 1000).',
+    ]);
+  });
+});

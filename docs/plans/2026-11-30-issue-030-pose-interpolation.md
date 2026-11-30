@@ -44,33 +44,53 @@ Standard fixed-timestep interpolation, kept in the render path:
 
 ### 1. Loop and controller α
 
-- [ ] `FixedStepLoop.alpha` getter (accumulator / frameDt, in [0, 1))
-- [ ] `SimController.interpolationAlpha` (undefined while paused)
-- [ ] Unit tests in `loop.test.ts` / `sim-controller.test.ts`
+- [x] `FixedStepLoop.alpha` getter (accumulator / frameDt, in [0, 1))
+- [x] `SimController.interpolationAlpha` (undefined while paused)
+- [x] Unit tests in `loop.test.ts` / `sim-controller.test.ts`
 
 ### 2. Interpolator (headless)
 
-- [ ] `SegmentPoseInterpolator` with `update(source, frame, alpha)` and `snap()`
-- [ ] Unit tests (`pose-interpolation.test.ts`): lerp/nlerp math (half-way, shorter arc,
+- [x] `SegmentPoseInterpolator` with `update(source, frame, alpha)` and `snap()`
+- [x] Unit tests (`pose-interpolation.test.ts`): lerp/nlerp math (half-way, shorter arc,
       unit length), α = 0 shows the previous frame, multi-frame weight, snap rules (first
       update, paused, explicit snap, backwards frame, big gap), pose changes every display frame
       at 0.05× through a real `FixedStepLoop`, and no allocation per update
 
 ### 3. Scene and main wiring
 
-- [ ] Stick views hold an interpolator; `syncViews` deforms and colours from its output
-- [ ] `render(simStateKey, frame, alpha)` and `snapPoses()` on `SceneHandle`
-- [ ] `main.ts` passes frame and α, and snaps on reset
-- [ ] Allocation test in `stick-frame.test.ts` covers the interpolated frame
+- [x] Stick views hold an interpolator; `syncViews` deforms and colours from its output
+- [x] `render(simStateKey, frame, alpha)` and `snapPoses()` on `SceneHandle`
+- [x] `main.ts` passes frame and α, and snaps on reset
+- [x] Allocation test in `stick-frame.test.ts` covers the interpolated frame
 
 ### 4. Review
 
-- [ ] Independent review of the full diff by a separate agent (fresh context): correctness,
+- [x] Independent review of the full diff by a separate agent (fresh context): correctness,
       snap rules, render-on-demand, allocations, security, performance, accessibility
-- [ ] Address all significant findings (record skipped ones here)
+- [x] Address all significant findings (record skipped ones here)
 
 ### 5. Verification
 
-- [ ] `npm run verify`
-- [ ] `npm run test:e2e`
-- [ ] Visual check at 0.05× (headless measurement: rendered pose changes every display frame)
+- [x] `npm run verify`
+- [x] `npm run test:e2e`
+- [x] Visual check at 0.05× (headless measurement: rendered pose changes every display frame)
+
+## Review findings
+
+Independent review (fresh-context agent) found no significant issues. Addressed:
+
+1. **Poke aimed at the drawn mesh, converted with the live pose** (minor): the hit point is
+   now converted into segment coordinates from the drawn (interpolated) poses; the release
+   converts back from the live ones, as before.
+2. **`addStickView` synced every view with the last draw's frame** (nit): it now syncs only
+   the new view, then re-arms its snap.
+3. **Snap limit tied to the loop's default cap** (nit): documented at
+   `MAX_INTERPOLATED_FRAMES`; a larger cap only snaps (draws the latest frame), never glides.
+
+Not addressed, with reasons:
+
+4. **No test of `main.ts`'s `onReset → snapPoses` wiring**: the e2e hook exposes no drawn pose,
+   and adding one for this would widen the test hook beyond this issue. The snap itself is
+   unit-tested (`SegmentPoseInterpolator` snap rules), and the e2e slow-motion test counts
+   draws; the unit test at 0.05× checks the pose changes every display frame.
+5. **Press point views are not interpolated** (nit): kinematic, ~0.02 mm per frame, invisible.

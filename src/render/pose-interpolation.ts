@@ -25,7 +25,11 @@ export interface SegmentPoseReader {
   readSegmentPoses(out: Float64Array): number;
 }
 
-/** Most frames between two draws that still interpolate; more is a jump, which snaps. */
+/**
+ * Most frames between two draws that still interpolate; more is a jump, which snaps. Tied to the
+ * loop's default per-tick cap, which `main.ts` uses: a loop configured with a larger cap would
+ * snap (draw the latest frame, as before #30) on its longest ticks, never glide across a jump.
+ */
 export const MAX_INTERPOLATED_FRAMES = DEFAULT_MAX_STEPS_PER_TICK;
 
 export class SegmentPoseInterpolator {

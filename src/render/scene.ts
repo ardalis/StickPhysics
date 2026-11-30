@@ -13,7 +13,12 @@ import {
   probeRenderer,
   type QualityTier,
 } from './render-quality';
-import { StickMeshDeformer, buildStickMeshTemplate, type PoseLike } from './stick-curve';
+import {
+  SEGMENT_POSE_STRIDE,
+  StickMeshDeformer,
+  buildStickMeshTemplate,
+  type PoseLike,
+} from './stick-curve';
 import { TensionColorizer, type Rgb } from './tension-colors';
 
 /**
@@ -377,6 +382,29 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   const arrowDirection = new THREE.Vector3();
   const scratchColor = new THREE.Color();
 
+  type StickView = (typeof stickViews)[number];
+  // Poses read into reused buffers (#36) and interpolated between frames (#30), and the mesh
+  // deformed in place, straight into the attribute arrays (#31): no per-frame objects.
+  const syncStickView = (view: StickView) => {
+    const { source, interpolator, deformer, colorizer, geometry, material, glowing } = view;
+    const position = geometry.getAttribute('position') as THREE.BufferAttribute;
+    const normal = geometry.getAttribute('normal') as THREE.BufferAttribute;
+    const colors = geometry.getAttribute('color') as THREE.BufferAttribute;
+    const count = interpolator.update(source, drawFrame, drawAlpha);
+    const poses = interpolator.output;
+    deformer.setPoseBuffer(poses, count);
+    deformer.deform(simToRender(1), position.array as Float32Array, normal.array as Float32Array);
+    if (colorizer.colorizeBuffer(poses, count, colors.array as Float32Array)) {
+      colors.needsUpdate = true;
+    }
+    position.needsUpdate = true;
+    normal.needsUpdate = true;
+    // A conservative sphere from the ring centreline points, updated in place, instead of
+    // computeBoundingSphere() over every vertex (#36). Culling and picking read it.
+    deformer.boundingSphere(simToRender(1), geometry.boundingSphere!);
+    material.emissiveIntensity = glowing ? SLIP_GLOW_INTENSITY : 0;
+  };
+
   const syncViews = () => {
     for (const { source, mesh } of views) {
       const p = source.position();
@@ -384,27 +412,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       mesh.position.set(simToRender(p.x), simToRender(p.y), simToRender(p.z));
       mesh.quaternion.set(q.x, q.y, q.z, q.w);
     }
-    // Poses read into reused buffers (#36) and interpolated between frames (#30), and the mesh
-    // deformed in place, straight into the attribute arrays (#31): no per-frame objects.
-    for (const view of stickViews) {
-      const { source, interpolator, deformer, colorizer, geometry, material, glowing } = view;
-      const position = geometry.getAttribute('position') as THREE.BufferAttribute;
-      const normal = geometry.getAttribute('normal') as THREE.BufferAttribute;
-      const colors = geometry.getAttribute('color') as THREE.BufferAttribute;
-      const count = interpolator.update(source, drawFrame, drawAlpha);
-      const poses = interpolator.output;
-      deformer.setPoseBuffer(poses, count);
-      deformer.deform(simToRender(1), position.array as Float32Array, normal.array as Float32Array);
-      if (colorizer.colorizeBuffer(poses, count, colors.array as Float32Array)) {
-        colors.needsUpdate = true;
-      }
-      position.needsUpdate = true;
-      normal.needsUpdate = true;
-      // A conservative sphere from the ring centreline points, updated in place, instead of
-      // computeBoundingSphere() over every vertex (#36). Culling and picking read it.
-      deformer.boundingSphere(simToRender(1), geometry.boundingSphere!);
-      material.emissiveIntensity = glowing ? SLIP_GLOW_INTENSITY : 0;
-    }
+    for (const view of stickViews) syncStickView(view);
     for (const { read, radius, group, arrow } of pressViews) {
       const state = read();
       group.visible = !state.removed;
@@ -490,24 +498,31 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       }
     | undefined;
   const scratchQuat = new THREE.Quaternion();
-  /** Sim point → (nearest segment, offset in its frame), and back, from the current poses. */
-  const toSegmentFrame = (source: StickPoseSource, simPoint: THREE.Vector3) => {
-    const poses = source.segmentPoses();
+  const scratchPosition = new THREE.Vector3();
+  /**
+   * Sim point → (nearest segment, offset in its frame), from the poses last drawn: the point was
+   * hit on the drawn mesh, which is interpolated up to one physics frame behind the simulation
+   * (#30). `fromSegmentFrame` goes back from the current poses.
+   */
+  const toSegmentFrame = (view: StickView, simPoint: THREE.Vector3) => {
+    const poses = view.interpolator.output;
+    const count = view.source.segmentCount;
     let segment = 0;
     let best = Number.POSITIVE_INFINITY;
-    poses.forEach((pose, i) => {
-      const d = simPoint.distanceToSquared(pose.position as THREE.Vector3Like);
+    for (let i = 0; i < count; i++) {
+      const d = simPoint.distanceToSquared(
+        scratchPosition.fromArray(poses, i * SEGMENT_POSE_STRIDE),
+      );
       if (d < best) {
         best = d;
         segment = i;
       }
-    });
-    const pose = poses[segment]!;
-    const q = pose.rotation;
-    scratchQuat.set(q.x, q.y, q.z, q.w).invert();
+    }
+    const o = segment * SEGMENT_POSE_STRIDE;
+    scratchQuat.fromArray(poses, o + 3).invert();
     const local = simPoint
       .clone()
-      .sub(pose.position as THREE.Vector3Like)
+      .sub(scratchPosition.fromArray(poses, o))
       .applyQuaternion(scratchQuat);
     return { segment, local };
   };
@@ -542,7 +557,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       false,
     )[0];
     const view = hit && stickViews.find((v) => v.mesh === hit.object);
-    return view && hit ? { source: view.source, point: hit.point.clone() } : undefined;
+    return view && hit ? { view, point: hit.point.clone() } : undefined;
   };
   const onPokeDown = (event: PointerEvent) => {
     if (!pokeHandler || event.button !== 0) return;
@@ -557,8 +572,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     }
     const sim = hit.point.clone().multiplyScalar(lengthToSim(1));
     poke = {
-      source: hit.source,
-      ...toSegmentFrame(hit.source, sim),
+      source: hit.view.source,
+      ...toSegmentFrame(hit.view, sim),
       ray: raycaster.ray.direction.clone(),
       x: event.clientX,
       y: event.clientY,
@@ -724,7 +739,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
           full: linearRgb(TENSION_FULL_COLOR),
         },
       );
-      stickViews.push({
+      const view: StickView = {
         source,
         interpolator: new SegmentPoseInterpolator(source.segmentCount),
         deformer,
@@ -735,12 +750,13 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
         glowing: options.highlight?.() ?? false,
         mesh,
         onPick,
-      });
+      };
+      stickViews.push(view);
       viewObjects.push(mesh);
       viewDisposables.push(geometry, material);
-      syncViews(); // valid geometry (and bounds) before the first frame
-      // The first real draw rereads the poses at its own frame number.
-      stickViews.at(-1)!.interpolator.snap();
+      syncStickView(view); // valid geometry (and bounds) before the first frame
+      // That read used the last draw's frame number; the first real draw snaps again at its own.
+      view.interpolator.snap();
       requestRender();
       return {
         setColor(c) {

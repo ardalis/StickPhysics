@@ -15,6 +15,7 @@
  * Segment frame: local x along the stick, y through the thickness, z across the width.
  */
 import {
+  MAX_DAMPING_RATIO,
   stickDefinitionToSI,
   type StickDefinition,
   type StickPropertiesSI,
@@ -48,6 +49,13 @@ export const STICK_SIM_TUNING = Object.freeze({
   /** Damping ratio ζ while settling a bomb into equilibrium (0.3–0.7 per ADR 001). */
   settlingDampingRatio: 0.5,
 });
+
+/** A segment's long axis (local x); hinge anchors sit at ±ℓ/2 along it. */
+export const SEGMENT_LONG_AXIS: Vec3 = Object.freeze(vec3(1, 0, 0));
+/** The hinge (bending) axis in each segment's local frame: z, the width direction (thin axis). */
+export const SEGMENT_BEND_AXIS: Vec3 = Object.freeze(vec3(0, 0, 1));
+/** Largest segment count accepted; the timestep caps useful N far lower (ADR 001: N = 17 needs 15 kHz). */
+export const MAX_SEGMENT_COUNT = 64;
 
 export interface StickSimOptions {
   /** Number of rigid segments, an integer ≥ 2. Defaults to `STICK_SIM_TUNING.segmentCount`. */
@@ -119,14 +127,18 @@ export function mapStickToSim(
   const segmentCount = options.segmentCount ?? STICK_SIM_TUNING.segmentCount;
   const bendInertiaScale = options.bendInertiaScale ?? STICK_SIM_TUNING.bendInertiaScale;
   const dampingRatio = options.dampingRatio ?? def.dampingRatio;
-  if (!Number.isInteger(segmentCount) || segmentCount < 2) {
-    throw new RangeError(`segmentCount must be an integer ≥ 2 (got ${segmentCount})`);
+  if (!Number.isInteger(segmentCount) || segmentCount < 2 || segmentCount > MAX_SEGMENT_COUNT) {
+    throw new RangeError(
+      `segmentCount must be an integer from 2 to ${MAX_SEGMENT_COUNT} (got ${segmentCount})`,
+    );
   }
   if (!Number.isFinite(bendInertiaScale) || bendInertiaScale < 1) {
     throw new RangeError(`bendInertiaScale must be a finite number ≥ 1 (got ${bendInertiaScale})`);
   }
-  if (!Number.isFinite(dampingRatio) || dampingRatio < 0) {
-    throw new RangeError(`dampingRatio must be a finite number ≥ 0 (got ${dampingRatio})`);
+  if (!Number.isFinite(dampingRatio) || dampingRatio < 0 || dampingRatio > MAX_DAMPING_RATIO) {
+    throw new RangeError(
+      `dampingRatio must be between 0 and ${MAX_DAMPING_RATIO} (got ${dampingRatio})`,
+    );
   }
 
   const si = stickDefinitionToSI(def);

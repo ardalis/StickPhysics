@@ -29,13 +29,20 @@ export interface StickDefinition {
    * 0.05 for normal play; see `STICK_SIM_TUNING` for the settling value.
    */
   readonly dampingRatio: number;
-  /** Static friction coefficient μs (wood on wood ≈ 0.4). This is what Jolt uses. */
+  /**
+   * Static friction coefficient μs, stick on stick (wood on wood ≈ 0.4). This is what Jolt uses.
+   * Jolt combines two bodies' μ as √(μ₁μ₂), so stick-on-ground friction is set on the ground
+   * body, not here (see the ground-friction follow-up issue under story #1).
+   */
   readonly staticFriction: number;
   /** Kinetic friction coefficient μk (≤ μs). Jolt has no separate kinetic μ; kept for the model. */
   readonly kineticFriction: number;
   /** Coefficient of restitution, 0–1 (birch ≈ 0.3). */
   readonly restitution: number;
 }
+
+/** Upper bound accepted for a damping ratio ζ (well past critical; anything higher is a typo). */
+export const MAX_DAMPING_RATIO = 10;
 
 /** Birch, along the grain, dry (the `stick-physics-domain` defaults). */
 export const BIRCH_MATERIAL = Object.freeze({
@@ -120,7 +127,7 @@ export function stickDefinitionErrors(def: StickDefinition): string[] {
   positive('densityKgPerM3');
   positive('youngsModulusGPa');
   inRange('endRadiusMm', 0, def.widthMm / 2);
-  inRange('dampingRatio', 0, 10);
+  inRange('dampingRatio', 0, MAX_DAMPING_RATIO);
   inRange('staticFriction', 0, 10);
   inRange('kineticFriction', 0, def.staticFriction);
   inRange('restitution', 0, 1);

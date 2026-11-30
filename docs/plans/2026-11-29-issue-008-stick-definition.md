@@ -76,4 +76,25 @@ Out of scope:
 
 ## Review notes
 
-(filled in after review)
+An independent review agent (fresh context) checked the formulas by hand (mass 1.482 g,
+I = 6.667e-12 m⁴, EI = 0.0800 N·m², bend inertia 2.2565e-9 kg·m², k = 6.316 N·m/rad → 63158 sim,
+c = 2.67e-5 N·m·s → 0.267 sim) and found **no significant issues**. Minor findings and nits, all
+addressed:
+
+1. Stick-on-ground friction (story #1) is missing. It belongs to the ground body under Jolt's
+   √(μ₁μ₂) rule: documented on `staticFriction` and filed as
+   [#25](https://github.com/ardalis/StickPhysics/issues/25) under #1.
+2. The damping test only recomputed the code's own formula: added an independent SI anchor
+   (2.6694e-5 N·m·s/rad).
+3. The bend-inertia check had an unexplained, barely passing tolerance: now 2.2565e-9 with a named
+   `HAND_CALC` relative tolerance.
+4. Inconsistent ranges: ζ shares `MAX_DAMPING_RATIO` (10) in both places; `segmentCount` capped
+   at `MAX_SEGMENT_COUNT` (64).
+5. The bend axis was only in comments: exported `SEGMENT_BEND_AXIS` (z) and `SEGMENT_LONG_AXIS` (x).
+6. ζ = 0.05 appears twice (`BIRCH_MATERIAL`, `STICK_SIM_TUNING`): a test asserts they agree
+   (kept separate to avoid a circular import between the two modules).
+7. Freeze test extended to every nested value; misnamed test renamed.
+
+Follow-ups filed: [#24](https://github.com/ardalis/StickPhysics/issues/24) (preset/custom stick
+UI) and #25, both sub-issues of #1. Commented on #9 (how to consume `mapStickToSim`) and #21
+(where a per-preset segment-count rule should go).

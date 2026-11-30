@@ -1,15 +1,37 @@
 import { describe, expect, it } from 'vitest';
-import { STICK_PRESETS, createStickDefinition } from './stick-definition';
-import { STICK_SIM_TUNING, mapStickToSim } from './stick-mapping';
+import { BIRCH_MATERIAL, STICK_PRESETS, createStickDefinition } from './stick-definition';
+import {
+  MAX_SEGMENT_COUNT,
+  SEGMENT_BEND_AXIS,
+  SEGMENT_LONG_AXIS,
+  STICK_SIM_TUNING,
+  mapStickToSim,
+} from './stick-mapping';
 import { relativeError } from './testing/helpers';
-import { angularStiffnessFromSim, inertiaFromSim, lengthFromSim } from './units';
+import {
+  angularDampingFromSim,
+  angularStiffnessFromSim,
+  inertiaFromSim,
+  lengthFromSim,
+} from './units';
 
 const EXACT = 1e-12; // closed forms computed exactly; only rounding error remains
+// Hand-computed reference values below are quoted to 4–5 significant figures.
+const HAND_CALC = 1e-4;
 
 const standard = STICK_PRESETS.standard;
 
 describe('mapStickToSim, standard stick at the ADR 001 defaults', () => {
   const p = mapStickToSim(standard);
+
+  it('bends about local z (the width) and runs along local x', () => {
+    expect(SEGMENT_BEND_AXIS).toEqual({ x: 0, y: 0, z: 1 });
+    expect(SEGMENT_LONG_AXIS).toEqual({ x: 1, y: 0, z: 0 });
+  });
+
+  it('defaults the birch damping ratio to the play value', () => {
+    expect(BIRCH_MATERIAL.dampingRatio).toBe(STICK_SIM_TUNING.playDampingRatio);
+  });
 
   it('uses N = 9 segments, × 10 bend inertia and the definition ζ', () => {
     expect(STICK_SIM_TUNING).toMatchObject({
@@ -39,7 +61,8 @@ describe('mapStickToSim, standard stick at the ADR 001 defaults', () => {
 
   it('has a bend-axis segment inertia of ≈ 2.3e-9 kg·m², scaled × 10 on z only', () => {
     const phys = p.segmentInertiaPhysical;
-    expect(inertiaFromSim(phys.z)).toBeCloseTo(2.26e-9, 11); // ADR 001: "about 2e-9 kg·m²"
+    // m(ℓ² + t²)/12 = 1.6467e-4 kg × (1.6044e-4 + 4e-6) m² / 12; ADR 001: "about 2e-9 kg·m²"
+    expect(relativeError(inertiaFromSim(phys.z), 2.2565e-9)).toBeLessThan(HAND_CALC);
     expect(p.segmentInertia.x).toBe(phys.x);
     expect(p.segmentInertia.y).toBe(phys.y);
     expect(relativeError(p.segmentInertia.z, phys.z * 10)).toBeLessThan(EXACT);
@@ -64,6 +87,9 @@ describe('mapStickToSim, standard stick at the ADR 001 defaults', () => {
   it('gives each hinge c = ζ·2·√(k·I_eff), I_eff = ½ scaled bend inertia (sim units)', () => {
     const expected = 0.05 * 2 * Math.sqrt(p.jointStiffness * (p.segmentInertia.z / 2));
     expect(relativeError(p.jointDamping, expected)).toBeLessThan(EXACT);
+    // Independent SI hand calculation: k = 6.3158 N·m/rad, I_eff = ½ × 10 × 2.2565e-9 kg·m²,
+    // c = 0.05 × 2 × √(6.3158 × 1.12825e-8) = 2.6694e-5 N·m·s/rad.
+    expect(relativeError(angularDampingFromSim(p.jointDamping), 2.6694e-5)).toBeLessThan(HAND_CALC);
   });
 
   it('maps the static friction coefficient and restitution to the Jolt body', () => {
@@ -74,6 +100,9 @@ describe('mapStickToSim, standard stick at the ADR 001 defaults', () => {
   it('returns frozen values', () => {
     expect(Object.isFrozen(p)).toBe(true);
     expect(Object.isFrozen(p.segmentInertia)).toBe(true);
+    expect(Object.isFrozen(p.segmentInertiaPhysical)).toBe(true);
+    expect(Object.isFrozen(p.segmentHalfExtents)).toBe(true);
+    expect(Object.isFrozen(p.si)).toBe(true);
   });
 });
 
@@ -139,6 +168,8 @@ describe('mapStickToSim options', () => {
     [{ bendInertiaScale: 0.5 }, 'bendInertiaScale'],
     [{ bendInertiaScale: Number.NaN }, 'bendInertiaScale'],
     [{ dampingRatio: -0.1 }, 'dampingRatio'],
+    [{ dampingRatio: 11 }, 'dampingRatio'],
+    [{ segmentCount: MAX_SEGMENT_COUNT + 1 }, 'segmentCount'],
   ])('rejects %o', (options, field) => {
     expect(() => mapStickToSim(standard, options)).toThrow(new RegExp(field));
   });
@@ -147,7 +178,7 @@ describe('mapStickToSim options', () => {
     expect(() => mapStickToSim({ ...standard, thicknessMm: 0 })).toThrow(RangeError);
   });
 
-  it('reports the large-scene segment count in metres consistently', () => {
+  it('splits the mini stick into 7 segments of L/7', () => {
     const p = mapStickToSim(STICK_PRESETS.mini, { segmentCount: 7 });
     expect(lengthFromSim(p.segmentLength)).toBeCloseTo(0.065 / 7, 15);
   });

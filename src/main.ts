@@ -93,13 +93,19 @@ let client = new SimClient(worker as unknown as WorkerPort);
 let scene: RemoteScene | undefined;
 let sim: RemoteController | undefined;
 let failed = false;
-/** Ids of the loads that built builder scenes (see `onLoadFailed`). */
-const builderLoads = new Set<number>();
 /**
- * What each load asked for, by load id, and whether a builder edit asked (#126). Ids start again
- * with each worker, so a Restart clears this and `builderLoads`.
+ * What each load asked for, by load id; whether a builder edit asked (#126); and how to take it
+ * back if the worker refuses to build it (#128). Ids start again with each worker, so a Restart
+ * clears this.
  */
-const loads = new Map<number, { options: SceneLoadOptions; fromEdit: boolean }>();
+const loads = new Map<
+  number,
+  {
+    options: SceneLoadOptions;
+    fromEdit: boolean;
+    onRefused: ((message: string) => void) | undefined;
+  }
+>();
 /** What "Restart simulation" rebuilds (#126). */
 const recovery = new RecoveryPlanner();
 /** A Restart waits for its new worker's engine, then rebuilds. */
@@ -189,13 +195,14 @@ const replayControls = bindReplayControls({
 client.recording = replayControls.recording;
 hook.replay = replayControls.hook;
 const sceneControls = bindSceneControls({
-  onPresetChange: (preset) => void loadScene(preset, stickPanel.applied),
+  onPresetChange: (preset) => choosePreset(preset),
   onRemovePressPoint: (index) => removePressPoint(index),
   shortcutsEnabled: () => simControls.shortcutsEnabled,
 });
 const pressLayout = bindPressLayoutEditor({
-  // The running scene's preset: the select stays on a preset that failed to build.
-  rebuild: () => loadScene(scene?.preset ?? sceneControls.preset, stickPanel.applied),
+  // The running scene's preset (the select may show one still on its way).
+  rebuild: (onRefused) =>
+    loadScene(scene?.preset ?? sceneControls.preset, stickPanel.applied, { onRefused }),
 });
 // Phones (#111): the panels in a drawer, and the core actions on a bar below the view.
 const drawer = bindPanelDrawer();
@@ -205,16 +212,21 @@ const quickBar = bindQuickBar();
 const help = createHelp({
   // Before the engine is ready nothing builds yet; the first scene it builds is this preset.
   choosePreset(preset) {
-    sceneControls.setPreset(preset);
-    help.setMode(preset);
-    loadScene(preset, stickPanel.applied);
+    choosePreset(preset);
     // On a phone the builder's controls are in the drawer: show them (the quick bar has the rest).
     if (preset === 'builder' && drawer.compact) drawer.show('scene');
   },
 });
 help.setMode(sceneControls.preset);
 const stickPanel = bindStickPanel({
-  onApply: (definition) => loadScene(sceneControls.preset, definition),
+  onApply: (definition) => {
+    // If the worker refuses it (a woven bomb it cannot weave, #128), the stick applied before
+    // (the one the scene still runs) comes back.
+    const running = stickPanel.applied;
+    return loadScene(scene?.preset ?? sceneControls.preset, definition, {
+      onRefused: (message) => stickPanel.refused(running, message),
+    });
+  },
 });
 const sceneFile = bindSceneFilePanel({
   current: () => ({
@@ -380,9 +392,40 @@ function loadFailed(message: string, loadId: number): void {
   }
   // Keep the scene that works; the worker kept running it.
   console.error('StickPhysics: the scene could not be built', message);
-  // A builder edit that passed validation but did not build (a weave the worker cannot plan, say)
-  // is taken back and explained, as a refused edit is, unless a later edit already replaced it.
-  if (builderLoads.has(loadId) && loadId === client.lastLoadId) builder.rebuildFailed(message);
+  const load = loads.get(loadId);
+  loads.delete(loadId);
+  // A later load replaced this one: what that one builds (or not) is what counts.
+  if (loadId !== client.lastLoadId) return;
+  // Whatever asked for it takes it back and says why (#128). A builder edit that passed
+  // validation but did not build (a weave the worker cannot plan, say) is taken back as a refused
+  // edit is.
+  if (load?.fromEdit) builder.rebuildFailed(message);
+  else load?.onRefused?.(message);
+}
+
+/**
+ * Shows and builds scene `preset` (the scene select, the first-time help). If it cannot be
+ * built, at once or by the worker (#128), the select goes back to the scene that runs, and the
+ * status line says why.
+ */
+function choosePreset(preset: ScenePreset): void {
+  const running = scene?.preset;
+  sceneControls.setPreset(preset);
+  help.setMode(preset);
+  // Before the engine is ready nothing builds yet: the first scene it builds is this preset.
+  if (client.status !== 'ready' || failed) return;
+  const refused = (message: string) => {
+    if (running === undefined || scene?.preset !== running) return;
+    sceneControls.setPreset(running);
+    help.setMode(running);
+    controls.showNotice(
+      `The ${SCENE_PRESETS[preset].label} scene could not be built (${message}). ` +
+        `${SCENE_PRESETS[running].label} is still running.`,
+    );
+  };
+  const error = loadScene(preset, stickPanel.applied, { onRefused: refused });
+  // Refused at once with a scene running (without one, `loadScene` shows the default scene).
+  if (error !== undefined && client.scene) refused(error);
 }
 
 /**
@@ -445,7 +488,6 @@ function restartPhysics(): void {
   failed = false;
   restarting = true;
   loads.clear();
-  builderLoads.clear();
   try {
     worker = createWorker();
   } catch (error) {
@@ -502,7 +544,15 @@ function rebuildAfterRestart(): void {
 function loadScene(
   preset: ScenePreset,
   stick: StickDefinition,
-  { fromEdit = false }: { fromEdit?: boolean } = {},
+  {
+    fromEdit = false,
+    onRefused,
+  }: {
+    /** A builder edit asked: `builder.rebuildFailed` takes it back if the worker refuses it. */
+    fromEdit?: boolean;
+    /** Takes back what asked for the load, if the worker refuses to build it (#128). */
+    onRefused?: (message: string) => void;
+  } = {},
 ): string | undefined {
   if (client.status !== 'ready' || failed) return 'the physics engine has not loaded';
   const options: SceneLoadOptions = {
@@ -515,15 +565,14 @@ function loadScene(
   };
   const error = client.load(options);
   if (error === undefined) {
-    if (preset === 'builder') builderLoads.add(client.lastLoadId);
-    loads.set(client.lastLoadId, { options, fromEdit });
+    loads.set(client.lastLoadId, { options, fromEdit, onRefused });
     return undefined;
   }
   if (!client.scene) {
     // Nothing runs yet in this worker (#126): the default scene instead.
     firstLoadFailed(error, options);
   } else {
-    // Keep the scene that works; the select stays on the preset that failed to build.
+    // Keep the scene that works; the caller takes back what asked for it.
     console.error(`StickPhysics: the ${preset} scene could not be built`, error);
   }
   return error;
@@ -540,7 +589,6 @@ function attachScene(next: RemoteScene): void {
   if (asked) recovery.sceneBuilt(next.id, asked.options, asked.fromEdit);
   // Loads up to this one are settled (built, or replaced by it).
   for (const id of loads.keys()) if (id < next.id) loads.delete(id);
-  for (const id of builderLoads) if (id < next.id) builderLoads.delete(id);
   // The time scale a stopped simulation ran at, and its poke tool (#126).
   const restored = carried;
   carried = undefined;
@@ -624,12 +672,21 @@ function applyConfiguration(c: SceneConfiguration): string | undefined {
   const unload = builder.load(c.description);
   const unloadLayout = pressLayout.load(c.pressLayout);
   show(c);
-  const error = loadScene(c.preset, c.stick);
+  // The scene that was running keeps running (`loadScene` only swaps a scene that built), so
+  // every panel goes back to it: at once, or when the worker refuses the build (#128).
+  const takeBack = () => {
+    unload();
+    unloadLayout();
+    show(before);
+  };
+  const error = loadScene(c.preset, c.stick, {
+    onRefused: (message) => {
+      takeBack();
+      sceneFile.loadRefused(message);
+    },
+  });
   if (error === undefined) return undefined;
-  // The scene that was running keeps running (`loadScene` only swaps a scene that built).
-  unload();
-  unloadLayout();
-  show(before);
+  takeBack();
   return error;
 }
 

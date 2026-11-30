@@ -732,6 +732,9 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     load(description) {
       fieldRun = undefined;
       gizmoDrag = undefined;
+      // The rebuild that follows is the load's, not an edit's: a refusal takes the load back
+      // (`main.ts`), never an earlier edit (#128).
+      lastRevert = undefined;
       const before = { selectedId, status, rebuildPending };
       // The rebuild that follows builds the loaded description, so a pending edit's is not due.
       rebuildPending = false;

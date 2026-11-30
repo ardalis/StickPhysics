@@ -39,6 +39,12 @@ export interface StickPanelHandle {
    * the caller rebuilds once for everything it loads). Discards unapplied edits.
    */
   setApplied(definition: StickDefinition): void;
+  /**
+   * The simulation refused to build the stick last applied (#128: the physics worker could not
+   * build that scene, e.g. a woven bomb it cannot weave): shows `running`, the stick the scene
+   * still has, and why.
+   */
+  refused(running: StickDefinition, message: string): void;
 }
 
 const CUSTOM = 'custom';
@@ -209,6 +215,10 @@ export function bindStickPanel(options: StickPanelOptions): StickPanelHandle {
     setApplied(definition) {
       show(definition);
       status.textContent = '';
+    },
+    refused(running, message) {
+      show(running);
+      status.textContent = `The stick was not applied: ${message}. The ${running.name.toLowerCase()} stick is back.`;
     },
   };
 }

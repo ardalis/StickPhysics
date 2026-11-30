@@ -34,8 +34,11 @@ import { formatDisplay, nudgedValue, parseDisplay } from './builder-format';
  * never replaces a field being typed in. It imports only Jolt-free `sim` modules.
  */
 export interface PressLayoutEditorOptions {
-  /** Rebuilds the scene with {@link PressLayoutEditorHandle.layoutFor}; an error message if it failed. */
-  rebuild(): string | undefined;
+  /**
+   * Rebuilds the scene with {@link PressLayoutEditorHandle.layoutFor}; an error message if it
+   * failed at once. `onRefused` runs if the simulation refuses it later (#128).
+   */
+  rebuild(onRefused: (message: string) => void): string | undefined;
 }
 
 export interface PressLayoutEditorHandle {
@@ -112,11 +115,14 @@ export function bindPressLayoutEditor(options: PressLayoutEditorOptions): PressL
     }
     const before = custom;
     custom = samePressLayout(draft, defaultPressLayout(def)) ? undefined : draft;
-    const error = options.rebuild();
-    if (error !== undefined) {
+    // As for an edit refused at once: the layout that built stays the user's, the typed values
+    // stay to be fixed, and the error says why.
+    const refused = (message: string) => {
       custom = before;
-      showErrors([error]);
-    }
+      showErrors([message]);
+    };
+    const error = options.rebuild(refused);
+    if (error !== undefined) refused(error);
   }
 
   function edit(index: number, patch: Partial<PressLayoutPoint>, when: 'now' | 'soon'): void {

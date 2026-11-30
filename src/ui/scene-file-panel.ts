@@ -27,6 +27,11 @@ export interface SceneFilePanelHandle {
   disable(): void;
   /** Loads the scene in a share hash (`location.hash`). */
   loadHash(hash: string): Promise<void>;
+  /**
+   * The simulation refused to build the configuration just loaded (#128), after it was reported
+   * as loaded; `main.ts` has put everything back. Says so.
+   */
+  loadRefused(message: string): void;
 }
 
 export const EXPORT_FILE_NAME = 'stick-physics-scene.json';
@@ -194,6 +199,9 @@ export function bindSceneFilePanel(options: SceneFilePanelOptions): SceneFilePan
     disable() {
       enabled = false;
       refresh();
+    },
+    loadRefused(message) {
+      reportErrors('The loaded scene could not be built; nothing was changed.', [message]);
     },
     loadHash(hash) {
       // After a fatal error the panel is disabled, and a link must not rebuild the scene.

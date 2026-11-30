@@ -1,9 +1,31 @@
+import { randomUUID } from 'node:crypto';
+import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
+
+/** The `<meta name>` that carries the build id. The regex in e2e/support/global-setup.ts matches it. */
+const BUILD_ID_META = 'stickphysics-build';
+
+/**
+ * Stamps every production build's `index.html` with a fresh random id, so the e2e suite can
+ * check that the server it tests serves this checkout's `dist` and not another worktree's (#45).
+ * Random only: nothing about the build machine reaches the deployed page.
+ */
+function buildId(): Plugin {
+  const id = randomUUID();
+  return {
+    name: 'stickphysics-build-id',
+    apply: 'build',
+    transformIndexHtml: () => [
+      { tag: 'meta', attrs: { name: BUILD_ID_META, content: id }, injectTo: 'head' },
+    ],
+  };
+}
 
 // Served from https://<owner>.github.io/StickPhysics/ on GitHub Pages, so every asset URL
 // must be prefixed with the repository name. The dev server and preview use the same base.
 export default defineConfig({
   base: '/StickPhysics/',
+  plugins: [buildId()],
   build: {
     target: 'es2022',
     // Three.js's WebGLRenderer alone is ~500 kB minified (~130 kB gzip), and Jolt's Emscripten

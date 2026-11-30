@@ -32,3 +32,5 @@ Keep benchmarks (`vitest bench`) separate from the `npm run verify` gate. Benchm
 ## E2E (Playwright)
 
 Use E2E tests only for UI flows: loading a preset, clicking to release a press point, operating the controls. Assert on visible UI state or on simulation state exposed through a test hook (e.g. `window.__stickPhysics`). Never assert on canvas pixels.
+
+Several agents may run e2e on one machine at once. Each local run picks a free port and starts its own `vite preview`, and `e2e/support/global-setup.ts` fails the run if the served build id does not match this checkout's `dist/index.html` (#45). Do not hard-code `localhost:4173` in specs; use relative URLs against `baseURL`. Concurrent suites share the CPU, so keep the worker cap in mind (#39) and pass `--workers=N` when running more than one.

@@ -40,5 +40,10 @@ export default defineConfig({
     include: ['src/**/*.test.ts'],
     // Instantiates the Jolt WASM module once per test file, before its tests run.
     setupFiles: ['src/sim/testing/setup-jolt.ts'],
+    // Many physics tests step a world for seconds of sim time and take 1–3 s alone, which is too
+    // close to Vitest's 5 s default when the parallel suite shares a busy machine (#103). Machine
+    // speed must not fail the gate (physics-testing skill), so the default is 30 s. Long-running
+    // tests still set their own, larger timeouts.
+    testTimeout: 30_000,
   },
 });

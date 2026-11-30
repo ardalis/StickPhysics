@@ -553,6 +553,25 @@ body,
   opacity: 0.8;
 }
 
+.builder-bend {
+  margin: 0.5rem 0;
+}
+
+.bend-point {
+  margin-bottom: 0.375rem;
+}
+
+.bend-point-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.25rem;
+}
+
+.bend-point[hidden] {
+  display: none;
+}
+
 .builder .button-row {
   display: flex;
   flex-wrap: wrap;

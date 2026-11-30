@@ -8,6 +8,7 @@
  * Headless: Vitest builds the same scene the browser shows. Inputs from the UI arrive in SI
  * (m/s²) and are converted here with `units.ts`.
  */
+import { bendProfileFor, isStraight } from './bend-profile';
 import {
   DEFAULT_SURFACE,
   GROUND_HALF_EXTENTS,
@@ -36,7 +37,13 @@ import {
 } from './stick-definition';
 import { STICK_SIM_TUNING, type StickSimOptions } from './stick-mapping';
 import { STANDARD_GRAVITY_SI, accelerationFromSim, accelerationToSim, lengthToSim } from './units';
-import { buildWeave, settleWeave, weaveDesignFromDescription, type Weave } from './weave';
+import {
+  buildWeave,
+  createStickOnProfile,
+  settleWeave,
+  weaveDesignFromDescription,
+  type Weave,
+} from './weave';
 import { PhysicsWorld, type SimBody, type WorldOptions } from './world';
 
 /**
@@ -302,7 +309,9 @@ export class DemoScene {
 
 /**
  * One segmented stick per description entry, held if the entry says so: at its pose, or, in a
- * woven description (#14), on the weave, built stress-free (`buildWeave`).
+ * woven description (#14), on the weave, built stress-free (`buildWeave`). A bent entry (#47) of
+ * a plain description is laid on its bend (`createStickOnProfile`) with twisting joints, as woven
+ * sticks need (ADR 004); straight ones keep ADR 001's hinges.
  */
 function buildDescription(
   world: PhysicsWorld,
@@ -322,10 +331,14 @@ function buildDescription(
   }
   const sticks = description.sticks.map(({ id, definition, pose, held }) => {
     const spawnPosition = vec3(pose.x, pose.height, pose.z);
-    const stick = createStick(world, definition, {
-      position: spawnPosition,
-      rotation: stickRotation(pose),
-    });
+    const placement = { position: spawnPosition, rotation: stickRotation(pose) };
+    const stick = isStraight(pose.bend)
+      ? createStick(world, definition, placement)
+      : createStickOnProfile(world, definition, {
+          ...placement,
+          profile: bendProfileFor(definition, pose.bend!),
+          sim: { torsion: true },
+        });
     if (held) stick.setHeld(true);
     return { name: id, stick, spawnPosition };
   });

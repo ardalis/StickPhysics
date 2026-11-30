@@ -28,7 +28,7 @@ import { SceneSettler } from '../sim/scene-settler';
 import type { SimController } from '../sim/sim-controller';
 import type { StickDefinition } from '../sim/stick-definition';
 import type { BuilderTestHook } from '../test-hook';
-import { posePatch } from './builder-format';
+import { addBendPointPatch, bendPatch, posePatch, removeBendPointPatch } from './builder-format';
 import { bindBuilderPanel, stickLabel } from './builder-panel';
 import { acceptsShortcut } from './sim-controls';
 
@@ -175,6 +175,17 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
   const undo = () => restore(history.undo(), 'Undone.', () => history.redo());
   const redo = () => restore(history.redo(), 'Redone.', () => history.undo());
 
+  /**
+   * In a woven scene (#14) the weave sets each stick's height, tilt and bend: says so and returns
+   * true (the edit is not applied). False in a plain scene.
+   */
+  const refuseInWeave = (): boolean => {
+    if (!isWoven(history.present)) return false;
+    status = 'In a woven bomb the weave sets each stick’s height, tilt and bend.';
+    render();
+    return true;
+  };
+
   const panel = bindBuilderPanel({
     onAdd: () =>
       run(() => {
@@ -187,15 +198,40 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       run(() => {
         const stick = history.present.sticks.find((s) => s.id === id);
         if (!stick) return;
-        if (isWoven(history.present) && (field === 'lift' || field === 'tilt')) {
-          // A woven scene (#14) takes each stick's height and tilt from the weave.
-          status = 'In a woven bomb the weave sets each stick’s height and tilt.';
-          render();
-          return;
-        }
+        if ((field === 'lift' || field === 'tilt') && refuseInWeave()) return;
         const next = updateStick(history.present, id, { pose: posePatch(stick, field, display) });
         // No status message: the field shows the value, and typing would flood a screen reader.
         commit(next, '', `${id}:${field}`);
+      }),
+    onBendEdit: (id, index, field, display) =>
+      run(() => {
+        const stick = history.present.sticks.find((s) => s.id === id);
+        if (!stick?.pose.bend?.[index] || refuseInWeave()) return;
+        const next = updateStick(history.present, id, {
+          pose: bendPatch(stick, index, field, display),
+        });
+        commit(next, '', `${id}:bend-${index}-${field}`);
+      }),
+    onBendAdd: (id) =>
+      run(() => {
+        if (refuseInWeave()) return;
+        const stick = history.present.sticks.find((s) => s.id === id);
+        const patch = stick && addBendPointPatch(stick);
+        if (!patch) return;
+        const count = patch.bend?.length ?? 0;
+        commit(
+          updateStick(history.present, id, { pose: patch }),
+          `Added bend point ${count} to ${stickLabel(id)}.`,
+        );
+      }),
+    onBendRemove: (id, index) =>
+      run(() => {
+        const stick = history.present.sticks.find((s) => s.id === id);
+        if (!stick?.pose.bend?.[index]) return;
+        commit(
+          updateStick(history.present, id, { pose: removeBendPointPatch(stick, index) }),
+          `Removed bend point ${index + 1} from ${stickLabel(id)}.`,
+        );
       }),
     onHeld: (id, held) =>
       run(() => {

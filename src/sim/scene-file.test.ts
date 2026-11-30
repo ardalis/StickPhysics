@@ -141,15 +141,16 @@ describe('parseSceneFile: presets, ids and versions', () => {
   });
 
   it('migrates an older version step by step before validating it', () => {
-    // A pretend version 4 that renamed `settings.gravity` (v3) and renamed it back (v4).
+    // A pretend future version V + 2 that renamed `settings.gravity` (V + 1) and back (V + 2).
+    const V = SCENE_FILE_VERSION;
     const schema = {
-      version: 4,
+      version: V + 2,
       migrations: {
-        2: (old: Record<string, any>) => ({
+        [V]: (old: Record<string, any>) => ({
           ...old,
           settings: { surface: old.settings.surface, g: old.settings.gravity },
         }),
-        3: (old: Record<string, any>) => ({
+        [V + 1]: (old: Record<string, any>) => ({
           ...old,
           settings: { surface: old.settings.surface, gravity: old.settings.g },
         }),
@@ -160,19 +161,93 @@ describe('parseSceneFile: presets, ids and versions', () => {
       configuration,
     });
     expect(
-      parseSceneFile(JSON.stringify({ ...doc(), version: 2 }), { version: 3, migrations: {} }),
-    ).toEqual({ ok: false, errors: ['Format version 2 is not supported.'] });
-  });
-
-  it('reads a version 1 file (#16, before woven scenes) as a scene without crossings', () => {
-    const v1 = doc();
-    v1.version = 1;
-    delete v1.scene.crossings;
-    expect(parseSceneFile(JSON.stringify(v1))).toEqual({ ok: true, configuration });
+      parseSceneFile(JSON.stringify({ ...doc(), version: V + 1 }), {
+        version: V + 2,
+        migrations: {},
+      }),
+    ).toEqual({ ok: false, errors: [`Format version ${V + 1} is not supported.`] });
   });
 });
 
-describe('woven scenes (#14)', () => {
+describe('version 2: bent builder sticks (#47)', () => {
+  const bend = [
+    { at: -3.8, offset: 0.105 },
+    { at: 0, offset: -0.105 },
+    { at: 3.8, offset: 0.105 },
+  ];
+  const bent: SceneConfiguration = {
+    ...configuration,
+    description: updateStick(configuration.description, 'stick-1', {
+      pose: { bend, height: 1 },
+    }),
+  };
+
+  it('is written since version 2', () => {
+    expect(SCENE_FILE_VERSION).toBeGreaterThanOrEqual(2);
+  });
+
+  it('round-trips a bend, to the micrometre, and writes none for a straight stick', () => {
+    const text = serializeSceneFile(bent);
+    expect(JSON.parse(text).scene.sticks.map((s: any) => s.pose.bend)).toEqual([bend, undefined]);
+    const noisy = updateStick(bent.description, 'stick-1', {
+      pose: { bend: bend.map((p) => ({ ...p, offset: p.offset + 1e-12 })) },
+    });
+    const written = JSON.parse(serializeSceneFile({ ...bent, description: noisy }));
+    expect(written.scene.sticks[0].pose.bend).toEqual(bend);
+    const result = parseSceneFile(text);
+    expect(result).toEqual({ ok: true, configuration: bent });
+    expect(
+      result.ok && Object.isFrozen(result.configuration.description.sticks[0]!.pose.bend),
+    ).toBe(true);
+  });
+
+  it('loads a version 1 file with straight sticks', () => {
+    const v1 = doc();
+    v1.version = 1;
+    for (const stick of v1.scene.sticks) delete stick.pose.bend;
+    expect(parseSceneFile(JSON.stringify(v1))).toEqual({ ok: true, configuration });
+    // A malformed version 1 file is still reported by validation, not by the migration.
+    const broken = { ...v1, scene: { sticks: [42] } };
+    expect(errorsFor(broken)).toEqual(['Builder stick 1 is not a stick.']);
+  });
+
+  it('rejects a malformed, oversized or invalid bend', () => {
+    const malformed = doc();
+    malformed.scene.sticks[0].pose.bend = { at: 0 };
+    expect(errorsFor(malformed)).toEqual([
+      'Stick 1: pose bend must be a list of points (got an object).',
+    ]);
+    const huge = doc();
+    huge.scene.sticks[0].pose.bend = Array.from({ length: 1000 }, () => ({ at: 0, offset: 0 }));
+    expect(errorsFor(huge)).toEqual(['Stick 1: a bend has at most 6 points (got 1000).']);
+    const notNumbers = doc();
+    notNumbers.scene.sticks[0].pose.bend = [{ at: '1', offset: 0 }];
+    expect(errorsFor(notNumbers)).toEqual([
+      'Stick 1: bend point 1 must have numbers at and offset.',
+    ]);
+    const tooTight = doc();
+    tooTight.scene.sticks[0].pose.height = 5;
+    tooTight.scene.sticks[0].pose.bend = bend.map((p, i) => ({
+      ...p,
+      offset: i === 1 ? -0.5 : 0.5,
+    }));
+    expect(errorsFor(tooTight)[0]).toMatch(/^Stick 1: the bend is too tight/);
+  });
+});
+
+describe('version 3: woven scenes (#14)', () => {
+  it('reads a version 2 file (#47, before woven scenes) as a scene without crossings', () => {
+    const v2 = doc();
+    v2.version = 2;
+    delete v2.scene.crossings;
+    expect(parseSceneFile(JSON.stringify(v2))).toEqual({ ok: true, configuration });
+    const v1 = doc();
+    v1.version = 1;
+    delete v1.scene.crossings;
+    for (const stick of v1.scene.sticks) delete stick.pose.bend;
+    expect(parseSceneFile(JSON.stringify(v1))).toEqual({ ok: true, configuration });
+  });
+
   const woven: SceneConfiguration = {
     ...configuration,
     preset: 'basket-weave',

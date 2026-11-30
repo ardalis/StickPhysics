@@ -95,12 +95,14 @@ proven at the default table surface and standard gravity.
 - `src/sim/demo-scene.ts`: a woven builder description is built with `buildWeave` (sticks at
   their x, z and yaw; height and tilt come from the weave), held as described. A bomb preset is
   built from its description, released, and settled at load at ζ = 0.5. `DemoScene.weave`.
-- `src/sim/scene-settler.ts`: optional weave tension. Settle ramps the rest shapes to straight
+- `src/sim/scene-settler.ts`: optional weave tension (in a woven scene it replaces #47's ramp
+  for held bent sticks). Settle ramps the rest shapes to straight
   every substep (as a function of the frame's sim time and the substep index since Settle
   started, so a Reset re-applies it exactly), ends once the weave is loaded and at rest (the
   equilibrium detector, at most `WEAVE_SETTLE_SECONDS` = 4 s), then returns to play damping.
-- `src/sim/scene-file.ts`: format version 2 writes `scene.crossings`; a migration gives version 1
-  files an empty list, and a missing list reads as none. Crossing ids are renumbered with the
+- `src/sim/scene-file.ts`: format version 3 writes `scene.crossings` (#47 took version 2 for a
+  stick's pre-bend and merged first); a migration gives version 2 files an empty list, and a
+  missing list reads as none. Crossing ids are renumbered with the
   sticks.
 - `src/ui/scene-controls.ts` + `index.html`: an **Edit in builder** button shown for bomb
   presets; `src/main.ts` loads the preset's description into the builder through the existing
@@ -156,8 +158,10 @@ proven at the default table surface and standard gravity.
 - [x] Merge `origin/main`, push, open the PR (`Closes #14`)
 - [x] Merge `origin/main` (#61 merged meanwhile): switch presets and woven Settle to play damping
       after settling, re-measure
+- [x] Merge `origin/main` again (#47 merged): file format version 3; the settler's woven loading
+      replaces #47's held-bent-stick ramp in a woven scene (both would set the rest angles)
 - [x] Update #14's task list; comment on #15 (presets hold at play damping, ready for explosion
-      triggers) and on #47 (format version, woven sticks ignore pose fields other than x, z, yaw)
+      triggers) and on #47 (woven sticks ignore pose fields other than x, z, yaw)
 
 ## Assumptions
 
@@ -173,9 +177,10 @@ proven at the default table surface and standard gravity.
 
 A separate agent reviewed the full diff. Addressed:
 
-1. **#47 also claims file format version 2.** A missing `crossings` list now reads as none, so a
-   version 2 file from #47's build loads here. Whichever branch merges second takes version 3
-   with its own migration (noted in the PR and on #47).
+1. **#47 also claims file format version 2.** #47 merged first, so this branch writes version 3,
+   with a 2 → 3 migration after #47's 1 → 2; a missing `crossings` list also reads as none.
+   Woven sticks ignore #47's pre-bend (the weave sets the shape), and the builder refuses
+   height, tilt and bend edits on them.
 2. **Stick panel Apply on a bomb preset re-ran the settle for nothing** (bombs use their own
    sticks): `main.ts` no longer rebuilds a bomb preset on Apply.
 3. **A bomb that does not settle by the cap was loaded silently:** `DemoScene.bombSettleSeconds`
@@ -206,6 +211,6 @@ Not changed, with reasons:
 
 - **Import or share link of a bomb preset settles synchronously without the status:** rare,
   and routing `applyConfiguration` through the deferred path would mean more `main.ts` changes
-  while #47 and #61 are in flight. The page still loads the bomb settled.
+  while other branches touch it. The page still loads the bomb settled.
 - **A loaded file can carry crossings whose geometry fails** only when the builder builds it:
   the builder then shows the error and keeps the running scene, as for any build error.

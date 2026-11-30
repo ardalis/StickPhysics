@@ -34,7 +34,12 @@ import {
   type Vec3,
 } from './math';
 import type { SceneDescription } from './scene-description';
-import { createStick, type SegmentPose, type SegmentedStick } from './stick-body';
+import {
+  createStick,
+  type CreateStickOptions,
+  type SegmentPose,
+  type SegmentedStick,
+} from './stick-body';
 import { DEFAULT_STICK, type StickDefinition } from './stick-definition';
 import { STICK_SIM_TUNING, mapStickToSim, type StickSimOptions } from './stick-mapping';
 import type { PhysicsWorld } from './world';
@@ -504,7 +509,7 @@ const PROFILE_RIDGE = 1e-9;
  * segment so the joints stay assembled; each segment is pitched to the curve's slope near its
  * centre.
  */
-function posesOnProfile(
+export function posesOnProfile(
   stick: SegmentedStick,
   spec: WeaveStickSpec,
   profile: WeaveProfile,
@@ -561,7 +566,7 @@ function lowestCorner(
 }
 
 /** Moves the segments to `poses` raised by `lift` (cm), at rest. */
-function placeSegments(
+export function placeSegments(
   world: PhysicsWorld,
   stick: SegmentedStick,
   poses: readonly SegmentPose[],
@@ -582,6 +587,50 @@ function placeSegments(
       bi.SetLinearAndAngularVelocity(id, zero, zero);
     });
   });
+}
+
+export interface CreateStickOnProfileOptions extends CreateStickOptions {
+  /**
+   * The bent centreline, in the stick frame before `rotation`: height h(s) along the frame's +y
+   * at distance s along its x from `position` (`bend-profile.ts`'s `BendProfile` has this shape).
+   */
+  readonly profile: WeaveProfile;
+}
+
+/**
+ * A stick built bent (#47): built straight with `createStick`, then laid on `options.profile` the
+ * way {@link buildWeave} lays its sticks ({@link posesOnProfile}), turned by `options.rotation`
+ * about `options.position`. Unlike a weave, the joints keep their straight rest angles, so the
+ * stick stores its bending energy (≈ EI·κ²·L/2 for a uniform curvature κ) from the start and
+ * straightens if nothing holds it. Raised just clear of the ground (y = 0) if the segment chain
+ * would start below it: the chain follows the smooth profile to within micrometres, so this
+ * only takes up that difference. `options.sim` is passed on as given (weaves default to
+ * `torsion: true`; callers that weave should too).
+ */
+export function createStickOnProfile(
+  world: PhysicsWorld,
+  def: StickDefinition,
+  options: CreateStickOnProfileOptions,
+): SegmentedStick {
+  const stick = createStick(world, def, options);
+  try {
+    const rotation = options.rotation ?? headingRotation(0);
+    const local = posesOnProfile(
+      stick,
+      { name: '', center: { x: 0, z: 0 }, heading: 0 },
+      options.profile,
+    );
+    const poses = local.map((pose) => ({
+      position: addVec3(options.position, rotateVec3(rotation, pose.position)),
+      rotation: multiplyQuat(rotation, pose.rotation),
+    }));
+    const lift = Math.max(0, -lowestCorner([stick], [poses]));
+    placeSegments(world, stick, poses, lift);
+    return stick;
+  } catch (error) {
+    stick.remove();
+    throw error;
+  }
 }
 
 const pairKey = (a: number, b: number): string => (a < b ? `${a}-${b}` : `${b}-${a}`);

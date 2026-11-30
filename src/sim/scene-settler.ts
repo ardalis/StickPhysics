@@ -7,6 +7,13 @@
  * (all released, play damping again). Settling lasts {@link SETTLE_SECONDS} of sim time: a fixed run until #13 adds
  * equilibrium detection and ends it when the structure is actually at rest.
  *
+ * Sticks held bent at build (#47) are loaded gently, as `weave.ts` loads a weave: when settling
+ * starts, their rest angles are set to the built bend and ramp to straight over
+ * {@link BEND_RAMP_SECONDS} (smoothstep), so they press on their neighbours as they try to
+ * straighten instead of springing at once; settling then lasts at least
+ * {@link BENT_SETTLE_SECONDS} (ADR 004's weave settles 1.5 s after loading). Outside the ramp
+ * every rest angle is straight, so a bent stick stores its bending energy throughout.
+ *
  * Jolt snapshots (`PhysicsWorld.saveState`) hold neither motion types nor spring settings, so a
  * restored snapshot keeps whatever the bodies had before the restore. {@link SceneSettler.bind}
  * records the settler's state with each save and re-applies the matching one after each reset.
@@ -40,6 +47,16 @@ export interface SettlerWeave {
   setTension(fraction: number): void;
 }
 
+/** How long a held bent stick's rest shape takes to straighten once settling starts, s (#47). */
+export const BEND_RAMP_SECONDS = 0.5;
+/**
+ * Shortest settle when any stick starts bent, s: the ramp plus the 1.5 s `weave.test.ts`'s basket
+ * weave takes to come to rest after loading (ADR 004).
+ */
+export const BENT_SETTLE_SECONDS = BEND_RAMP_SECONDS + 1.5;
+/** A built joint bent less than this is straight, rad. */
+const BENT_ANGLE = 1e-6;
+
 export type BuildPhase = 'building' | 'settling' | 'settled';
 
 /** What {@link SceneSettler.capture} records; plain data. */
@@ -55,17 +72,20 @@ export class SceneSettler {
   private readonly buildHolds: readonly boolean[];
   /** Each stick's damping ratio as built (its definition's ζ): the play damping. */
   private readonly playRatios: readonly number[];
-
+  /** The built joint angles of each stick held bent at build, else undefined (#47). */
+  private readonly bentAngles: readonly (readonly number[] | undefined)[];
   private readonly settleSeconds: number;
+  private stopRamp: (() => void) | undefined;
   /** Whether the weave's rest shapes were last set straight (skips re-setting them). */
   private weaveTensioned = false;
   /** A weave's Settle ends once this says every segment is at rest. */
   private readonly detector: EquilibriumDetector | undefined;
 
   /**
-   * `weave`: the scene's weave, if it is woven; Settle then loads it (see the module comment).
-   * `settleSeconds` defaults to {@link WEAVE_SETTLE_SECONDS} for a weave, else
-   * {@link SETTLE_SECONDS}.
+   * `weave`: the scene's weave, if it is woven; Settle then loads it (see the module comment),
+   * instead of ramping the held bent sticks (#47) itself. `settleSeconds` defaults to
+   * {@link WEAVE_SETTLE_SECONDS} for a weave, else {@link SETTLE_SECONDS} (at least
+   * {@link BENT_SETTLE_SECONDS} when a stick is held bent).
    */
   constructor(
     private readonly world: PhysicsWorld,
@@ -73,12 +93,21 @@ export class SceneSettler {
     settleSeconds?: number,
     private readonly weave?: SettlerWeave,
   ) {
-    this.settleSeconds = settleSeconds ?? (weave ? WEAVE_SETTLE_SECONDS : SETTLE_SECONDS);
-    if (!(this.settleSeconds > 0) || !Number.isFinite(this.settleSeconds)) {
+    const requested = settleSeconds ?? (weave ? WEAVE_SETTLE_SECONDS : SETTLE_SECONDS);
+    if (!(requested > 0) || !Number.isFinite(requested)) {
       throw new RangeError(`settleSeconds must be a positive number, got ${settleSeconds}`);
     }
     this.buildHolds = sticks.map((s) => s.held);
     this.playRatios = sticks.map((s) => s.dampingRatio);
+    // A weave loads all its sticks through `weave` (they are built bent and stress-free).
+    this.bentAngles = sticks.map((s) => {
+      if (weave || !s.held) return undefined; // a free stick is already straightening
+      const angles = s.jointAngles();
+      return angles.some((a) => Math.abs(a) > BENT_ANGLE) ? angles : undefined;
+    });
+    this.settleSeconds = this.bentAngles.some((a) => a)
+      ? Math.max(requested, BENT_SETTLE_SECONDS)
+      : requested;
     this.detector = weave ? new EquilibriumDetector(sticks.flatMap((s) => s.segments)) : undefined;
     if (weave) {
       // The ramp advances every substep, as `Weave.tension` does: stepping it once a frame (sim
@@ -106,6 +135,14 @@ export class SceneSettler {
   private tensionFraction(time = this.world.time): number {
     const elapsed = time - (this.state.settleStart ?? 0);
     return Math.min(1, Math.max(0, elapsed / STICK_SIM_TUNING.weaveTensionSeconds));
+  }
+
+  /**
+   * How long settling lasts at most, s: longer when sticks start bent
+   * ({@link BENT_SETTLE_SECONDS}); a weave's ends sooner once it is at rest.
+   */
+  get settleDuration(): number {
+    return this.settleSeconds;
   }
 
   get phase(): BuildPhase {
@@ -189,5 +226,51 @@ export class SceneSettler {
       this.weave.setTension(fraction);
       this.weaveTensioned = fraction >= 1;
     }
+    this.applyRamp();
+  }
+
+  /**
+   * Sets the bent sticks' rest angles for the current state (straight unless settling) and, while
+   * settling, keeps ramping them before every substep.
+   */
+  private applyRamp(): void {
+    this.stopRamp?.();
+    this.stopRamp = undefined;
+    if (!this.bentAngles.some((a) => a)) return;
+    const { phase, settleStart = 0 } = this.state;
+    if (phase !== 'settling') {
+      this.setRest(1);
+      return;
+    }
+    let frameTime = Number.NaN;
+    let substep = 0;
+    const stop = this.world.onBeforeSubstep((h) => {
+      if (this.sticks.some((s) => s.isRemoved)) {
+        stop();
+        return;
+      }
+      if (this.world.time !== frameTime) {
+        frameTime = this.world.time;
+        substep = 0;
+      }
+      substep++;
+      const f = Math.min(
+        1,
+        Math.max(0, (frameTime + substep * h - settleStart) / BEND_RAMP_SECONDS),
+      );
+      this.setRest(f);
+      if (f >= 1) stop();
+    });
+    this.stopRamp = stop;
+    this.setRest(Math.min(1, Math.max(0, (this.world.time - settleStart) / BEND_RAMP_SECONDS)));
+  }
+
+  /** Rest angles `f` of the way from built (0) to straight (1), smoothstep as `Weave.tension`. */
+  private setRest(f: number): void {
+    const keep = 1 - f * f * (3 - 2 * f);
+    this.sticks.forEach((stick, i) => {
+      const built = this.bentAngles[i];
+      if (built && !stick.isRemoved) stick.setRestAngles(built.map((a) => a * keep));
+    });
   }
 }

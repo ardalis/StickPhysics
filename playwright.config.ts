@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { defineConfig, devices } from '@playwright/test';
 import { E2E_DIST_ROOT } from './e2e/support/dist-dir';
+import { WELCOME_SEEN_KEY } from './src/ui/first-visit';
 
 // Every run serves its own build on its own port (#45). Several worktrees run e2e on one machine
 // at once; with a fixed port and server reuse, a run would silently test another checkout's build.
@@ -101,6 +102,17 @@ export default defineConfig({
   use: {
     baseURL: BASE_URL,
     trace: 'on-first-retry',
+    // Every spec starts as a returning visitor, so the first-visit welcome dialog (#112) never
+    // covers the page; e2e/help.spec.ts clears this to test the first visit.
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: `http://${HOST}:${PORT}`,
+          localStorage: [{ name: WELCOME_SEEN_KEY, value: '1' }],
+        },
+      ],
+    },
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {

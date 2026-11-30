@@ -16,8 +16,15 @@ import type { SegmentPose } from './stick-body';
 import { DEFAULT_STICK, stickDefinitionToSI } from './stick-definition';
 import { STICK_SIM_TUNING, jointDampingFor } from './stick-mapping';
 import { GRAVITY_SIM, energyToSim, forceToSim } from './units';
-import { BASKET_WEAVE, basketWeave, buildWeave, planWeave, type Weave } from './weave';
-import { BODY_DEFAULTS, PhysicsWorld } from './world';
+import {
+  BASKET_WEAVE,
+  WEAVE_PHYSICS_SETTINGS,
+  basketWeave,
+  buildWeave,
+  planWeave,
+  type Weave,
+} from './weave';
+import { BODY_DEFAULTS, DEFAULT_PHYSICS_SETTINGS, PhysicsWorld } from './world';
 
 /** Loading ramp: the rest shapes straighten over this long, s. */
 const TENSION_TIME = 0.5;
@@ -326,6 +333,23 @@ describe('BASKET_WEAVE without friction', () => {
       // loading with friction stores ≈ 118 mJ and keeps it).
       expect(weave.elasticEnergy()).toBeLessThan(energyToSim(0.02));
       expect(peakKe).toBeGreaterThan(energyToSim(1e-5));
+    } finally {
+      world.dispose();
+    }
+  });
+});
+
+describe('buildWeave', () => {
+  it("switches its world to the weave's Jolt settings (#84), leaving the others alone", () => {
+    const world = new PhysicsWorld();
+    try {
+      expect(world.physicsSettings.baumgarte).toBe(DEFAULT_PHYSICS_SETTINGS.baumgarte);
+      buildWeave(world, BASKET_WEAVE);
+      expect(WEAVE_PHYSICS_SETTINGS.baumgarte).toBe(0.05);
+      expect(world.system.GetPhysicsSettings().mBaumgarte).toBeCloseTo(0.05, 6);
+      expect(world.physicsSettings.numVelocitySteps).toBe(
+        DEFAULT_PHYSICS_SETTINGS.numVelocitySteps,
+      );
     } finally {
       world.dispose();
     }

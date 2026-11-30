@@ -120,8 +120,9 @@ energy without blowing up, at a cost a browser can afford?
 4. **Timestep: fixed 1/240 s frame with 16 substeps (3840 Hz)**, each substep a separate
    `JoltInterface.Step(1/3840, 1)` call. (`Step(dt, 64+)` stalls Jolt's job pool.) Large scenes
    may use N = 7 with 8 substeps (1920 Hz). **Jolt physics settings:**
-   `mNumVelocitySteps = 20` (default 10), `mNumPositionSteps = 2`, `mBaumgarte = 0.05` (default
-   0.2; added by the [amendment](#amendment-softer-position-correction-84) for #84),
+   `mNumVelocitySteps = 20` (default 10), `mNumPositionSteps = 2`, `mBaumgarte = 0.2` (Jolt's
+   default; 0.05 in a world with a weave, see the
+   [amendment](#amendment-softer-position-correction-in-woven-scenes-84)),
    `mPenetrationSlop = 0.01` cm, `mSpeculativeContactDistance = 0.1` cm,
    `mLinearCastThreshold = 0.1` cm, `mManifoldTolerance = 0.001` cm,
    `mMaxPenetrationDistance = 0.2` cm, `mMinVelocityForRestitution = 1` cm/s (Jolt's default
@@ -376,7 +377,7 @@ reused or `Jolt.destroy`ed, so `src/sim` should wrap it (see Consequences).
 - Re-run `spikes/physics-engines` when upgrading `jolt-physics`. If a future Rapier version
   fixes light-body contacts and stiff motors, the same scenarios show it in minutes.
 
-## Amendment: Softer Position Correction (#84)
+## Amendment: Softer Position Correction in Woven Scenes (#84)
 
 - **Date:** 2026-11-30
 
@@ -421,34 +422,50 @@ play damping). Body damping while loading hid the cycle rather than removing it:
 bombs that "armed" started flapping again at play damping, at up to 9 cm/s. Restitution 0 and
 doubled friction while loading did not help.
 
-**Decision.** `DEFAULT_PHYSICS_SETTINGS.baumgarte = 0.05` (`PhysicsSettings.baumgarte`,
-`src/sim/world.ts`), for every world. With 2 position steps at 3840 Hz, a penetration still closes
-within ~3 ms. 0.02 also removed the cycle but was too soft: after arming, the hold peaked at
-0.29 cm/s, over the 0.05 cm/s rest speed.
+**Decision.** A world with a weave runs at `mBaumgarte` 0.05: `WEAVE_PHYSICS_SETTINGS`
+(`src/sim/weave.ts`), which `buildWeave` sets on its world (`PhysicsWorld.setPhysicsSettings`).
+That covers the woven bomb (#15) and woven builder scenes, while loading and in play. Every other
+world keeps §4's settings, now with `mBaumgarte = 0.2` (Jolt's default) set explicitly. With 2
+position steps at 3840 Hz, a penetration still closes within ~3 ms. 0.02 also stopped the cycle,
+but it was too soft: after arming, the hold peaked at 0.29 cm/s, over the 0.05 cm/s rest speed.
 
 | Basket weave, 80 runs | Armed    | Arm time            | Peak speed in the 5 s hold |
 | --------------------- | -------- | ------------------- | -------------------------- |
 | `mBaumgarte` 0.2      | 73 of 80 | 1.3–10.8 s or never | ≤ 0.010 cm/s               |
 | **`mBaumgarte` 0.05** | 80 of 80 | 1.2–4.1 s           | ≤ 0.012 cm/s               |
 
+Two other scopes were measured and rejected:
+
+- **0.05 while loading only, back to 0.2 once armed.** On the 20 layouts on the 2 and 10 m
+  grounds (40 runs), every one armed, but in 23 the hold then exceeded the rest speed. The worst
+  rocked again at up to 14 cm/s. At 0.2, a weave at rest only stays at rest on some float paths.
+- **0.05 for every world.** Every test passed but one. The frictionless stick in
+  `user-press-layout.test.ts` (#35) is held only by a press guide (#55), and it slid sideways
+  across its supports for ~2 s of the hold (143–275 µm, against a 50 µm bound), with a slip and
+  catch. A guide constraint override of 8 position steps (Jolt applies the largest override to
+  the whole island) helped, but not reliably: 16 steps was worse than 8. That scene is on a knife
+  edge itself: at 0.2, one of five ±0.1–0.2 mm press positions already failed its KE bound. The
+  other measured quantities barely moved at 0.05, measured on `stick-validation.test.ts`'s
+  scenarios (standard / jumbo / mini):
+
+  | Quantity                            | 0.2                    | 0.05                   |
+  | ----------------------------------- | ---------------------- | ---------------------- |
+  | Three-point bend error              | −2.02 / −2.47 / −3.77% | −2.03 / −2.48 / −3.75% |
+  | Largest joint gap in a held 5% bend | 0.04 / 0.04 / 0.15 µm  | 0.20 / 0.16 / 0.81 µm  |
+  | Release, peak KE ÷ stored           | 57.5 / 53.9 / 43.1%    | 58.8 / 54.0 / 44.0%    |
+
 **Consequences.** Arming is bounded: 2.7–3.7 s on the app's 10 m ground for every layout, up from
 1.9 s for the unperturbed one. It still varies (1.2–4.1 s over all the runs above), but it always
-ends. Re-measured at 0.05 against 0.2 (`stick-validation.test.ts`'s scenarios, standard / jumbo /
-mini stick, and `explosion.test.ts`'s three cascades):
-
-| Quantity                              | `mBaumgarte` 0.2       | 0.05                   |
-| ------------------------------------- | ---------------------- | ---------------------- |
-| Three-point bend error                | −2.02 / −2.47 / −3.77% | −2.03 / −2.48 / −3.75% |
-| Largest joint gap in a held 5% bend   | 0.04 / 0.04 / 0.15 µm  | 0.20 / 0.16 / 0.81 µm  |
-| Release, peak KE ÷ stored             | 57.5 / 53.9 / 43.1%    | 58.8 / 54.0 / 44.0%    |
-| Woven bomb cascades, peak KE ÷ stored | 22–28%                 | 15–26%                 |
-
-The joints drift about 5× more, but stay well under a micrometre. The cascades start from a
-different armed state, so their spread is that of the explosion itself, not a measure of
-accuracy. Every test passes, including the release-energy bounds. The one tolerance changed was
-`weave.test.ts`'s 3 s settle cap, now 5 s (measured 3.3 s). This ADR's spike tables were measured
-at 0.2 and were not re-run. `woven-bomb-robustness.test.ts` and `woven-bomb-arming-*.test.ts` arm 24 perturbed
-bombs (four of them on 2, 4 and 20 m grounds) within 8 s. Plan:
+ends. The woven bomb's explosions run at 0.05 too. Their cascades' peak KE fell from 22–28% of the
+stored energy to 15–26%, and every bound in `explosion.test.ts` holds. Each cascade starts from a
+different armed state, so the spread is the explosion's own, not a measure of accuracy. A weave's
+joints drift about 5× more (still under a micrometre, as above). The world's settings now depend
+on its contents: a scene that put a weave next to other sticks would run them all at 0.05. Every
+`DemoScene` builds its own world, so a weave's setting never reaches another scene.
+`weave.test.ts`'s 3 s settle cap is now 5 s (measured 3.3 s). This ADR's spike tables were
+measured at 0.2 and still describe every world without a weave.
+`woven-bomb-robustness.test.ts` and `woven-bomb-arming-*.test.ts` arm 24 perturbed bombs within
+8 s, four of them on 2, 4 and 20 m grounds. Plan:
 [`docs/plans/2026-11-30-issue-084-woven-settling.md`](../plans/2026-11-30-issue-084-woven-settling.md).
 
 ## Related Links

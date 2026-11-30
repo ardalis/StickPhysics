@@ -45,7 +45,7 @@ import {
 } from './stick-body';
 import { DEFAULT_STICK, type StickDefinition } from './stick-definition';
 import { mapStickToSim, type StickSimOptions } from './stick-mapping';
-import type { PhysicsWorld } from './world';
+import type { PhysicsSettings, PhysicsWorld } from './world';
 
 /** One stick of a weave, in plan view (the ground is the x–z plane, y up). */
 export interface WeaveStickSpec {
@@ -160,6 +160,23 @@ export const PROFILE_DEGREE = 5;
  * (`WeaveLoader`) and the builder's woven Settle (`SceneSettler`) run it.
  */
 export const WEAVE_TENSION_SECONDS = 0.5;
+
+/**
+ * The Jolt settings a world with a weave runs with, over ADR 001's (#84): {@link buildWeave} sets
+ * them on its world, for loading and for play.
+ *
+ * `mBaumgarte` 0.05 instead of Jolt's 0.2. At 0.2 a basket weave could rock on its middle row's
+ * two ground contacts for good (about 10 Hz, the column tips striking the ground at 5–8 cm/s),
+ * depending on the last bits of its layout. That happened under ±0.05 mm or 1e-9 changes, or a
+ * different ground slab size. Lowering it stops that without moving the equilibrium. Suspected
+ * mechanism: the position correction at the heavily loaded crossings does net work while the
+ * weave rocks. Switching back to 0.2 once the weave is at rest starts the rocking again, so it
+ * stays for play. Other scenes keep 0.2: a frictionless stick held by a press guide (#55)
+ * drifted sideways at 0.05. ADR 001's amendment has the measurements.
+ */
+export const WEAVE_PHYSICS_SETTINGS: Readonly<Partial<PhysicsSettings>> = Object.freeze({
+  baumgarte: 0.05,
+});
 
 /** Default crossing and ground clearance when a weave is built, cm (0.1 mm). */
 export const DEFAULT_WEAVE_CLEARANCE = 0.01;
@@ -309,7 +326,10 @@ export function slopeAt(p: WeaveProfile, s: number): number {
   return sum / p.halfLength;
 }
 
-/** Builds `design` in `world`, bent and stress-free (see the module comment). */
+/**
+ * Builds `design` in `world`, bent and stress-free (see the module comment), and switches the
+ * world to {@link WEAVE_PHYSICS_SETTINGS}.
+ */
 export function buildWeave(
   world: PhysicsWorld,
   design: WeaveDesign,
@@ -343,6 +363,7 @@ export function buildWeave(
     sticks.forEach((stick, i) => placeSegments(world, stick, poses[i]!, lift));
     const builtAngles = sticks.map((stick) => stick.jointAngles());
     sticks.forEach((stick, i) => stick.setRestAngles(builtAngles[i]!));
+    world.setPhysicsSettings(WEAVE_PHYSICS_SETTINGS);
     return createWeave(world, design, plan, sticks, builtAngles);
   } catch (error) {
     for (const stick of sticks) stick.remove();

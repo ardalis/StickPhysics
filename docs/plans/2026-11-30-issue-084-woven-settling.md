@@ -64,11 +64,14 @@ never armed in 15 s.
 
 ## Decision
 
-1. **Model fix:** `DEFAULT_PHYSICS_SETTINGS.baumgarte = 0.05` (Jolt's `mBaumgarte`, default 0.2),
-   applied to every world. A penetration still closes within ~3 ms at 3840 Hz with 2 position
-   steps. The whole suite (622 tests: three-point bend, release energy, explosions, presets,
-   ground, weaves) was run with it. Only `weave.test.ts`'s 3 s settle cap failed, because loading
-   now takes ≈ 3 s. Recorded as an ADR 001 amendment (§4's settings), as ADR 004 did for #61.
+1. **Model fix, scoped to weaves:** a world with a weave runs at `mBaumgarte` 0.05
+   (`WEAVE_PHYSICS_SETTINGS` in `weave.ts`, which `buildWeave` sets through the new
+   `PhysicsWorld.setPhysicsSettings`). This applies while loading and in play. Every other world
+   keeps ADR 001's settings, with `mBaumgarte = 0.2` (Jolt's default) now explicit. A penetration
+   still closes within ~3 ms at 3840 Hz with 2 position steps. This is recorded as an ADR 001
+   amendment, as ADR 004 did for #61. It was first made global (see "After merging main"
+   below): the suite passed except for `weave.test.ts`'s 3 s settle cap, but #97's new
+   `user-press-layout.test.ts` then failed.
 2. **Bounded arming with a clear outcome:** `WeaveLoader` runs on #67's `SceneSettler`, so the
    woven bomb and the builder's woven Settle share one "load, then wait for rest" path. The bomb
    gives up after `WEAVE_LOAD_MAX_SECONDS` = 10 s (2.5× the slowest measured, 4.1 s); the
@@ -149,6 +152,16 @@ Found while checking other sticks: a jumbo-stick woven bomb never comes to rest,
 setting (0.40 cm/s at 0.2, 0.16 cm/s at 0.05, after 15 s). It is older than this change (#14's
 table had it), so it is filed as #99. With this change the panel reports it instead of loading
 for ever.
+
+After merging main (#97's `user-press-layout.test.ts`): with 0.05 in every world, its
+frictionless stick, held only by a press guide (#55), slid 143–275 µm sideways during the 5 s hold
+(the bound is 50 µm), with a KE burst of 4.4e-4 of the stored energy. A guide override of 8
+position steps helped, but 16 was worse than 8, so it is not reliable. At 0.2, one of five
+±0.1–0.2 mm press positions already failed its KE bound, so that scene is on a knife edge itself.
+Turning 0.05 on only while loading and back to 0.2 at arming was measured too (40 runs): every
+bomb armed, but 23 then went over the rest speed in the hold, at up to 14 cm/s. So the setting is
+scoped to worlds with a weave, for play as well. ADR 001's amendment records both rejected
+scopes. The re-measurement in finding 2 now explains why the setting is not global.
 
 ### Phase 6: verification and PR
 

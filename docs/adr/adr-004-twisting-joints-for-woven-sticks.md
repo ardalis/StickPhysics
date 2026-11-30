@@ -170,7 +170,7 @@ impulses gives a utilization that is exact by construction and needs no listener
 ### Positive
 
 - `src/sim/weave.test.ts` proves it: `BASKET_WEAVE` settles within 2 s of starting to load
-  (1.9 s with #74; about 3.3 s since #84's Baumgarte change), then holds for 5 s at the play damping ratio with KE ≤ 3.5e-13 J, 0.02 µm
+  (1.9 s with #74; about 3.3 s since #84's Baumgarte change, in a weave's world), then holds for 5 s at the play damping ratio with KE ≤ 3.5e-13 J, 0.02 µm
   in-plane and 0.3 µm vertical movement, 117.9 mJ stored (stable within 0.001%), peak stress 62%
   of birch's modulus of rupture, every load-bearing contact at ≤ 0.37 of μ. (As first written:
   ζ = 0.5, 1.5 s, 1.8e-11 J, 6.6 µm and 22 µm.) With stick friction lowered to 0.02 the same
@@ -258,9 +258,10 @@ is what rules the flutter out.
 ## Amendment: Settling Time (#84)
 
 How long the basket weave took to come to rest was chaotic under tiny layout changes (1.3 s to
-never). The cause was Jolt's position correction, not the twist joints or the weave. ADR 001's
-[amendment](adr-001-jolt-segmented-stick-bending.md#amendment-softer-position-correction-84)
-lowers `mBaumgarte` to 0.05. `BASKET_WEAVE` now settles in about 3.3 s (it was 1.9 s) and holds
+never), as the weave kept rocking on its middle row. Lowering Jolt's `mBaumgarte` stops that, not
+the twist joints or the layout: ADR 001's
+[amendment](adr-001-jolt-segmented-stick-bending.md#amendment-softer-position-correction-in-woven-scenes-84)
+runs every world with a weave at 0.05 (`WEAVE_PHYSICS_SETTINGS`). `BASKET_WEAVE` now settles in about 3.3 s (it was 1.9 s) and holds
 as before.
 
 ## Related Links

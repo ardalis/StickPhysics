@@ -49,8 +49,7 @@ describe('PhysicsWorld configuration', () => {
     expect(ps.mNumVelocitySteps).toBe(DEFAULT_PHYSICS_SETTINGS.numVelocitySteps);
     expect(ps.mNumVelocitySteps).toBe(20);
     expect(ps.mNumPositionSteps).toBe(2);
-    // Jolt's default is 0.2; 0.05 keeps a woven bomb from rocking for good (#84, ADR 001).
-    expect(ps.mBaumgarte).toBeCloseTo(0.05, 6);
+    expect(ps.mBaumgarte).toBeCloseTo(0.2, 6); // Jolt's default; a weave's world uses 0.05 (#84)
     expect(ps.mPenetrationSlop).toBeCloseTo(0.01, 6);
     expect(ps.mSpeculativeContactDistance).toBeCloseTo(0.1, 6);
     expect(ps.mLinearCastThreshold).toBeCloseTo(0.1, 6);
@@ -68,10 +67,17 @@ describe('PhysicsWorld configuration', () => {
     expect(world.system.GetPhysicsSettings().mMinVelocityForRestitution).toBeCloseTo(7, 6);
   });
 
-  it('passes a Baumgarte override through to Jolt', () => {
-    const world = createWorld({ physicsSettings: { baumgarte: 0.2 } });
+  it('passes a Baumgarte override through to Jolt, at creation or later', () => {
+    const world = createWorld({ physicsSettings: { baumgarte: 0.1 } });
+    expect(world.system.GetPhysicsSettings().mBaumgarte).toBeCloseTo(0.1, 6);
 
-    expect(world.system.GetPhysicsSettings().mBaumgarte).toBeCloseTo(0.2, 6);
+    world.setPhysicsSettings({ baumgarte: 0.05 });
+    const ps = world.system.GetPhysicsSettings();
+    expect(ps.mBaumgarte).toBeCloseTo(0.05, 6);
+    expect(world.physicsSettings.baumgarte).toBe(0.05);
+    // The others stay as they were.
+    expect(ps.mNumVelocitySteps).toBe(20);
+    expect(world.physicsSettings.penetrationSlop).toBe(DEFAULT_PHYSICS_SETTINGS.penetrationSlop);
   });
 
   it('applies the ADR 001 body defaults', () => {

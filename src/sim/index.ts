@@ -151,10 +151,14 @@ export * from './scene-description';
 export * from './scene-file';
 export { History, DEFAULT_HISTORY_DEPTH } from './scene-history';
 export {
+  BEND_RAMP_SECONDS,
+  MAX_SETTLE_SECONDS,
+  MIN_SETTLE_SECONDS,
   SceneSettler,
-  SETTLE_SECONDS,
-  WEAVE_SETTLE_SECONDS,
+  settleUntilEquilibrium,
   type BuildPhase,
+  type SettleOptions,
+  type SettleOutcome,
   type SettlerState,
   type SettlerWeave,
 } from './scene-settler';

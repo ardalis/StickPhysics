@@ -5,8 +5,9 @@
  *
  * Every edit makes a new description and asks `main.ts` to rebuild the builder scene from it (a
  * fresh world, controller and views), so Reset always fits what was built. Settle releases the
- * built sticks in place (`SceneSettler`); when it ends, the settled state is saved, so Reset
- * returns to the settled structure.
+ * built sticks in place (`SceneSettler`) until they come to rest (#67); then the settled state is
+ * saved, so Reset returns to the settled structure. If they are still moving when Settle gives up,
+ * the panel says so and nothing is saved.
  *
  * Keyboard: Delete removes the selected stick; Ctrl/⌘ + Z undoes, Ctrl/⌘ + Shift + Z or
  * Ctrl + Y redoes. They are not single-character shortcuts (WCAG 2.1.4), and they are left to
@@ -30,6 +31,7 @@ import type { StickDefinition } from '../sim/stick-definition';
 import type { BuilderTestHook } from '../test-hook';
 import { addBendPointPatch, bendPatch, posePatch, removeBendPointPatch } from './builder-format';
 import { bindBuilderPanel, stickLabel } from './builder-panel';
+import { settleOutcomeMessage } from './settle-format';
 import { acceptsShortcut } from './sim-controls';
 
 /** What the builder needs from a stick view (`render/scene.ts`'s `StickViewHandle`). */
@@ -47,6 +49,7 @@ const RESET_MESSAGES = Object.freeze({
   building: 'Reset to the start: the sticks are held where you placed them.',
   settling: 'Reset to a state saved while settling.',
   settled: 'Reset to the settled state.',
+  unsettled: 'Reset to a state saved after Settle gave up: the sticks were still moving.',
 });
 
 export interface BuilderOptions {
@@ -274,8 +277,8 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     if (!attached || !attached.settler.startSettle()) return;
     if (!attached.controller.playing) attached.controller.play();
     status = attached.scene.builderWeave
-      ? 'Settling: the weave is loaded and every stick released under extra damping.'
-      : 'Settling: every stick is released under extra damping.';
+      ? 'Settling: the weave is loaded and every stick released under extra damping until it comes to rest.'
+      : 'Settling: every stick is released under extra damping until it comes to rest.';
     options.playbackChanged();
     render();
   }
@@ -344,8 +347,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
         const settler = new SceneSettler(
           next.scene.world,
           next.scene.sticks.map((s) => s.stick),
-          undefined,
-          next.scene.builderWeave,
+          { weave: next.scene.builderWeave },
         );
         const unbind = settler.bind(next.controller);
         attached = { ...next, settler, unbind };
@@ -382,9 +384,13 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       if (!attached) return;
       const { settler, controller } = attached;
       try {
-        if (settler.update()) {
-          controller.saveState();
-          status = 'Settled. Reset simulation returns to this settled state.';
+        const outcome = settler.update();
+        if (outcome) {
+          // Only a structure at rest is worth returning to; an unsettled one keeps running.
+          if (outcome.settled) controller.saveState();
+          const fastest = outcome.fastestStick;
+          const id = fastest === undefined ? undefined : attached.scene.sticks[fastest]?.name;
+          status = settleOutcomeMessage(outcome, id && stickLabel(id));
           options.playbackChanged();
           render();
         }
@@ -392,7 +398,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
         options.onError(error);
         return;
       }
-      if (settler.phase === 'settling') panel.showProgress(settler.progress);
+      if (settler.phase === 'settling') panel.showProgress(settler.elapsed);
       // Otherwise only a Reset changes the phase (it restores the saved or the initial state).
       if (settler.phase !== shownPhase) {
         status = RESET_MESSAGES[settler.phase];
@@ -407,8 +413,8 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       get phase() {
         return attached?.settler.phase ?? 'building';
       },
-      get settleProgress() {
-        return attached?.settler.progress ?? 0;
+      get settleSeconds() {
+        return attached?.settler.elapsed ?? 0;
       },
       get selectedId() {
         return selectedId;

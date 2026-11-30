@@ -119,6 +119,18 @@ describe('PhysicsWorld.step', () => {
     expect(substepDts).toHaveLength(2 * SUBSTEPS);
   });
 
+  it('calls after-step listeners once per frame, after the frame is counted', () => {
+    const world = createWorld();
+    const seen: number[] = [];
+    const stop = world.onAfterStep(() => seen.push(world.frameCount));
+    world.step();
+    world.step();
+    expect(seen).toEqual([1, 2]);
+    stop();
+    world.step();
+    expect(seen).toEqual([1, 2]);
+  });
+
   it('honours a custom substep count (large-scene fallback)', () => {
     const world = createWorld({ substeps: 8 });
     let count = 0;

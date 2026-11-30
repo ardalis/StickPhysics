@@ -135,7 +135,15 @@ export {
   type PressPointState,
   type PressSide,
 } from './press-points';
-export { SCENE_PRESETS, DEFAULT_PRESET, isScenePreset, type ScenePreset } from './scene-presets';
+export {
+  SCENE_PRESETS,
+  DEFAULT_PRESET,
+  WOVEN_PRESETS,
+  isScenePreset,
+  isWovenPreset,
+  type ScenePreset,
+  type WovenPreset,
+} from './scene-presets';
 export { basketWeaveDescription } from './woven-scenes';
 export { StickFriction, MAX_STICK_FRICTION, type FrictionStick } from './friction-control';
 export { pokeStick, type PokeResult } from './poke';

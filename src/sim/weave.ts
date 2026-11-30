@@ -295,11 +295,85 @@ export function wovenBombDesign(definition: StickDefinition): WeaveDesign {
  * Smaller and diagonal weaves do not hold: a four-stick weave in which every stick crosses the
  * other three, a five-stick pentagram and a six-stick hexagram all relax to straight sticks
  * stacked at a tilt, because with three or more directions tilted straight sticks can satisfy
- * the crossings (ADR 004).
+ * the crossings (ADR 004). No four-stick layout holds (#120). A diagonal bomb can hold if its bars
+ * each cross three sticks: {@link arrowheadDesign} (#121, ADR 004's amendment).
  */
 export const BASKET_WEAVE: WeaveDesign = Object.freeze(
   basketWeave('basket-3x3', 3, 3 * mapStickToSim(DEFAULT_STICK).segmentLength),
 );
+
+/**
+ * The Arrowhead's layout (#121), as fractions of the stick length L. Measured on the standard
+ * stick (L = 11.4 cm), where they are 4.1 cm and 3.2 cm; see `arrowheadDesign`.
+ */
+export const ARROWHEAD_LAYOUT = Object.freeze({
+  /** How far the apex (where the three fan sticks cross) is from each fan stick's centre. */
+  apex: 4.1 / 11.4,
+  /** How far the bottom bar is below the fan sticks' centres, measured along a fan stick. */
+  bottomBar: 3.2 / 11.4,
+});
+
+/**
+ * The Arrowhead bomb (#121) for `definition` sticks: three sticks fanned out from one apex, with
+ * the left-most and right-most bottom ends one stick length apart. The centre stick lies on top of
+ * the other two at the apex, and the left one over the right. Two bars are woven across the fan:
+ * one through the centre stick's midpoint (the `middle-bar`) and one near the fan's bottom
+ * (`bottom-bar`). The apex is at the origin and the fan points along +z, so the apex is at the top
+ * of the default view. Build it with `wovenBombSegmentCount` segments per stick.
+ *
+ * Every stick goes over-under-over (or the reverse) across its three crossings. The middle bar
+ * goes under the outer sticks and over the centre stick, and the bottom bar does the reverse.
+ * With straight sticks that order would put the centre stick at least one and a half thicknesses
+ * above the outer sticks' average height (from the apex and bottom bar) and two below it (at the
+ * middle bar) at once. Each bar crosses three sticks, so no small slide resolves that, which is
+ * why this bomb holds where four-stick layouts relax (#120, ADR 004). The other bar order
+ * relaxes to straight sticks.
+ *
+ * Measured with standard sticks (`arrowhead-bomb.test.ts` and the plan,
+ * `docs/plans/2026-11-30-issue-121-arrowhead-bomb.md`): it arms in about 3 s with about 222 mJ
+ * stored, at a peak stress of 0.88 of birch's modulus of rupture. Some load-bearing contact
+ * usually sits near its friction limit (0.74–1.0), most often at the apex, where the three sticks
+ * cross at 36°. The bar crossings cannot all land on segment centres at the fan's angles. It holds
+ * down to a gravity of 7 m/s² and comes apart at 5 m/s². Jumbo and mini sticks do not make a
+ * working Arrowhead.
+ */
+export function arrowheadDesign(definition: StickDefinition = DEFAULT_STICK): WeaveDesign {
+  const { length } = mapStickToSim(definition);
+  const half = length / 2;
+  const apex = ARROWHEAD_LAYOUT.apex * length;
+  const phi = Math.asin(half / (apex + half)); // the outer bottom ends one length apart
+  const cos = Math.cos(phi);
+  // A fan stick's +x end points at the apex; its centre is `apex` back down the fan.
+  const fan = (name: string, heading: number): WeaveStickSpec => ({
+    name,
+    center: { x: -apex * Math.cos(heading), z: apex * Math.sin(heading) },
+    heading,
+  });
+  const sticks: WeaveStickSpec[] = [
+    fan('left', Math.PI / 2 - phi),
+    fan('centre', Math.PI / 2),
+    fan('right', Math.PI / 2 + phi),
+    { name: 'middle-bar', center: { x: 0, z: apex }, heading: 0 },
+    {
+      name: 'bottom-bar',
+      center: { x: 0, z: (apex + ARROWHEAD_LAYOUT.bottomBar * length) * cos },
+      heading: 0,
+    },
+  ];
+  const [left, centre, right, middle, bottom] = [0, 1, 2, 3, 4];
+  const crossings: WeaveCrossingSpec[] = [
+    { a: left, b: centre, over: centre },
+    { a: centre, b: right, over: centre },
+    { a: left, b: right, over: left },
+    { a: left, b: middle, over: left },
+    { a: centre, b: middle, over: middle },
+    { a: right, b: middle, over: right },
+    { a: left, b: bottom, over: bottom },
+    { a: centre, b: bottom, over: centre },
+    { a: right, b: bottom, over: bottom },
+  ];
+  return { name: 'arrowhead', sticks, crossings, definition };
+}
 
 /**
  * Finds the crossings of `design` (sticks of `sizes`, in design order) and plans the bent

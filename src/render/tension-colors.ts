@@ -6,8 +6,10 @@
  * Without Three.js (Vitest tests it): colours are plain linear RGB triples, and the per-frame path
  * writes straight into the mesh's colour array with no allocations.
  */
-import type { PoseLike } from './stick-curve';
+import type { Quat } from '../sim/math';
+import { SEGMENT_POSE_STRIDE } from '../sim/pose-buffer';
 import { bendAngle } from '../sim/tension';
+import type { PoseLike } from './stick-curve';
 
 /** A linear-RGB colour, each channel 0–1. */
 export type Rgb = readonly [number, number, number];
@@ -64,6 +66,9 @@ export class TensionColorizer {
   private ratios = new Float64Array(0);
   private written = false;
   private readonly ringColors: Float32Array;
+  /** Reused rotations for {@link colorizeBuffer}'s bend angles. */
+  private readonly qa: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
+  private readonly qb: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
 
   constructor(
     private readonly ringS: ArrayLike<number>,
@@ -82,7 +87,7 @@ export class TensionColorizer {
     this.written = false;
   }
 
-  /** The joint stress ratios from the last {@link colorize}. */
+  /** The joint stress ratios from the last {@link colorize} or {@link colorizeBuffer}. */
   get jointRatios(): ArrayLike<number> {
     return this.ratios;
   }
@@ -94,18 +99,49 @@ export class TensionColorizer {
    */
   colorize(poses: readonly PoseLike[], colors: Float32Array): boolean {
     const joints = Math.max(0, poses.length - 1);
-    let changed = !this.written;
-    if (this.ratios.length !== joints) {
-      this.ratios = new Float64Array(joints);
-      changed = true;
-    }
+    let changed = this.prepare(joints);
     for (let j = 0; j < joints; j++) {
       const bend = bendAngle(poses[j]!.rotation, poses[j + 1]!.rotation);
       const ratio = Math.abs(bend) * this.perRadian;
       if (Math.abs(ratio - this.ratios[j]!) > COLOR_EPSILON) changed = true;
       this.ratios[j] = ratio;
     }
-    if (!changed) return false;
+    return changed && this.paint(colors);
+  }
+
+  /**
+   * {@link colorize} for `count` poses packed as `SegmentedStick.readSegmentPoses` writes them
+   * ({@link SEGMENT_POSE_STRIDE} numbers each), so the render loop needs no pose objects (#36).
+   */
+  colorizeBuffer(poses: ArrayLike<number>, count: number, colors: Float32Array): boolean {
+    if (poses.length < count * SEGMENT_POSE_STRIDE) {
+      throw new RangeError(
+        `TensionColorizer: ${count} poses need ${count * SEGMENT_POSE_STRIDE} numbers, got ${poses.length}.`,
+      );
+    }
+    const joints = Math.max(0, count - 1);
+    let changed = this.prepare(joints);
+    const stride = SEGMENT_POSE_STRIDE; // read once: the hot loop touches no imports
+    for (let j = 0; j < joints; j++) {
+      readRotation(poses, j * stride + 3, this.qa);
+      readRotation(poses, (j + 1) * stride + 3, this.qb);
+      const bend = bendAngle(this.qa, this.qb);
+      const ratio = Math.abs(bend) * this.perRadian;
+      if (Math.abs(ratio - this.ratios[j]!) > COLOR_EPSILON) changed = true;
+      this.ratios[j] = ratio;
+    }
+    return changed && this.paint(colors);
+  }
+
+  /** Sizes the ratio buffer for `joints`; true if the colours must be written regardless. */
+  private prepare(joints: number): boolean {
+    if (this.ratios.length === joints) return !this.written;
+    this.ratios = new Float64Array(joints);
+    return true;
+  }
+
+  /** Writes the colours for the current ratios into `colors`; returns true. */
+  private paint(colors: Float32Array): boolean {
     this.written = true;
     for (let r = 0; r < this.ringS.length; r++) {
       tensionColor(
@@ -123,4 +159,14 @@ export class TensionColorizer {
     }
     return true;
   }
+}
+
+type MutableQuat = { -readonly [K in keyof Quat]: Quat[K] };
+
+/** Copies the rotation at offset `o` of a packed pose buffer into `out`. */
+function readRotation(poses: ArrayLike<number>, o: number, out: MutableQuat): void {
+  out.x = poses[o]!;
+  out.y = poses[o + 1]!;
+  out.z = poses[o + 2]!;
+  out.w = poses[o + 3]!;
 }

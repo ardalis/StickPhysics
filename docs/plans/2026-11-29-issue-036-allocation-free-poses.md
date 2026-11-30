@@ -1,0 +1,75 @@
+# Issue #36: Allocation-free segment pose reads and cheaper bounds in the stick render loop
+
+Issue: [#36](https://github.com/ardalis/StickPhysics/issues/36) (part of #2, found while doing #31).
+
+## Problem
+
+After #31 the stick render loop (`syncViews` in `src/render/scene.ts`) still:
+
+1. calls `SegmentedStick.segmentPoses()` every frame per stick: a new array, N pose objects and a
+   `Vec3` + `Quat` per segment (≈ 4N + 1 objects, 37 for N = 9);
+2. calls `geometry.computeBoundingSphere()` every frame per stick, which walks all ~440 vertices
+   twice.
+
+## Design
+
+- **Pose buffer (sim, additive).** `SegmentedStick.readSegmentPoses(out: Float64Array): number`
+  writes 7 doubles per segment (`SEGMENT_POSE_STRIDE`: position x, y, z, then rotation x, y, z, w)
+  straight from Jolt's `GetPosition()` / `GetRotation()` and returns the segment count. Throws a
+  `RangeError` if `out` is too short. `segmentCount` getter. `segmentPoses()` is unchanged.
+  Float64 rather than Float32 so the buffer holds exactly what `segmentPoses()` returns whatever
+  Jolt's precision build.
+- **Renderer consumers.** `StickMeshDeformer.setPoseBuffer(poses, count)` and
+  `TensionColorizer.colorizeBuffer(poses, count, colors)` read that layout. The object-taking
+  `setPoses` / `colorize` pack into an internal buffer and delegate, so both paths share one
+  implementation.
+- **Bounds.** Every vertex is `frame.position + normal·oy + binormal·oz` with an orthonormal frame,
+  so it lies within `max √(oy² + oz²)` (the template's cross-section radius) of its ring's
+  centreline point. `StickMeshDeformer.boundingSphere(scale, out)` takes the bounding-box centre of
+  the ring positions computed by the last `deform()` and the largest distance to them, plus that
+  radius: a provably conservative sphere from ~55 ring points instead of ~440 vertices × 2, at most
+  one cross-section radius (≈ 0.5 cm) larger than three.js's.
+- **Scene.** `StickPoseSource` becomes `{ segmentCount; readSegmentPoses(out) }`; each stick view
+  allocates its pose buffer once and assigns a `THREE.Sphere` it updates in place.
+
+## Phases
+
+### 1. Sim pose buffer
+
+- [x] `SEGMENT_POSE_STRIDE`, `segmentCount`, `readSegmentPoses` in `src/sim/stick-body.ts` (additive)
+- [x] Tests (`src/sim/segment-pose-buffer.test.ts`, new file to avoid conflicts): exact equality with
+      `segmentPoses()` on a bent, moving stick; short buffer throws; removed stick throws; heap
+      growth per call below a bound that `segmentPoses()` exceeds (the harness proves it can see
+      the old path's allocation)
+
+### 2. Renderer
+
+- [x] `StickMeshDeformer.setPoseBuffer`, `boundingSphere`; `setPoses` delegates
+- [x] `TensionColorizer.colorizeBuffer`; `colorize` delegates
+- [x] `scene.ts`: read into the per-view buffer, update the sphere in place, drop
+      `computeBoundingSphere()`
+- [x] Tests: buffer path output identical to the object path (deformer and colorizer); bounding
+      sphere contains every vertex for all existing deformer cases and is within one
+      cross-section radius of the tight sphere; a full frame (Jolt read + deform + colour + bounds)
+      allocates below the bound, and the old frame (`segmentPoses()` + `computeBoundingSphere`)
+      exceeds it
+
+### 3. Bench
+
+- [x] `src/render/stick-frame.bench.ts`: the old and new per-stick frame for 1 and 50 real Jolt
+      sticks; record numbers in the PR
+
+### 4. Independent review
+
+- [x] Separate agent reviews the full diff (correctness, coverage, security, performance,
+      accessibility); address all significant findings
+
+### 5. Verification
+
+- [x] `npm run verify` and `npm run test:e2e` clean; merge `origin/main` before the PR
+
+## Assumptions
+
+- No e2e change: rendering output is identical, and e2e never asserts on pixels.
+- `geometry.boundingBox` stays null (nothing computes it), as before; `Mesh.raycast` skips the box
+  test when it is null.

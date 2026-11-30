@@ -1,5 +1,3 @@
-import { setFlagsFromString } from 'node:v8';
-import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import {
   IDENTITY_QUAT,
@@ -25,6 +23,7 @@ import {
   type PoseLike,
   type StickMeshShape,
 } from './stick-curve';
+import { heapGrowthPerCall } from './testing/heap';
 
 // The standard stick in cm: 11.4 × 1.0 × 0.2, round ends of radius w/2, N = 9.
 const N = 9;
@@ -231,11 +230,6 @@ describe('stick mesh', () => {
 });
 
 /** Runs a full GC (the documented `--expose-gc` trick for a process started without it). */
-function collectGarbage(): void {
-  setFlagsFromString('--expose-gc');
-  (runInNewContext('gc') as () => void)();
-}
-
 describe('StickMeshDeformer (allocation-free path, #31)', () => {
   const template = buildStickMeshTemplate(SHAPE);
   const buffers = () => ({
@@ -366,26 +360,15 @@ describe('StickMeshDeformer (allocation-free path, #31)', () => {
     const deformer = new StickMeshDeformer(template, l);
     const out = buffers();
     const frames = [messyPoses(11), messyPoses(12)];
-    const run = (count: number) => {
-      for (let i = 0; i < count; i++) {
-        deformer.setPoses(frames[i % 2]!);
-        deformer.deform(0.01, out.positions, out.normals);
-      }
+    let call = 0;
+    const run = () => {
+      deformer.setPoses(frames[call++ % 2]!);
+      deformer.deform(0.01, out.positions, out.normals);
     };
-    run(5000); // let the JIT optimize the hot path (interpreted code boxes doubles)
-    // A full GC first empties the young generation, so a near-zero allocation rate cannot be
-    // hidden by a collection inside the measured window. A collection that still lands in a
-    // window makes its growth negative (unusable), so take the smallest usable of a few windows.
-    const CALLS = 2000;
-    const growth: number[] = [];
-    for (let attempt = 0; attempt < 3; attempt++) {
-      collectGarbage();
-      const before = process.memoryUsage().heapUsed;
-      run(CALLS);
-      growth.push((process.memoryUsage().heapUsed - before) / CALLS);
-    }
-    const usable = growth.filter((bytes) => bytes >= 0);
-    expect(usable.length).toBeGreaterThan(0);
-    expect(Math.min(...usable)).toBeLessThan(100); // bytes per call
+    for (let i = 0; i < 5000; i++) run(); // let the JIT optimize (interpreted code boxes doubles)
+    // Smallest usable heap growth of a few windows, each right after a full GC (see the helper).
+    const bytes = heapGrowthPerCall(run, 2000);
+    expect(Number.isNaN(bytes)).toBe(false);
+    expect(bytes).toBeLessThan(100); // bytes per call
   });
 });

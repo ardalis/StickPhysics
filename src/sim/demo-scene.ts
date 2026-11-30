@@ -1,5 +1,7 @@
 /**
- * The app's starting scene: a ground slab, gravity, and one flexible stick dropped onto it.
+ * The app's scenes: a ground slab, gravity, and one flexible stick, either dropped onto the
+ * ground (`'drop'`, the default) or held bent between three press points
+ * (`'three-point-bend'`, #10).
  *
  * Headless: Vitest builds the same scene the browser shows. Inputs from the UI arrive in SI
  * (m/s²) and are converted here with `units.ts`.
@@ -12,9 +14,16 @@ import {
   type SurfaceId,
 } from './ground';
 import { vec3, type Quat, type Vec3 } from './math';
+import { PressPoints, type PressPointSpec } from './press-points';
+import { DEFAULT_PRESET, isScenePreset, type ScenePreset } from './scene-presets';
 import { createStick, type SegmentedStick } from './stick-body';
-import { DEFAULT_STICK, stickDefinitionToSI, type StickDefinition } from './stick-definition';
-import { STANDARD_GRAVITY_SI, accelerationFromSim, accelerationToSim } from './units';
+import {
+  DEFAULT_STICK,
+  mmToMetres,
+  stickDefinitionToSI,
+  type StickDefinition,
+} from './stick-definition';
+import { STANDARD_GRAVITY_SI, accelerationFromSim, accelerationToSim, lengthToSim } from './units';
 import { PhysicsWorld, type SimBody, type WorldOptions } from './world';
 
 /**
@@ -31,13 +40,64 @@ export const DEMO_STICK = Object.freeze({
   rotation: Object.freeze(normalizedQuat(0.02, 0, 0.05, 1)),
 });
 
+/**
+ * The three-point-bend preset (#10, story #2) for the standard stick: two supports below the
+ * stick 5 cm either side of its centre (span 100 mm, as in ADR 001's spike and #9's beam test)
+ * and one press above at mid-span that ramps 5 mm down. That stores ≈ 45 mJ (24·EI·δ²/L³ = 48 mJ
+ * for the beam) at a peak bending stress of ≈ 72 MPa, under birch's 100 MPa modulus of rupture.
+ *
+ * The stick is held 10 cm above the ground. Lower, a released end hits the ground within a few
+ * milliseconds and jams the stick against the remaining supports instead of flipping it.
+ *
+ * Other sticks (#24) get the same layout scaled to them by {@link threePointBendFor}.
+ */
+export const THREE_POINT_BEND = Object.freeze({
+  /** Height of the straight stick's centre above the ground, cm. */
+  height: 10,
+  pressPoints: Object.freeze([
+    { name: 'Left support', x: -5, side: 'below', depth: 0 },
+    { name: 'Right support', x: 5, side: 'below', depth: 0 },
+    { name: 'Centre press', x: 0, side: 'above', depth: 0.5 },
+  ] as const satisfies readonly PressPointSpec[]),
+});
+
+/** Support span as a fraction of the stick's length (100 mm of the standard 114 mm). */
+const BEND_SPAN_FRACTION = 100 / 114;
+/**
+ * Peak bending strain of the bend, ε = 6·δ·t/span² (Euler–Bernoulli, centre load): 0.6% for the
+ * standard stick's 5 mm press, i.e. 72 MPa at E = 12 GPa.
+ */
+const BEND_PEAK_STRAIN = 0.006;
+
+/**
+ * {@link THREE_POINT_BEND}'s press points for `def`: supports at the same fraction of its length,
+ * and a press deep enough for the same peak strain, δ = ε·span²/(6·t). So a mini stick is bent
+ * as hard (relative to its strength) as the standard one, and the standard stick gets exactly
+ * {@link THREE_POINT_BEND}'s values.
+ */
+export function threePointBendFor(def: StickDefinition): readonly PressPointSpec[] {
+  const span = lengthToSim(mmToMetres(def.lengthMm)) * BEND_SPAN_FRACTION;
+  const thickness = lengthToSim(mmToMetres(def.thicknessMm));
+  const depth = (BEND_PEAK_STRAIN * span * span) / (6 * thickness);
+  // Rounded to 0.1 µm, so the standard stick's layout is exactly the documented one.
+  const round = (cm: number) => Math.round(cm * 1e5) / 1e5;
+  const [left, right, centre] = THREE_POINT_BEND.pressPoints;
+  return [
+    { ...left, x: round(-span / 2) },
+    { ...right, x: round(span / 2) },
+    { ...centre, depth: round(depth) },
+  ];
+}
+
 export interface DemoSceneOptions {
   /** Gravity magnitude, m/s², pointing down -y. Default 9.81. */
   readonly gravitySI?: number;
   readonly surface?: SurfaceId;
+  /** Which scene to build. Default `'drop'`. */
+  readonly preset?: ScenePreset;
   /**
-   * The demo stick's definition (#24: the stick panel's preset or custom stick). Default
-   * {@link DEMO_STICK}'s, the standard preset. Throws a `RangeError` if it is invalid.
+   * The demo stick's definition (#24: the stick panel's preset or custom stick), in either scene.
+   * Default {@link DEMO_STICK}'s, the standard preset. Throws a `RangeError` if it is invalid.
    */
   readonly stick?: StickDefinition;
   /** Passed to {@link PhysicsWorld} (gravity is set from {@link gravitySI}). */
@@ -68,8 +128,11 @@ export class DemoScene {
   /** Every dynamic body: here, the stick's segments (`stick/segment-0` … from the −x end). */
   readonly bodies: readonly SceneBody[];
   readonly sticks: readonly SceneStick[];
+  readonly preset: ScenePreset;
   /** The definition the demo stick was built from. */
   readonly stickDefinition: StickDefinition;
+  /** The press points holding the stick (three-point bend only). */
+  readonly pressPoints: PressPoints | undefined;
   private currentSurface: SurfaceId;
   /** The stick's Jolt coefficient (its static μ, as `mapStickToSim` maps it). */
   private readonly stickFriction: number;
@@ -91,11 +154,24 @@ export class DemoScene {
       this.currentSurface = options.surface ?? DEFAULT_SURFACE;
       this.applySurface();
 
-      const spawnPosition = vec3(0, DEMO_STICK.dropHeight, 0);
+      this.preset = options.preset ?? DEFAULT_PRESET;
+      if (!isScenePreset(this.preset)) throw new RangeError(`Unknown preset: ${this.preset}`);
+      const bend = this.preset === 'three-point-bend';
+      const spawnPosition = vec3(0, bend ? THREE_POINT_BEND.height : DEMO_STICK.dropHeight, 0);
+      // The bend starts straight and level; the drop is tilted so it does not land flat.
+      const rotation = bend ? undefined : DEMO_STICK.rotation;
       const stick = createStick(this.world, this.stickDefinition, {
         position: spawnPosition,
-        rotation: DEMO_STICK.rotation,
+        ...(rotation && { rotation }),
       });
+      this.pressPoints = bend
+        ? new PressPoints(
+            this.world,
+            stick,
+            { position: spawnPosition },
+            threePointBendFor(this.stickDefinition),
+          )
+        : undefined;
       this.sticks = [{ name: DEMO_STICK.name, stick, spawnPosition }];
       this.bodies = stick.segments.map((body, i) => ({
         name: `${DEMO_STICK.name}/segment-${i}`,
@@ -130,6 +206,8 @@ export class DemoScene {
   }
 
   dispose(): void {
+    // Press points first: they free their own Jolt temporaries (the world frees the bodies).
+    this.pressPoints?.dispose();
     this.world.dispose();
   }
 

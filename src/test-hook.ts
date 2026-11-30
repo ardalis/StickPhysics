@@ -3,6 +3,8 @@
 // Values are plain data in sim units (cm, kg, s) unless the name says otherwise.
 import type { Vec3 } from './sim/math';
 import type { SurfaceId } from './sim/ground';
+import type { PressSide } from './sim/press-points';
+import type { ScenePreset } from './sim/scene-presets';
 import type { StickDefinition } from './sim/stick-definition';
 
 export type PhysicsStatus = 'loading' | 'ready' | 'error';
@@ -14,6 +16,18 @@ export interface BodySnapshot {
   readonly angularVelocity: Vec3;
   readonly spawnPosition: Vec3;
   readonly halfExtents: Vec3;
+}
+
+export interface PressPointSnapshot {
+  readonly name: string;
+  /** 1-based; its number key removes it. */
+  readonly index: number;
+  readonly side: PressSide;
+  readonly position: Vec3;
+  /** Estimated contact force, N. */
+  readonly forceN: number;
+  readonly touching: boolean;
+  readonly removed: boolean;
 }
 
 /** Live view of the running simulation; every property is read when accessed. */
@@ -40,6 +54,11 @@ export interface SimTestHook {
   /** The demo stick's definition (real-world units, as the stick panel applied it). */
   readonly stick: StickDefinition & { readonly segmentCount: number };
   readonly bodies: readonly BodySnapshot[];
+  readonly preset: ScenePreset;
+  /** Empty unless the scene has press points (three-point bend). */
+  readonly pressPoints: readonly PressPointSnapshot[];
+  /** True once every remaining press point has ramped in (always true without press points). */
+  readonly pressRampComplete: boolean;
 }
 
 export interface CameraTestHook {

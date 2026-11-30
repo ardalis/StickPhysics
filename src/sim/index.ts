@@ -65,6 +65,8 @@ export {
 export {
   DemoScene,
   DEMO_STICK,
+  THREE_POINT_BEND,
+  threePointBendFor,
   type DemoSceneOptions,
   type SceneBody,
   type SceneStick,
@@ -77,3 +79,15 @@ export {
   type SegmentPose,
   type StickPlacement,
 } from './stick-body';
+export {
+  PressPoints,
+  estimatePressForces,
+  rampFraction,
+  PRESS_POINT_RADIUS,
+  PRESS_POINT_HALF_LENGTH,
+  DEFAULT_PRESS_RAMP_TIME,
+  type PressPointSpec,
+  type PressPointState,
+  type PressSide,
+} from './press-points';
+export { SCENE_PRESETS, DEFAULT_PRESET, isScenePreset, type ScenePreset } from './scene-presets';

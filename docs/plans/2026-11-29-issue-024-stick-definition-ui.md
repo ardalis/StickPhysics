@@ -115,3 +115,24 @@ covered; security fine (all text via `textContent`).
   definition fail to build from the UI); its logic is small and reviewed.
 - **Fixed — nits.** Pending check compares numbers; the Custom option is also `disabled` (Safari
   ignores `hidden` on options). Per-keystroke cost judged fine by the reviewer.
+
+## Merge with #10, #21 and #31
+
+`main` gained scene presets and press points (#10), per-stick segment tuning (#21) and the
+allocation-free mesh deformer (#31) while this was open. Resolved as:
+
+- **One rebuild path:** `loadScene(preset, stick)` in `main.ts` (from #10) takes both the scene
+  preset and the stick definition, and still builds the new world and controller before
+  disposing the old ones. It returns an error message for the stick panel. Picking a scene keeps
+  the applied stick; applying a stick keeps the scene.
+- **`DemoScene`** takes both `preset` and `stick`; the stick's friction stays per instance.
+- **The three-point bend uses the chosen stick.** `threePointBendFor(def)` scales #10's layout
+  to it: supports at the same fraction of the length (100/114), and a press depth for the same
+  peak strain, δ = 0.006·span²/(6·t). The standard stick gets exactly `THREE_POINT_BEND`. The
+  fixed ±5 cm supports would not fit a 65 mm mini stick. Tests: the layout, and jumbo and mini
+  held bent by their press depth at rest.
+- **Views:** took #10's `clearViews()` and dropped this branch's `StickViewHandle`. New views
+  are added after the new scene is swapped in; if drawing fails, the half-built views are cleared
+  and the simulation keeps running.
+- **Layout:** #10's scene settings (scene select, press points) sit in the `.panel-stack` with
+  the stick panel. Checked at 1280×800 and 390×844 with the bend scene.

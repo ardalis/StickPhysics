@@ -70,6 +70,22 @@ test('selecting each preset rebuilds the stick with it', async ({ page }) => {
   }
 });
 
+test('the scene preset and the stick choice each survive the rebuild of the other', async ({
+  page,
+}) => {
+  const hook = () =>
+    page.evaluate(() => {
+      const s = window.__stickPhysics!.sim!;
+      return { preset: s.preset, stick: s.stick.name, pressPoints: s.pressPoints.length };
+    });
+  await page.getByRole('combobox', { name: 'Preset' }).selectOption('mini');
+  await expect.poll(async () => (await hook()).stick).toBe('Mini');
+  await page.getByRole('combobox', { name: 'Scene' }).selectOption('three-point-bend');
+  await expect.poll(hook).toEqual({ preset: 'three-point-bend', stick: 'Mini', pressPoints: 3 });
+  await page.getByRole('combobox', { name: 'Preset' }).selectOption('jumbo');
+  await expect.poll(hook).toEqual({ preset: 'three-point-bend', stick: 'Jumbo', pressPoints: 3 });
+});
+
 test('an edited value applies as a custom stick; an invalid one shows an error', async ({
   page,
 }) => {

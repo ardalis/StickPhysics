@@ -3,13 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Quat, Vec3 } from '../sim/math';
 import type { StickSimParameters } from '../sim/stick-mapping';
 import { lengthFromSim } from '../sim/units';
-import {
-  StickCurve,
-  buildStickMeshTemplate,
-  deformStickMesh,
-  type PoseLike,
-  type StickMeshTemplate,
-} from './stick-curve';
+import { StickMeshDeformer, buildStickMeshTemplate, type PoseLike } from './stick-curve';
 
 /**
  * The Three.js scene: ground, lights with shadows, an orbit camera, and meshes that mirror
@@ -32,16 +26,31 @@ export interface StickPoseSource {
   segmentPoses(): readonly PoseLike[];
 }
 
+/** What a press point view reads every frame (a `PressPointState` fits). Sim units. */
+export interface PressPointViewState {
+  /** Capsule centre, cm. */
+  readonly position: Vec3;
+  /** Capsule orientation (its axis is local y). */
+  readonly rotation: Quat;
+  /** Unit direction of the force on the stick. */
+  readonly direction: Vec3;
+  readonly forceN: number;
+  readonly touching: boolean;
+  readonly removed: boolean;
+}
+
+/** Size of a press point view, sim units (cm). */
+export interface PressPointViewShape {
+  readonly radius: number;
+  /** Half length of the capsule's straight part. */
+  readonly halfLength: number;
+}
+
 /** The parts of the stick mapping (#8) a stick mesh needs. */
 export type StickViewParameters = Pick<
   StickSimParameters,
   'length' | 'segmentLength' | 'segmentHalfExtents' | 'endRadius'
 >;
-
-export interface StickViewHandle {
-  /** Removes the mesh from the scene and disposes it. Safe to call more than once. */
-  remove(): void;
-}
 
 export interface SceneHandle {
   /** Adds a box mesh that follows `source` on every {@link render}. Sizes are sim units (cm). */
@@ -49,14 +58,25 @@ export interface SceneHandle {
   /**
    * Adds a smooth, rounded-end stick mesh that bends with `source`'s segments on every
    * {@link render} (no segment seams). Sizes are sim units (cm), from `mapStickToSim`.
-   * Returns a handle that removes the mesh and frees its GPU resources (e.g. when the stick is
-   * rebuilt with a new definition, #24).
    */
   addStickView(
     source: StickPoseSource,
     params: StickViewParameters,
     color?: THREE.ColorRepresentation,
-  ): StickViewHandle;
+  ): void;
+  /**
+   * Adds a press point (#10): a capsule and an arrow showing the force's direction, with a
+   * length proportional to its size. `read()` is called on every {@link render}; once it says
+   * `removed`, the view hides. `onPick` runs when the user clicks the press point (a click,
+   * not the end of a camera drag).
+   */
+  addPressPointView(
+    read: () => PressPointViewState,
+    shape: PressPointViewShape,
+    onPick: () => void,
+  ): void;
+  /** Removes every body, stick and press point view (e.g. before rebuilding the scene). */
+  clearViews(): void;
   /** Sets the ground's colour (e.g. per surface preset). */
   setGroundColor(color: THREE.ColorRepresentation): void;
   /** Returns the camera to its starting position and target. */
@@ -81,6 +101,19 @@ const CAMERA_TARGET = new THREE.Vector3(0, 0.01, 0);
 const KEY_ZOOM_STEP = 1.15;
 
 export const STICK_COLOR = 0xd8b27c; // birch
+const PRESS_POINT_COLOR = 0x3f6fb5;
+/** Arrow colour while the press point touches the stick, and while it does not. */
+const ARROW_COLOR_LOADED = 0xc0392b;
+const ARROW_COLOR_IDLE = 0x8a8a8a;
+/** Arrow length per newton, m (about 4 cm for the three-point bend's 19 N press). */
+const ARROW_METRES_PER_NEWTON = 0.002;
+/** Shortest arrow, m, so an unloaded press point still shows its direction. */
+const ARROW_MIN_LENGTH = 0.008;
+const ARROW_MAX_LENGTH = 0.12;
+/** Press points are small (3 mm radius); clicks within this radius of the axis hit them, cm. */
+const PRESS_POINT_PICK_RADIUS = 1;
+/** A pointer that moved more than this between down and up was a camera drag, px. */
+const CLICK_SLOP_PX = 5;
 
 export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -151,9 +184,16 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   const views: { source: PoseSource; mesh: THREE.Mesh }[] = [];
   const stickViews: {
     source: StickPoseSource;
-    segmentLength: number;
-    template: StickMeshTemplate;
+    deformer: StickMeshDeformer;
     geometry: THREE.BufferGeometry;
+  }[] = [];
+  const pressViews: {
+    read: () => PressPointViewState;
+    radius: number;
+    group: THREE.Group;
+    arrow: THREE.ArrowHelper;
+    hit: THREE.Mesh;
+    onPick: () => void;
   }[] = [];
   const disposables: { dispose(): void }[] = [
     groundMaterial,
@@ -161,6 +201,17 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     grid.geometry,
     grid.material as THREE.Material,
   ];
+  /** Per-view meshes and GPU resources, freed by `clearViews()`. */
+  let viewObjects: THREE.Object3D[] = [];
+  let viewDisposables: { dispose(): void }[] = [];
+  const pressMaterial = new THREE.MeshStandardMaterial({
+    color: PRESS_POINT_COLOR,
+    roughness: 0.5,
+  });
+  // Invisible but still raycast: a larger pick target around each small press point.
+  const hitMaterial = new THREE.MeshBasicMaterial({ visible: false });
+  disposables.push(pressMaterial, hitMaterial);
+  const arrowDirection = new THREE.Vector3();
 
   const syncViews = () => {
     for (const { source, mesh } of views) {
@@ -169,22 +220,76 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       mesh.position.set(simToRender(p.x), simToRender(p.y), simToRender(p.z));
       mesh.quaternion.set(q.x, q.y, q.z, q.w);
     }
-    for (const { source, segmentLength, template, geometry } of stickViews) {
+    // Deformed in place, straight into the attribute arrays, with no per-frame objects (#31).
+    for (const { source, deformer, geometry } of stickViews) {
       const position = geometry.getAttribute('position') as THREE.BufferAttribute;
       const normal = geometry.getAttribute('normal') as THREE.BufferAttribute;
-      const curve = new StickCurve(source.segmentPoses(), segmentLength);
-      deformStickMesh(
-        template,
-        curve,
-        simToRender(1),
-        position.array as Float32Array,
-        normal.array as Float32Array,
-      );
+      deformer.setPoses(source.segmentPoses());
+      deformer.deform(simToRender(1), position.array as Float32Array, normal.array as Float32Array);
       position.needsUpdate = true;
       normal.needsUpdate = true;
       geometry.computeBoundingSphere();
     }
+    for (const { read, radius, group, arrow } of pressViews) {
+      const state = read();
+      group.visible = !state.removed;
+      arrow.visible = !state.removed;
+      if (state.removed) continue;
+      const p = state.position;
+      const q = state.rotation;
+      group.position.set(simToRender(p.x), simToRender(p.y), simToRender(p.z));
+      group.quaternion.set(q.x, q.y, q.z, q.w);
+      // The arrow points along the force and ends at the far side of the capsule, so it reads
+      // as pushing the press point into the stick.
+      const length = Math.min(
+        ARROW_MAX_LENGTH,
+        Math.max(ARROW_MIN_LENGTH, state.forceN * ARROW_METRES_PER_NEWTON),
+      );
+      const d = state.direction;
+      arrowDirection.set(d.x, d.y, d.z).normalize();
+      arrow.position
+        .copy(group.position)
+        .addScaledVector(arrowDirection, -(simToRender(radius) + length + 0.001));
+      arrow.setDirection(arrowDirection);
+      arrow.setLength(length, Math.min(0.01, length * 0.4), Math.min(0.006, length * 0.3));
+      arrow.setColor(state.touching ? ARROW_COLOR_LOADED : ARROW_COLOR_IDLE);
+    }
   };
+
+  // Click picking for press points. OrbitControls also listens for pointer events; a click is a
+  // press and release without (much) movement, so camera drags never remove a press point.
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  let downAt: { x: number; y: number } | undefined;
+  const pickAt = (event: PointerEvent) => {
+    if (pressViews.length === 0) return undefined;
+    const rect = canvas.getBoundingClientRect();
+    pointer.set(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    raycaster.setFromCamera(pointer, camera);
+    const targets = pressViews.filter((v) => v.group.visible).map((v) => v.hit);
+    const hit = raycaster.intersectObjects(targets, false)[0];
+    return hit && pressViews.find((v) => v.hit === hit.object);
+  };
+  const onPointerDown = (event: PointerEvent) => {
+    downAt = event.button === 0 ? { x: event.clientX, y: event.clientY } : undefined;
+  };
+  const onPointerUp = (event: PointerEvent) => {
+    const start = downAt;
+    downAt = undefined;
+    if (!start || event.button !== 0) return;
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > CLICK_SLOP_PX) return;
+    pickAt(event)?.onPick();
+  };
+  const onPointerMove = (event: PointerEvent) => {
+    if (event.buttons !== 0 || event.pointerType === 'touch') return;
+    canvas.style.cursor = pickAt(event) ? 'pointer' : '';
+  };
+  canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointerup', onPointerUp);
+  canvas.addEventListener('pointermove', onPointerMove);
 
   const render = () => {
     syncViews();
@@ -217,7 +322,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       mesh.receiveShadow = true;
       scene.add(mesh);
       views.push({ source, mesh });
-      disposables.push(geometry, material);
+      viewObjects.push(mesh);
+      viewDisposables.push(geometry, material);
     },
     addStickView(source, params, color = STICK_COLOR) {
       const template = buildStickMeshTemplate({
@@ -240,22 +346,60 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       scene.add(mesh);
-      const view = { source, segmentLength: params.segmentLength, template, geometry };
-      stickViews.push(view);
-      disposables.push(geometry, material);
+      const deformer = new StickMeshDeformer(template, params.segmentLength);
+      stickViews.push({ source, deformer, geometry });
+      viewObjects.push(mesh);
+      viewDisposables.push(geometry, material);
       syncViews(); // valid geometry (and bounds) before the first frame
-      return {
-        remove() {
-          const index = stickViews.indexOf(view);
-          if (index < 0) return;
-          stickViews.splice(index, 1);
-          scene.remove(mesh);
-          for (const d of [geometry, material]) {
-            disposables.splice(disposables.indexOf(d), 1);
-            d.dispose();
-          }
-        },
-      };
+    },
+    addPressPointView(read, shape, onPick) {
+      const group = new THREE.Group();
+      // Capsule axis is local y, like the sim's CapsuleShape.
+      const geometry = new THREE.CapsuleGeometry(
+        simToRender(shape.radius),
+        simToRender(2 * shape.halfLength),
+        6,
+        16,
+      );
+      const mesh = new THREE.Mesh(geometry, pressMaterial);
+      mesh.castShadow = true;
+      group.add(mesh);
+      const hitGeometry = new THREE.CapsuleGeometry(
+        simToRender(PRESS_POINT_PICK_RADIUS),
+        simToRender(2 * shape.halfLength),
+        2,
+        8,
+      );
+      const hit = new THREE.Mesh(hitGeometry, hitMaterial);
+      group.add(hit);
+      const arrow = new THREE.ArrowHelper(
+        new THREE.Vector3(0, -1, 0),
+        new THREE.Vector3(),
+        ARROW_MIN_LENGTH,
+        ARROW_COLOR_IDLE,
+      );
+      scene.add(group, arrow);
+      pressViews.push({ read, radius: shape.radius, group, arrow, hit, onPick });
+      viewObjects.push(group, arrow);
+      // Only the arrow's materials: ArrowHelper.dispose() would also free the line and cone
+      // geometry that three.js shares between all arrows.
+      viewDisposables.push(
+        geometry,
+        hitGeometry,
+        arrow.line.material as THREE.Material,
+        arrow.cone.material as THREE.Material,
+      );
+      syncViews();
+    },
+    clearViews() {
+      for (const object of viewObjects) scene.remove(object);
+      for (const d of viewDisposables) d.dispose();
+      viewObjects = [];
+      viewDisposables = [];
+      views.length = 0;
+      stickViews.length = 0;
+      pressViews.length = 0;
+      canvas.style.cursor = '';
     },
     setGroundColor(color) {
       groundMaterial.color.set(color);
@@ -277,8 +421,11 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     dispose() {
       observer.disconnect();
       canvas.removeEventListener('keydown', onZoomKey);
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointermove', onPointerMove);
       controls.dispose();
-      for (const d of disposables) d.dispose();
+      for (const d of [...viewDisposables, ...disposables]) d.dispose();
       renderer.dispose();
     },
   };

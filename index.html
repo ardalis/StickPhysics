@@ -22,6 +22,24 @@
       <div class="panel-stack">
         <section class="panel" aria-label="Scene settings">
           <label>
+            Scene
+            <select id="scene-preset" disabled></select>
+          </label>
+          <section
+            id="press-points"
+            class="press-points"
+            aria-labelledby="press-points-heading"
+            hidden
+          >
+            <h2 id="press-points-heading">Press points</h2>
+            <ul id="press-point-list"></ul>
+            <p class="hint">
+              Remove one to release the stick: click it in the view, press its number key, or use
+              its Remove button. Reset simulation bends it again; Save state first to return to the
+              held bend directly.
+            </p>
+          </section>
+          <label>
             Surface
             <select id="surface" disabled></select>
           </label>
@@ -126,7 +144,7 @@
         </label>
         <p id="shortcut-help" class="hint">
           Space or K play/pause, . step, S save state, R reset, [ and ] slower/faster, D debug
-          overlay.
+          overlay, 1–9 remove a press point.
         </p>
         <p id="sim-announcer" class="visually-hidden" role="status"></p>
       </section>

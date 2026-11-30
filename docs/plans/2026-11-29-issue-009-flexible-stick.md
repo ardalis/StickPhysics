@@ -47,6 +47,8 @@ mapping (`mapStickToSim`), the #19 world seams (`applyBodyDefaults`, `addBodyFro
         measured relative to the support line; residual KE ≤ 1e-8 of the load work
   - [x] cantilever: tip deflection within 10% of F·L³/(3·EI)
   - [x] free stick dropped on the ground settles (KE → ~0) and has no jitter or creep for 5 s
+  - [x] (from review) on an incline at 0.9·tan⁻¹ μ it holds with < 1 µm drift in 5 s; at 1.1× it
+        slides, so the hold test can fail
 
 ## Phase 3 — Demo scene and rendering
 
@@ -63,17 +65,41 @@ mapping (`mapStickToSim`), the #19 world seams (`applyBodyDefaults`, `addBodyFro
 
 ## Phase 4 — Independent review
 
-- [ ] Separate agent (fresh context) reviews the full diff against #9: correctness, missed
+- [x] Separate agent (fresh context) reviews the full diff against #9: correctness, missed
       requirements, test gaps, regressions, security, performance, accessibility
-- [ ] Address all significant findings (record skipped ones below)
+- [x] Address all significant findings (record skipped ones below)
 
 ## Phase 5 — Verification and PR
 
-- [ ] `npm run verify` clean
-- [ ] `npm run test:e2e` clean
-- [ ] Comment on later issues whose scope this changes; file new issues for out-of-scope work
-- [ ] Push, open PR with `Closes #9`
+- [x] `npm run verify` clean
+- [x] `npm run test:e2e` clean
+- [x] Comment on later issues whose scope this changes; file new issues for out-of-scope work
+- [x] Push, open PR with `Closes #9`
 
 ## Review findings
 
-(filled in after review)
+Independent review (fresh-context agent): no high-severity issues. Dispositions:
+
+| #   | Finding                                                                  | Disposition                                                                                   |
+| --- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| 1   | Plan file had CRLF in the working copy, so `format:check` failed locally | Fixed (LF); verify clean                                                                      |
+| 2   | Flat-ground "no creep" test cannot fail if friction is broken            | Fixed: incline hold (< 1 µm in 5 s) and 1.1× slide tests for the segmented stick              |
+| 3   | A created-but-rejected constraint would leak                             | Fixed: `addConstraint` destroys it on rejection; `createStick` frees a hinge that fails setup |
+| 4   | Per-frame allocations in the mesh deformation                            | Deferred to new issue #31 (sub-issue of #2); fine for the one-stick demo                      |
+| 5   | Doc drift (plan's KE ratio, test-time comment)                           | Fixed                                                                                         |
+| 6   | `MAX_CHAIN_LINKS` only matched `MAX_SEGMENT_COUNT` by comment            | Fixed: `createStick` throws above it; a test asserts it covers `MAX_SEGMENT_COUNT`            |
+| 7   | `removeBody` scans every constraint                                      | Kept: O(bodies × constraints) only matters for big teardowns; revisit with #17                |
+| 8   | Zero-area triangles at the tips                                          | Fixed: skipped at template build; the mesh test now requires every triangle to have area      |
+
+## Measured results (standard stick, N = 9, × 10 bend inertia, 3840 Hz)
+
+- Three-point bend (span 100 mm, 10 N): −1.4% vs. F·L³/(48·EI); residual KE ≈ 5e-11 of the load work
+- Cantilever (clamp at segment 0's centre, lever (N − 1)·ℓ): −0.4% vs. F·L³/(3·EI)
+- Dropped stick, ζ = 0.05: 0 µm drift over 5 s. With ζ = 0.5 there is no creep but ≈ 4 µm bounded
+  jitter on the ground (reported on #13); the demo uses the definition's ζ = 0.05.
+
+## Follow-ups
+
+- #31: allocation-free or GPU stick mesh deformation (comment on #17)
+- Comments on #10 (fixtures, release-energy check), #13 (settling jitter, energy accessors), #21
+  (validation reusable per preset)

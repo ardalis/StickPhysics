@@ -164,3 +164,55 @@ describe('segmented stick: rest stability (standard stick)', () => {
     expect(maxSpeed).toBeLessThan(1e-3); // cm/s
   });
 });
+
+describe('segmented stick: no creep on an incline (standard stick)', () => {
+  // ADR 001 measured 0.000 mm of creep over 5 s for N = 9 on an incline below tan θ = μ. The
+  // rigid-box version of this check is incline.test.ts (#25); this one runs the bending stick,
+  // whose hinges could let segments inch down the slope one at a time. Wood floor: the stick's
+  // own μ = 0.4 on both bodies, so the pair is 0.4 under any combine rule.
+  const mu = SURFACES['wood-floor'].stickPairFriction;
+
+  function onIncline(angle: number) {
+    const world = createWorld();
+    const slabHalf = vec3(100, 1, 20);
+    const rotation = quatFromAxisAngle(vec3(0, 0, 1), angle);
+    const normal = vec3(-Math.sin(angle), Math.cos(angle), 0);
+    world.addBox({
+      halfExtents: slabHalf,
+      position: vec3(0, 0, 0),
+      rotation,
+      motion: 'static',
+      friction: groundFrictionFor(mu, DEFAULT_STICK.staticFriction),
+    });
+    const lift = slabHalf.y + lengthToSim(DEFAULT_STICK.thicknessMm / 1000 / 2);
+    const stick = createStick(world, DEFAULT_STICK, {
+      position: vec3(normal.x * lift, normal.y * lift, 0),
+      rotation, // long axis down the slope
+    });
+    return { world, stick };
+  }
+
+  it('holds below tan θ = μ: under 1 µm of drift in 5 s', SLOW_TEST, () => {
+    const { world, stick } = onIncline(Math.atan(0.9 * mu));
+    stepFor(world, 0.5); // let first contact settle
+    const settled = stick.segmentPoses();
+
+    let maxDrift = 0;
+    const frames = Math.round(5 / world.frameDt);
+    for (let i = 0; i < frames; i++) {
+      world.step();
+      maxDrift = Math.max(maxDrift, maxDisplacement(stick.segmentPoses(), settled));
+    }
+
+    expect(maxDrift).toBeLessThan(1e-4); // cm
+  });
+
+  it('slides above tan θ = μ (so the hold test can fail)', SLOW_TEST, () => {
+    const { world, stick } = onIncline(Math.atan(1.1 * mu));
+    const start = stick.centerOfMass();
+    stepFor(world, 1);
+    const end = stick.centerOfMass();
+    // a = g(sin θ − μ cos θ) ≈ 35 cm/s² here, so ≈ 17 cm in 1 s; a hold would be < 1 µm.
+    expect(Math.hypot(end.x - start.x, end.y - start.y)).toBeGreaterThan(5);
+  });
+});

@@ -1,7 +1,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Quat, Vec3 } from '../sim/math';
+import type { StickSimParameters } from '../sim/stick-mapping';
 import { lengthFromSim } from '../sim/units';
+import {
+  StickCurve,
+  buildStickMeshTemplate,
+  deformStickMesh,
+  type PoseLike,
+  type StickMeshTemplate,
+} from './stick-curve';
 
 /**
  * The Three.js scene: ground, lights with shadows, an orbit camera, and meshes that mirror
@@ -19,9 +27,29 @@ export interface PoseSource {
   rotation(): Quat;
 }
 
+/** Anything that reports its segments' sim-space poses (a `SegmentedStick` fits). */
+export interface StickPoseSource {
+  segmentPoses(): readonly PoseLike[];
+}
+
+/** The parts of the stick mapping (#8) a stick mesh needs. */
+export type StickViewParameters = Pick<
+  StickSimParameters,
+  'length' | 'segmentLength' | 'segmentHalfExtents' | 'endRadius'
+>;
+
 export interface SceneHandle {
   /** Adds a box mesh that follows `source` on every {@link render}. Sizes are sim units (cm). */
   addBoxView(source: PoseSource, halfExtentsSim: Vec3, color?: THREE.ColorRepresentation): void;
+  /**
+   * Adds a smooth, rounded-end stick mesh that bends with `source`'s segments on every
+   * {@link render} (no segment seams). Sizes are sim units (cm), from `mapStickToSim`.
+   */
+  addStickView(
+    source: StickPoseSource,
+    params: StickViewParameters,
+    color?: THREE.ColorRepresentation,
+  ): void;
   /** Sets the ground's colour (e.g. per surface preset). */
   setGroundColor(color: THREE.ColorRepresentation): void;
   /** Returns the camera to its starting position and target. */
@@ -114,6 +142,12 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   scene.add(grid);
 
   const views: { source: PoseSource; mesh: THREE.Mesh }[] = [];
+  const stickViews: {
+    source: StickPoseSource;
+    segmentLength: number;
+    template: StickMeshTemplate;
+    geometry: THREE.BufferGeometry;
+  }[] = [];
   const disposables: { dispose(): void }[] = [
     groundMaterial,
     ground.geometry,
@@ -127,6 +161,21 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       const q = source.rotation();
       mesh.position.set(simToRender(p.x), simToRender(p.y), simToRender(p.z));
       mesh.quaternion.set(q.x, q.y, q.z, q.w);
+    }
+    for (const { source, segmentLength, template, geometry } of stickViews) {
+      const position = geometry.getAttribute('position') as THREE.BufferAttribute;
+      const normal = geometry.getAttribute('normal') as THREE.BufferAttribute;
+      const curve = new StickCurve(source.segmentPoses(), segmentLength);
+      deformStickMesh(
+        template,
+        curve,
+        simToRender(1),
+        position.array as Float32Array,
+        normal.array as Float32Array,
+      );
+      position.needsUpdate = true;
+      normal.needsUpdate = true;
+      geometry.computeBoundingSphere();
     }
   };
 
@@ -162,6 +211,31 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       scene.add(mesh);
       views.push({ source, mesh });
       disposables.push(geometry, material);
+    },
+    addStickView(source, params, color = STICK_COLOR) {
+      const template = buildStickMeshTemplate({
+        length: params.length,
+        segmentLength: params.segmentLength,
+        thickness: 2 * params.segmentHalfExtents.y,
+        width: 2 * params.segmentHalfExtents.z,
+        endRadius: params.endRadius,
+      });
+      const geometry = new THREE.BufferGeometry();
+      const position = new THREE.BufferAttribute(new Float32Array(template.vertexCount * 3), 3);
+      const normal = new THREE.BufferAttribute(new Float32Array(template.vertexCount * 3), 3);
+      position.setUsage(THREE.DynamicDrawUsage);
+      normal.setUsage(THREE.DynamicDrawUsage);
+      geometry.setAttribute('position', position);
+      geometry.setAttribute('normal', normal);
+      geometry.setIndex(new THREE.BufferAttribute(template.indices, 1));
+      const material = new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      stickViews.push({ source, segmentLength: params.segmentLength, template, geometry });
+      disposables.push(geometry, material);
+      syncViews(); // valid geometry (and bounds) before the first frame
     },
     setGroundColor(color) {
       groundMaterial.color.set(color);

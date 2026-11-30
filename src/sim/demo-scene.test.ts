@@ -1,15 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { DemoScene, PLACEHOLDER_BOX } from './demo-scene';
+import { DEMO_STICK, DemoScene } from './demo-scene';
 import { SURFACES, combinedFriction } from './ground';
 import { withTemps } from './jolt-memory';
 import { vec3, type Vec3 } from './math';
+import { STICK_SIM_TUNING } from './stick-mapping';
 import { relativeError, stepFor, stepUntil } from './testing/helpers';
 import { GRAVITY_SIM, accelerationToSim } from './units';
 import { DEFAULT_PHYSICS_SETTINGS } from './world';
 
-// First contact happens when the lowest corner reaches the ground. The ≈ 6° tilt puts that
-// corner ≈ (L/2)·sin θ ≈ 0.6 cm below the centre, so contact comes ≈ 3% earlier than for a flat
-// drop of (drop height − half thickness). 10% covers that and the contact-detection frame.
+// First contact happens when the lowest end reaches the ground. The ≈ 6° tilt puts that end
+// ≈ (L/2)·sin θ ≈ 0.6 cm below the centre, so contact comes ≈ 3% earlier than for a flat drop of
+// (drop height − half thickness). 10% covers that and the contact-detection frame.
 const FIRST_CONTACT_TOLERANCE = 0.1;
 // Resting contacts sit within the penetration slop (0.01 cm), ADR 001.
 const REST_HEIGHT_TOLERANCE = 2 * DEFAULT_PHYSICS_SETTINGS.penetrationSlop;
@@ -17,6 +18,8 @@ const REST_HEIGHT_TOLERANCE = 2 * DEFAULT_PHYSICS_SETTINGS.penetrationSlop;
 const REST_SPEED = 0.01;
 // Semi-implicit Euler with 16 substeps per frame, float32 state (see world.test.ts).
 const FREE_FALL_TOLERANCE = 0.005;
+// These tests step seconds of sim time at 3840 Hz with nine segments.
+const SLOW_TEST = { timeout: 60_000 };
 
 const scenes: DemoScene[] = [];
 function createScene(...args: ConstructorParameters<typeof DemoScene>): DemoScene {
@@ -30,71 +33,106 @@ afterEach(() => {
 });
 
 const length = (v: Vec3) => Math.hypot(v.x, v.y, v.z);
+const stickOf = (scene: DemoScene) => scene.sticks[0]!.stick;
+const stickFriction = DEMO_STICK.definition.staticFriction;
+
+/** Largest value of `read` over the scene's bodies (the stick's segments). */
+const maxOverBodies = (scene: DemoScene, read: (body: DemoScene['bodies'][number]) => number) =>
+  Math.max(...scene.bodies.map(read));
+
+/** Centre-of-mass velocity of the stick (its segments have equal mass). */
+function comVelocity(scene: DemoScene): Vec3 {
+  const vs = scene.bodies.map((b) => b.body.linearVelocity());
+  const mean = (pick: (v: Vec3) => number) => vs.reduce((sum, v) => sum + pick(v), 0) / vs.length;
+  return vec3(
+    mean((v) => v.x),
+    mean((v) => v.y),
+    mean((v) => v.z),
+  );
+}
 
 describe('DemoScene', () => {
-  it('starts with gravity 9.81 m/s², the table surface, and one placeholder body', () => {
+  it('starts with gravity 9.81 m/s², the table surface, and one segmented stick', () => {
     const scene = createScene();
 
     expect(scene.world.gravity()).toEqual({ x: 0, y: -GRAVITY_SIM, z: 0 });
     expect(scene.gravitySI).toBeCloseTo(9.81, 6);
     expect(scene.surface).toBe('table');
-    expect(scene.bodies.map((b) => b.name)).toEqual([PLACEHOLDER_BOX.name]);
-    expect(scene.bodies[0]!.spawnPosition.y).toBe(PLACEHOLDER_BOX.dropHeight);
+    expect(scene.sticks.map((s) => s.name)).toEqual([DEMO_STICK.name]);
+    expect(scene.sticks[0]!.spawnPosition.y).toBe(DEMO_STICK.dropHeight);
+    // The stick's segments are the scene's bodies, in order; its hinges are in the world.
+    const stick = stickOf(scene);
+    expect(stick.segments).toHaveLength(STICK_SIM_TUNING.segmentCount);
+    expect(scene.bodies.map((b) => b.body)).toEqual(stick.segments);
+    expect(scene.bodies[0]!.name).toBe('stick/segment-0');
+    expect(scene.bodies[0]!.halfExtents).toEqual(stick.params.segmentHalfExtents);
+    expect(scene.world.constraintCount).toBe(STICK_SIM_TUNING.segmentCount - 1);
   });
 
-  it('the placeholder falls freely, lands in about √(2h/g), and comes to rest on the ground', () => {
+  it(
+    'the stick falls freely, lands in about √(2h/g), and comes to rest on the ground',
+    SLOW_TEST,
+    () => {
+      const scene = createScene();
+      const halfThickness = stickOf(scene).params.segmentHalfExtents.y;
+
+      // Free fall until the stick first stops accelerating downwards (contact).
+      let previousVy = 0;
+      const landed = stepUntil(
+        scene.world,
+        () => {
+          const vy = comVelocity(scene).y;
+          const slowing = vy > previousVy + 1e-6;
+          previousVy = vy;
+          return slowing;
+        },
+        1,
+      );
+      const fall = DEMO_STICK.dropHeight - halfThickness;
+      expect(landed).toBe(true);
+      expect(relativeError(scene.world.time, Math.sqrt((2 * fall) / GRAVITY_SIM))).toBeLessThan(
+        FIRST_CONTACT_TOLERANCE,
+      );
+
+      stepFor(scene.world, 2);
+
+      // Lying flat: every segment rests on the ground, and nothing moves.
+      expect(
+        maxOverBodies(scene, (b) => Math.abs(b.body.position().y - halfThickness)),
+      ).toBeLessThan(REST_HEIGHT_TOLERANCE);
+      expect(maxOverBodies(scene, (b) => length(b.body.linearVelocity()))).toBeLessThan(REST_SPEED);
+      expect(maxOverBodies(scene, (b) => length(b.body.angularVelocity()))).toBeLessThan(
+        REST_SPEED,
+      );
+    },
+  );
+
+  it('stays at rest for 5 s once settled (no jitter or creep)', SLOW_TEST, () => {
     const scene = createScene();
-    const box = scene.bodies[0]!.body;
-    const halfThickness = PLACEHOLDER_BOX.halfExtents.y;
-
-    // Free fall until the box first stops accelerating downwards (contact).
-    let previousVy = 0;
-    const landed = stepUntil(
-      scene.world,
-      () => {
-        const vy = box.linearVelocity().y;
-        const slowing = vy > previousVy + 1e-6;
-        previousVy = vy;
-        return slowing;
-      },
-      1,
-    );
-    const fall = PLACEHOLDER_BOX.dropHeight - halfThickness;
-    expect(landed).toBe(true);
-    expect(relativeError(scene.world.time, Math.sqrt((2 * fall) / GRAVITY_SIM))).toBeLessThan(
-      FIRST_CONTACT_TOLERANCE,
-    );
-
     stepFor(scene.world, 2);
-
-    expect(Math.abs(box.position().y - halfThickness)).toBeLessThan(REST_HEIGHT_TOLERANCE);
-    expect(length(box.linearVelocity())).toBeLessThan(REST_SPEED);
-    expect(length(box.angularVelocity())).toBeLessThan(REST_SPEED);
-  });
-
-  it('stays at rest for 5 s once settled (no jitter or creep)', () => {
-    const scene = createScene();
-    const box = scene.bodies[0]!.body;
-    stepFor(scene.world, 2);
-    const settled = box.position();
+    const settled = scene.bodies.map((b) => b.body.position());
 
     let maxSpeed = 0;
     let maxDrift = 0;
     const frames = Math.round(5 / scene.world.frameDt);
     for (let i = 0; i < frames; i++) {
       scene.world.step();
-      const p = box.position();
-      maxSpeed = Math.max(maxSpeed, length(box.linearVelocity()));
-      maxDrift = Math.max(maxDrift, Math.hypot(p.x - settled.x, p.y - settled.y, p.z - settled.z));
+      scene.bodies.forEach((b, j) => {
+        const p = b.body.position();
+        const s = settled[j]!;
+        maxSpeed = Math.max(maxSpeed, length(b.body.linearVelocity()));
+        maxDrift = Math.max(maxDrift, Math.hypot(p.x - s.x, p.y - s.y, p.z - s.z));
+      });
     }
 
     expect(maxSpeed).toBeLessThan(REST_SPEED);
     expect(maxDrift).toBeLessThan(0.001); // 10 µm
   });
 
-  it('setSurface sets the ground coefficient so the placeholder sees the pair value', () => {
+  it('setSurface sets the ground coefficient so the stick sees the pair value', () => {
     const scene = createScene({ surface: 'carpet' });
-    const pair = () => combinedFriction(scene.ground.friction, PLACEHOLDER_BOX.friction);
+    expect(stickOf(scene).segments[0]!.friction).toBeCloseTo(stickFriction, 6);
+    const pair = () => combinedFriction(scene.ground.friction, stickFriction);
     expect(pair()).toBeCloseTo(SURFACES.carpet.stickPairFriction, 6);
 
     scene.setSurface('table');
@@ -104,24 +142,27 @@ describe('DemoScene', () => {
     expect(() => scene.setSurface('ice' as never)).toThrow(RangeError);
   });
 
-  it('changing the surface under a resting body changes how far it slides', () => {
-    // A box pushed at v on a flat surface slides d = v² / (2μg) (Jolt uses one coefficient for
+  it('changing the surface under a resting stick changes how far it slides', SLOW_TEST, () => {
+    // A stick pushed at v on a flat surface slides d = v² / (2μg) (Jolt uses one coefficient for
     // static and kinetic friction). Contact caching and the brief contact settling at the start
     // of the slide make this approximate; 10% is well below the 42% table/carpet difference.
     const SLIDE_TOLERANCE = 0.1;
     const v = 50; // cm/s
     const slide = (surface: 'table' | 'carpet') => {
       const scene = createScene();
-      const box = scene.bodies[0]!.body;
+      const stick = stickOf(scene);
       stepFor(scene.world, 1); // settle on the default (table) surface first
       scene.setSurface(surface);
-      const start = box.position().x;
-      withTemps(scene.world.jolt, (t) =>
-        scene.world.bodyInterface.SetLinearVelocity(box.jolt.GetID(), t.vec3(vec3(v, 0, 0))),
-      );
+      const start = stick.centerOfMass().x;
+      withTemps(scene.world.jolt, (t) => {
+        // Push the whole stick at once.
+        for (const segment of stick.segments) {
+          scene.world.bodyInterface.SetLinearVelocity(segment.jolt.GetID(), t.vec3(vec3(v, 0, 0)));
+        }
+      });
       stepFor(scene.world, 1);
-      expect(length(box.linearVelocity())).toBeLessThan(REST_SPEED);
-      return box.position().x - start;
+      expect(length(comVelocity(scene))).toBeLessThan(REST_SPEED);
+      return stick.centerOfMass().x - start;
     };
     const expected = (mu: number) => (v * v) / (2 * mu * GRAVITY_SIM);
 
@@ -141,8 +182,7 @@ describe('DemoScene', () => {
     expect(moon.world.gravity().y).toBeCloseTo(-accelerationToSim(1.62), 4);
 
     stepFor(moon.world, 0.1);
-    const box = moon.bodies[0]!.body;
-    expect(relativeError(-box.linearVelocity().y, accelerationToSim(1.62) * 0.1)).toBeLessThan(
+    expect(relativeError(-comVelocity(moon).y, accelerationToSim(1.62) * 0.1)).toBeLessThan(
       FREE_FALL_TOLERANCE,
     );
 

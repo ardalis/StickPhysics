@@ -1,5 +1,5 @@
 /**
- * The app's starting scene: a ground slab, gravity, and (for now) one placeholder body.
+ * The app's starting scene: a ground slab, gravity, and one flexible stick dropped onto it.
  *
  * Headless: Vitest builds the same scene the browser shows. Inputs from the UI arrive in SI
  * (m/s²) and are converted here with `units.ts`.
@@ -12,42 +12,27 @@ import {
   type SurfaceId,
 } from './ground';
 import { vec3, type Quat, type Vec3 } from './math';
+import { createStick, type SegmentedStick } from './stick-body';
 import { DEFAULT_STICK, stickDefinitionToSI } from './stick-definition';
-import {
-  STANDARD_GRAVITY_SI,
-  accelerationFromSim,
-  accelerationToSim,
-  lengthToSim,
-  massToSim,
-} from './units';
+import { STANDARD_GRAVITY_SI, accelerationFromSim, accelerationToSim } from './units';
 import { PhysicsWorld, type SimBody, type WorldOptions } from './world';
 
-const PLACEHOLDER_STICK = stickDefinitionToSI(DEFAULT_STICK);
-
 /**
- * PLACEHOLDER (#9): a rigid box with the default stick's size, mass and friction
- * (`DEFAULT_STICK`, #8) that proves the loop and rendering work. #9 replaces it with a
- * segmented, bending stick built from the same definition.
+ * The demo's one flexible stick (#9): the default (standard) stick, segmented per ADR 001,
+ * dropped onto the ground with a small tilt. It uses the definition's play damping ratio
+ * (ζ = 0.05), which comes fully to rest on the ground; see `stick-validation.test.ts`.
  */
-export const PLACEHOLDER_BOX = Object.freeze({
-  name: 'placeholder-box',
-  /** Half extents, cm: length along x, thickness along y, width along z (the stick frame). */
-  halfExtents: Object.freeze(
-    vec3(
-      lengthToSim(PLACEHOLDER_STICK.length / 2),
-      lengthToSim(PLACEHOLDER_STICK.thickness / 2),
-      lengthToSim(PLACEHOLDER_STICK.width / 2),
-    ),
-  ),
-  /** kg (ρ·L·w·t ≈ 1.5 g) */
-  mass: massToSim(PLACEHOLDER_STICK.mass),
-  /** Jolt per-body coefficient: the stick's static μ, as `mapStickToSim` uses. */
-  friction: PLACEHOLDER_STICK.staticFriction,
+export const DEMO_STICK = Object.freeze({
+  name: 'stick',
+  definition: DEFAULT_STICK,
   /** Centre height when dropped, cm. */
   dropHeight: 10,
   /** Small tilt about z (≈ 6°) and x so the landing is not perfectly flat. */
   rotation: Object.freeze(normalizedQuat(0.02, 0, 0.05, 1)),
 });
+
+/** The demo stick's Jolt coefficient (its static μ, as `mapStickToSim` maps it). */
+const stickFriction = stickDefinitionToSI(DEMO_STICK.definition).staticFriction;
 
 export interface DemoSceneOptions {
   /** Gravity magnitude, m/s², pointing down -y. Default 9.81. */
@@ -67,10 +52,20 @@ export interface SceneBody {
   readonly spawnPosition: Vec3;
 }
 
+/** A named segmented stick; its segments are also listed in {@link DemoScene.bodies}. */
+export interface SceneStick {
+  readonly name: string;
+  readonly stick: SegmentedStick;
+  /** Where the stick's centre started, cm. */
+  readonly spawnPosition: Vec3;
+}
+
 export class DemoScene {
   readonly world: PhysicsWorld;
   readonly ground: SimBody;
+  /** Every dynamic body: here, the stick's segments (`stick/segment-0` … from the −x end). */
   readonly bodies: readonly SceneBody[];
+  readonly sticks: readonly SceneStick[];
   private currentSurface: SurfaceId;
 
   constructor(options: DemoSceneOptions = {}) {
@@ -88,17 +83,18 @@ export class DemoScene {
       this.currentSurface = options.surface ?? DEFAULT_SURFACE;
       this.applySurface();
 
-      const box = PLACEHOLDER_BOX;
-      const spawnPosition = vec3(0, box.dropHeight, 0);
-      const body = this.world.addBox({
-        halfExtents: box.halfExtents,
+      const spawnPosition = vec3(0, DEMO_STICK.dropHeight, 0);
+      const stick = createStick(this.world, DEMO_STICK.definition, {
         position: spawnPosition,
-        rotation: box.rotation,
-        motion: 'dynamic',
-        mass: box.mass,
-        friction: box.friction,
+        rotation: DEMO_STICK.rotation,
       });
-      this.bodies = [{ name: box.name, body, halfExtents: box.halfExtents, spawnPosition }];
+      this.sticks = [{ name: DEMO_STICK.name, stick, spawnPosition }];
+      this.bodies = stick.segments.map((body, i) => ({
+        name: `${DEMO_STICK.name}/segment-${i}`,
+        body,
+        halfExtents: stick.params.segmentHalfExtents,
+        spawnPosition: body.position(),
+      }));
     } catch (error) {
       this.world.dispose();
       throw error;
@@ -133,7 +129,7 @@ export class DemoScene {
     // The ground's coefficient is solved against the stick's own μ (Jolt's √(μ₁μ₂) rule).
     this.ground.friction = groundFrictionFor(
       SURFACES[this.currentSurface].stickPairFriction,
-      PLACEHOLDER_BOX.friction,
+      stickFriction,
     );
   }
 }

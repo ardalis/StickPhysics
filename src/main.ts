@@ -86,7 +86,7 @@ loadPhysics(hook)
       budgetSeconds: STEP_BUDGET_SECONDS,
       now: nowSeconds,
     });
-    for (const b of demo.bodies) view?.addBoxView(b.body, b.halfExtents, STICK_COLOR);
+    for (const s of demo.sticks) view?.addStickView(s.stick, s.stick.params, STICK_COLOR);
     scene = demo;
     loop = stepLoop;
     hook.sim = simHook(demo, stepLoop);

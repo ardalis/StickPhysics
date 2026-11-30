@@ -1,12 +1,12 @@
 import {
+  STICK_LIMITS,
   STICK_PRESETS,
   createStickDefinition,
   mergeStickDefinition,
-  stickDefinitionErrors,
   type StickDefinition,
   type StickPresetId,
 } from '../sim/stick-definition';
-import { mapStickToSim } from '../sim/stick-mapping';
+import { mapStickToSim, stickSimulationErrors } from '../sim/stick-mapping';
 
 /**
  * The stick panel's form logic (#24), kept free of the DOM so Vitest can test it: the editable
@@ -26,6 +26,13 @@ export interface StickField {
   readonly unit?: string;
   /** Spin-button step for the arrow keys. */
   readonly step: number;
+  /**
+   * The input's `min`/`max`, from `STICK_LIMITS` (#41). Some fields are also bounded by another
+   * one (end radius ≤ width/2, μk ≤ μs, thickness ≤ width and the stiffness ceiling); the
+   * validation messages cover those.
+   */
+  readonly min: number;
+  readonly max: number;
 }
 
 export interface StickFieldGroup {
@@ -37,26 +44,60 @@ export const STICK_FIELD_GROUPS: readonly StickFieldGroup[] = Object.freeze([
   {
     legend: 'Size',
     fields: [
-      { key: 'lengthMm', label: 'Length', unit: 'mm', step: 1 },
-      { key: 'widthMm', label: 'Width', unit: 'mm', step: 0.5 },
-      { key: 'thicknessMm', label: 'Thickness', unit: 'mm', step: 0.1 },
-      { key: 'endRadiusMm', label: 'End radius', unit: 'mm', step: 0.5 },
+      { key: 'lengthMm', label: 'Length', unit: 'mm', step: 1, ...STICK_LIMITS.lengthMm },
+      { key: 'widthMm', label: 'Width', unit: 'mm', step: 0.5, ...STICK_LIMITS.widthMm },
+      {
+        key: 'thicknessMm',
+        label: 'Thickness',
+        unit: 'mm',
+        step: 0.1,
+        ...STICK_LIMITS.thicknessMm,
+      },
+      {
+        key: 'endRadiusMm',
+        label: 'End radius',
+        unit: 'mm',
+        step: 0.5,
+        ...STICK_LIMITS.endRadiusMm,
+      },
     ],
   },
   {
     legend: 'Material',
     fields: [
-      { key: 'densityKgPerM3', label: 'Density', unit: 'kg/m³', step: 10 },
-      { key: 'youngsModulusGPa', label: "Young's modulus", unit: 'GPa', step: 0.5 },
-      { key: 'dampingRatio', label: 'Damping ratio ζ', step: 0.01 },
+      {
+        key: 'densityKgPerM3',
+        label: 'Density',
+        unit: 'kg/m³',
+        step: 10,
+        ...STICK_LIMITS.densityKgPerM3,
+      },
+      {
+        key: 'youngsModulusGPa',
+        label: "Young's modulus",
+        unit: 'GPa',
+        step: 0.5,
+        ...STICK_LIMITS.youngsModulusGPa,
+      },
+      { key: 'dampingRatio', label: 'Damping ratio ζ', step: 0.01, ...STICK_LIMITS.dampingRatio },
     ],
   },
   {
     legend: 'Contact',
     fields: [
-      { key: 'staticFriction', label: 'Static friction μs', step: 0.01 },
-      { key: 'kineticFriction', label: 'Kinetic friction μk', step: 0.01 },
-      { key: 'restitution', label: 'Restitution', step: 0.05 },
+      {
+        key: 'staticFriction',
+        label: 'Static friction μs',
+        step: 0.01,
+        ...STICK_LIMITS.staticFriction,
+      },
+      {
+        key: 'kineticFriction',
+        label: 'Kinetic friction μk',
+        step: 0.01,
+        ...STICK_LIMITS.kineticFriction,
+      },
+      { key: 'restitution', label: 'Restitution', step: 0.05, ...STICK_LIMITS.restitution },
     ],
   },
 ]);
@@ -106,7 +147,7 @@ export function readStickForm(
   }
 
   const candidate = mergeStickDefinition(overrides, base);
-  for (const message of stickDefinitionErrors(candidate)) {
+  for (const message of stickSimulationErrors(candidate)) {
     // A message names its property first, and a cross-field rule names the other one too
     // ("thicknessMm must not exceed widthMm"): show it on the field(s) the user edited.
     const named = STICK_FIELDS.filter((f) => new RegExp(`\\b${f.key}\\b`).test(message));
@@ -124,6 +165,24 @@ export function readStickForm(
   return { definition: matchingPreset(definition) ?? definition, errors };
 }
 
+/**
+ * The `max` the input for `field` should carry, given the text in every field: its limit, or the
+ * other field's bound where that is tighter and in range (end radius ≤ width/2, μk ≤ μs), so the
+ * spin button and assistive tech report the range the validation applies.
+ */
+export function fieldMax(field: StickField, values: StickFormValues): number {
+  const bound = (key: StickFieldKey, factor: number) => {
+    const value = parseNumber(values[key]);
+    const { min, max } = STICK_LIMITS[key];
+    return value !== undefined && value >= min && value <= max
+      ? Math.min(field.max, value * factor)
+      : field.max;
+  };
+  if (field.key === 'endRadiusMm') return bound('widthMm', 0.5);
+  if (field.key === 'kineticFriction') return bound('staticFriction', 1);
+  return field.max;
+}
+
 /** The preset with exactly `def`'s values, if there is one. */
 export function matchingPreset(def: StickDefinition): StickDefinition | undefined {
   return PRESET_IDS.map((id) => STICK_PRESETS[id]).find((preset) =>
@@ -137,13 +196,11 @@ export function formMatches(values: StickFormValues, def: StickDefinition): bool
 }
 
 /**
- * Rewrites a `stickDefinitionErrors` message for people: property names become field labels,
+ * Rewrites a `stickSimulationErrors` message for people: property names become field labels,
  * and the "(got …)" suffix goes, since the field shows the value.
  */
 export function humanizeError(message: string): string {
-  let text = message
-    .replace(/\s*\(got [^)]*\)$/, '')
-    .replace('a positive finite number', 'more than 0');
+  let text = message.replace(/\s*\(got [^)]*\)$/, '');
   // Longest keys first, so `kineticFriction` is not matched inside a longer name.
   const fields = [...STICK_FIELDS].sort((a, b) => b.key.length - a.key.length);
   for (const field of fields) {

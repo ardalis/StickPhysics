@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { BIRCH_MATERIAL, STICK_PRESETS, createStickDefinition } from './stick-definition';
+import {
+  BIRCH_MATERIAL,
+  STICK_LIMITS,
+  STICK_PRESETS,
+  createStickDefinition,
+  type StickDefinition,
+} from './stick-definition';
 import {
   MAX_JOINT_FREQUENCY,
   MAX_SEGMENT_COUNT,
@@ -11,7 +17,9 @@ import {
   jointDampingFor,
   jointFrequency,
   mapStickToSim,
+  maxThicknessFor,
   simTuningFor,
+  stickSimulationErrors,
 } from './stick-mapping';
 import { relativeError } from './testing/helpers';
 import {
@@ -249,13 +257,17 @@ describe('simTuningFor: per-stick segment count and inertia scale (ADR 002)', ()
     },
   );
 
-  it('falls back to N = 3 with whatever scale it takes for a short, thick custom stick', () => {
-    const stubby = createStickDefinition({ lengthMm: 40, thicknessMm: 4 });
-    const tuning = simTuningFor(stubby);
-    expect(tuning.segmentCount).toBe(MIN_DEFAULT_SEGMENT_COUNT);
-    expect(tuning.bendInertiaScale).toBeGreaterThan(STICK_SIM_TUNING.maxBendInertiaScale);
-    const p = mapStickToSim(stubby);
-    expect(relativeError(jointFrequency(p), MAX_JOINT_FREQUENCY)).toBeLessThan(1e-12);
+  it('rejects a short, thick stick that would need more than × 20 even at N = 3 (#41)', () => {
+    // ADR 002 used to fall back to N = 3 with whatever scale it took (× ≈ 35 here); from × 80
+    // up that released more energy than it stored, so such a stick is now refused.
+    const stubby = { ...standard, name: 'Custom', lengthMm: 40, thicknessMm: 4 };
+    expect(bendInertiaScaleFor(stubby, MIN_DEFAULT_SEGMENT_COUNT)).toBeGreaterThan(
+      STICK_SIM_TUNING.maxBendInertiaScale,
+    );
+    expect(() => simTuningFor(stubby)).toThrow(/thicknessMm must be at most 3\.1 mm/);
+    expect(() => mapStickToSim(stubby)).toThrow(RangeError);
+    // An explicit tuning still maps it (for experiments; the app never asks for one).
+    expect(mapStickToSim(stubby, { segmentCount: 3 }).segmentCount).toBe(3);
   });
 
   it('never goes above N = 9 or below × 10 for a long, thin stick', () => {
@@ -306,5 +318,80 @@ describe('jointDampingFor', () => {
     const params = mapStickToSim(STICK_PRESETS.standard);
     expect(() => jointDampingFor(params, -0.1)).toThrow(RangeError);
     expect(() => jointDampingFor(params, Number.NaN)).toThrow(RangeError);
+  });
+});
+
+describe('stickSimulationErrors: the stiffness ceiling (#41)', () => {
+  // The stiffest corner of STICK_LIMITS: shortest, stiffest and lightest, widest.
+  const stiffCorner = (thicknessMm: number): StickDefinition => ({
+    ...standard,
+    name: 'Custom',
+    lengthMm: STICK_LIMITS.lengthMm.min,
+    widthMm: STICK_LIMITS.widthMm.max,
+    endRadiusMm: STICK_LIMITS.widthMm.max / 2,
+    thicknessMm,
+    youngsModulusGPa: STICK_LIMITS.youngsModulusGPa.max,
+    densityKgPerM3: STICK_LIMITS.densityKgPerM3.min,
+  });
+
+  it('accepts every preset', () => {
+    for (const def of Object.values(STICK_PRESETS)) expect(stickSimulationErrors(def)).toEqual([]);
+  });
+
+  it('reports the stiffness alongside errors in unrelated fields', () => {
+    expect(stickSimulationErrors({ ...stiffCorner(4), restitution: 2 })).toEqual([
+      'restitution must be between 0 and 0.9 (got 2)',
+      expect.stringMatching(/^thicknessMm must be at most 0\.7 mm/),
+    ]);
+  });
+
+  it('skips the stiffness check while a value it depends on is out of range', () => {
+    expect(stickSimulationErrors({ ...stiffCorner(4), lengthMm: 10 })).toEqual([
+      'lengthMm must be between 40 and 300 mm (got 10)',
+    ]);
+  });
+
+  it('puts the thickest stick it accepts at exactly × 20 at N = 3', () => {
+    const tMax = maxThicknessFor(stiffCorner(1));
+    expect(tMax).toBeCloseTo(0.769, 3); // the probe's edge (plan for #41)
+    expect(
+      relativeError(
+        bendInertiaScaleFor(stiffCorner(tMax), MIN_DEFAULT_SEGMENT_COUNT),
+        STICK_SIM_TUNING.maxBendInertiaScale,
+      ),
+    ).toBeLessThan(1e-9);
+  });
+
+  it('accepts a stick at the ceiling and refuses one just past it, naming the limit', () => {
+    expect(stickSimulationErrors(stiffCorner(0.76))).toEqual([]);
+    expect(simTuningFor(stiffCorner(0.76))).toMatchObject({ segmentCount: 3 });
+    expect(stickSimulationErrors(stiffCorner(0.78))).toEqual([
+      'thicknessMm must be at most 0.7 mm for this lengthMm, youngsModulusGPa and ' +
+        'densityKgPerM3, or the stick is too stiff for the simulation to run stably',
+    ]);
+  });
+
+  it('agrees with simTuningFor across the limits', () => {
+    const { lengthMm: L, thicknessMm: T, youngsModulusGPa: E, densityKgPerM3: R } = STICK_LIMITS;
+    for (const lengthMm of [L.min, 50, 65, L.max])
+      for (const thicknessMm of [T.min, 1, 2, 3, T.max])
+        for (const youngsModulusGPa of [E.min, 12, E.max])
+          for (const densityKgPerM3 of [R.min, 650, R.max]) {
+            const def = { ...stiffCorner(thicknessMm), lengthMm, youngsModulusGPa, densityKgPerM3 };
+            const fits = thicknessMm <= maxThicknessFor(def);
+            expect(stickSimulationErrors(def).length === 0).toBe(fits);
+            if (fits) {
+              const tuning = simTuningFor(def);
+              expect(tuning.bendInertiaScale).toBeLessThanOrEqual(
+                STICK_SIM_TUNING.maxBendInertiaScale,
+              );
+            } else {
+              expect(() => simTuningFor(def)).toThrow(RangeError);
+            }
+          }
+  });
+
+  it('gives no thickness limit to a stick soft or long enough for any thickness', () => {
+    expect(maxThicknessFor({ ...standard, lengthMm: 300 })).toBe(Number.POSITIVE_INFINITY);
   });
 });

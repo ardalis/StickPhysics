@@ -3,6 +3,7 @@ import {
   PRESET_IDS,
   STICK_FIELD_GROUPS,
   STICK_FIELDS,
+  fieldMax,
   formMatches,
   formValuesFor,
   isPresetId,
@@ -79,10 +80,17 @@ export function bindStickPanel(options: StickPanelOptions): StickPanelHandle {
       string
     >;
 
+  /** Keeps each input's `max` at the range the validation applies (some follow another field). */
+  const updateMaxima = () => {
+    const values = readValues();
+    for (const field of STICK_FIELDS) inputs[field.key].max = String(fieldMax(field, values));
+  };
+
   const fill = (def: StickDefinition) => {
     const values = formValuesFor(def);
     for (const { key } of STICK_FIELDS) inputs[key].value = values[key];
     edited.clear();
+    updateMaxima();
     showErrors({});
   };
 
@@ -163,6 +171,7 @@ export function bindStickPanel(options: StickPanelOptions): StickPanelHandle {
     // blur would shift the Apply button under a pointer that is on its way to click it.
     input.addEventListener('input', () => {
       edited.add(key);
+      updateMaxima();
       const { definition, errors } = read();
       preview(definition ?? applied);
       showPending();
@@ -216,6 +225,10 @@ function buildFields(host: HTMLElement): Record<StickFieldKey, HTMLInputElement>
         input.name = field.key;
         input.type = 'number';
         input.step = String(field.step);
+        // Spin-button range and hint for assistive tech. The form is `novalidate`, so the
+        // panel's own messages (which state the limits) report a value outside it.
+        input.min = String(field.min);
+        input.max = String(field.max);
         input.inputMode = 'decimal';
         input.disabled = true;
         input.setAttribute('aria-describedby', `${id}-error`);

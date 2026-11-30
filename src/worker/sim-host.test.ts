@@ -328,6 +328,37 @@ describe('SimHost', () => {
     expect(host.takeMessage()).toBeUndefined();
   });
 
+  it('fails the next step when a test asks it to (#126), naming the scene it stopped', () => {
+    create();
+    load({ preset: 'drop' });
+    take();
+    send({ type: 'testFail', mode: 'step' });
+    // The command itself changes nothing; the next tick throws.
+    expect(events(take(), 'error')).toHaveLength(0);
+    expect(host.hasFailed).toBe(false);
+    host.tick(1 / 60);
+    const failed = events(take(), 'error');
+    expect(failed).toHaveLength(1);
+    expect(failed[0]!.sceneId).toBe(sceneId);
+    expect(host.hasFailed).toBe(true);
+    // `worker` is the worker entry's to throw: the host carries on.
+    create();
+    load({ preset: 'drop' });
+    take();
+    send({ type: 'testFail', mode: 'worker' });
+    host.tick(1 / 60);
+    expect(host.hasFailed).toBe(false);
+    // `load`: the next load does not build, and the scene before it runs on.
+    const running = sceneId;
+    send({ type: 'testFail', mode: 'load' });
+    load({ preset: 'drop' });
+    const refused = take();
+    expect(events(refused, 'loadFailed')).toHaveLength(1);
+    expect(refused.scene).toBeUndefined();
+    expect(refused.snapshot?.sceneId).toBe(running);
+    expect(host.hasFailed).toBe(false);
+  });
+
   it('says whether the simulation keeps up with the time scale, judged over half a second', () => {
     create();
     load({ preset: 'drop' });

@@ -16,8 +16,13 @@ export interface ControlsCallbacks {
 export interface ControlsHandle {
   /** Enables the physics settings once a scene exists to apply them to. */
   enablePhysics(): void;
-  /** Shows a physics failure in the status line and disables the physics settings. */
-  showError(message: string): void;
+  /** Shows a message in the status line, leaving the settings as they are. */
+  showNotice(message: string): void;
+  /**
+   * Disables the physics settings and clears the status line, while the simulation is stopped
+   * (#126: the recovery panel says why, once).
+   */
+  disablePhysics(): void;
   readonly surface: SurfaceId;
   readonly gravitySI: number;
   /**
@@ -77,11 +82,15 @@ export function bindControls(callbacks: ControlsCallbacks): ControlsHandle {
       status.textContent = '';
       status.hidden = true;
     },
-    showError(message) {
-      surfaceSelect.disabled = true;
-      gravityInput.disabled = true;
+    showNotice(message) {
       status.hidden = false;
       status.textContent = message;
+    },
+    disablePhysics() {
+      surfaceSelect.disabled = true;
+      gravityInput.disabled = true;
+      status.textContent = '';
+      status.hidden = true;
     },
     get surface() {
       return surface;

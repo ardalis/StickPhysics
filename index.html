@@ -21,6 +21,13 @@
       ></canvas>
       <!-- Replay mode (#29): visible over the view while a recording is shown, not live. -->
       <p id="replay-badge" class="replay-badge" aria-hidden="true" hidden>Replay</p>
+      <!-- #126: the simulation stopped after an error; Restart starts a new physics worker. -->
+      <section id="recovery" class="recovery" aria-labelledby="recovery-title" hidden>
+        <h2 id="recovery-title">The simulation stopped</h2>
+        <p id="recovery-message" role="alert"></p>
+        <p class="hint">Your scene, stick, settings and builder sticks are kept.</p>
+        <button id="recovery-restart" type="button">Restart simulation</button>
+      </section>
       <!--
         Phones (#111): the three panels below show one at a time in a sheet with this header, opened
         from the quick bar (mobile.css, src/ui/panel-drawer.ts). Wide screens show no header.

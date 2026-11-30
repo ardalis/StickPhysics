@@ -125,6 +125,13 @@ export interface BuilderHandle {
    * keeps running): takes the edit back and says why, as a refused edit does.
    */
   rebuildFailed(error: string): void;
+  /**
+   * After the simulation stopped (#126): makes `description` (one that built before) the present
+   * again, without rebuilding (the restarted simulation builds it). It becomes a new undo step if
+   * it differs from the present, so nothing is lost: Undo returns to what was there. `message`
+   * shows in the status line (why an edit was taken back).
+   */
+  restore(description: SceneDescription, message?: string): void;
   /** Call once per frame after stepping: advances Settle. */
   update(): void;
   disable(): void;
@@ -225,10 +232,10 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     if (!history.present.sticks.some((s) => s.id === selectedId)) {
       selectedId = history.present.sticks.at(-1)?.id;
     }
+    status = `Not applied: ${readable(error)}`;
     // The running world may be from part-way through a run of field edits: build the restored
     // description again (best effort; it was built before).
     options.rebuild();
-    status = `Not applied: ${readable(error)}`;
     render();
   };
 
@@ -706,6 +713,21 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     rebuildFailed(error) {
       const revert = lastRevert;
       if (revert) run(() => notBuilt(revert, error));
+    },
+    restore(description, message) {
+      fieldRun = undefined;
+      gizmoDrag = undefined;
+      rebuildPending = false;
+      // The scene the next build makes is not any edit's: nothing for `rebuildFailed` to undo.
+      lastRevert = undefined;
+      if (JSON.stringify(description) !== JSON.stringify(history.present)) {
+        history.push(description);
+      }
+      if (!description.sticks.some((s) => s.id === selectedId)) {
+        selectedId = description.sticks.at(-1)?.id;
+      }
+      status = message ?? '';
+      render();
     },
     load(description) {
       fieldRun = undefined;

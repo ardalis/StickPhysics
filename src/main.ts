@@ -1,4 +1,5 @@
 import { FpsMeter } from './app/fps-meter';
+import { RecoveryPlanner } from './app/recovery';
 import { hasSharedScene } from './app/share-link';
 import { startFrameDriver } from './app/frame-driver';
 import {
@@ -18,13 +19,17 @@ import {
 } from './render/scene';
 import type { PressPointState } from './sim/press-points';
 import type { SceneConfiguration } from './sim/scene-file';
-import type { ScenePreset } from './sim/scene-presets';
-import type { StickDefinition } from './sim/stick-definition';
+import { DEFAULT_SURFACE } from './sim/ground';
+import type { SceneLoadOptions } from './sim/scene-load';
+import { DEFAULT_PRESET, SCENE_PRESETS, type ScenePreset } from './sim/scene-presets';
+import { DEFAULT_STICK, type StickDefinition } from './sim/stick-definition';
+import { STANDARD_GRAVITY_SI } from './sim/units';
 import { installTestHook, type SimTestHook } from './test-hook';
 import { createBuilder } from './ui/builder';
 import { GROUND_COLORS, bindControls } from './ui/controls';
 import { createDebugOverlay } from './ui/debug-overlay';
 import { createHelp } from './ui/help';
+import { bindRecoveryPanel } from './ui/recovery-panel';
 import { bindPanelDrawer } from './ui/panel-drawer';
 import { bindPanelLayout } from './ui/panel-layout';
 import { bindQuickBar } from './ui/quick-bar';
@@ -74,12 +79,15 @@ try {
   canvas.replaceWith(message);
 }
 
-// The worker loads Jolt (its `.wasm` resolves under the `/StickPhysics/` base there).
-const worker = new Worker(new URL('./worker/physics.worker.ts', import.meta.url), {
-  type: 'module',
-  name: 'stickphysics-physics',
-});
-const client = new SimClient(worker as unknown as WorkerPort);
+// The worker loads Jolt (its `.wasm` resolves under the `/StickPhysics/` base there). "Restart
+// simulation" (#126) replaces both after an error; everything else here outlives them.
+const createWorker = () =>
+  new Worker(new URL('./worker/physics.worker.ts', import.meta.url), {
+    type: 'module',
+    name: 'stickphysics-physics',
+  });
+let worker = createWorker();
+let client = new SimClient(worker as unknown as WorkerPort);
 
 /** The scene the worker runs, and its playback, once the first one is built. */
 let scene: RemoteScene | undefined;
@@ -87,6 +95,20 @@ let sim: RemoteController | undefined;
 let failed = false;
 /** Ids of the loads that built builder scenes (see `onLoadFailed`). */
 const builderLoads = new Set<number>();
+/**
+ * What each load asked for, by load id, and whether a builder edit asked (#126). Ids start again
+ * with each worker, so a Restart clears this and `builderLoads`.
+ */
+const loads = new Map<number, { options: SceneLoadOptions; fromEdit: boolean }>();
+/** What "Restart simulation" rebuilds (#126). */
+const recovery = new RecoveryPlanner();
+/** A Restart waits for its new worker's engine, then rebuilds. */
+let restarting = false;
+/** When the running scene was attached (wall time, s): a failure soon after blames it (#126). */
+let sceneBuiltAt = 0;
+/** What the stopped simulation ran with that a new worker does not know, put back on restart. */
+let carried: { timeScale: number; pokeTool: boolean } | undefined;
+const recoveryPanel = bindRecoveryPanel(() => restartPhysics());
 
 const controls = bindControls({
   onSurfaceChange(surface) {
@@ -119,7 +141,7 @@ const simControls = bindSimControls({
   onError: (error) => failPhysics('the simulation stopped after an error', error),
 });
 const builder = createBuilder({
-  rebuild: () => loadScene('builder', stickPanel.applied),
+  rebuild: () => loadScene('builder', stickPanel.applied, { fromEdit: true }),
   shortcutsEnabled: () => simControls.shortcutsEnabled,
   playbackChanged: () => simControls.refresh(),
   onError: (error) => failPhysics('the simulation stopped after an error', error),
@@ -297,20 +319,63 @@ startFrameDriver((dt) => {
 document.addEventListener('visibilitychange', () => client.setVisible(!document.hidden));
 client.setVisible(!document.hidden);
 
-hook.physics = client.status;
-client.onStatus((status) => {
-  hook.physics = status;
-  if (status === 'error') {
-    failPhysics('the physics engine failed to start', client.fatalError);
-    return;
-  }
-  loadScene(sceneControls.preset, stickPanel.applied);
-  controls.enablePhysics();
-});
-client.onScene(attachScene);
-client.onLoadFailed((message, loadId) => {
-  if (!scene) {
-    failPhysics('the scene could not be built', message);
+hook.debug = {
+  // Test only (#126): see `DebugTestHook.failPhysics`.
+  failPhysics: (mode) => void client.send({ type: 'testFail', mode }),
+};
+wirePhysics(client, worker);
+
+/**
+ * Wires a physics worker and its client to the page: at startup, and again for each Restart
+ * (#126). Only the current pair is listened to; a terminated one may still deliver a last event.
+ */
+function wirePhysics(c: SimClient, w: Worker): void {
+  hook.physics = c.status;
+  c.onStatus((status) => {
+    if (c !== client) return;
+    hook.physics = status;
+    if (status === 'error') {
+      failPhysics('the physics engine failed to start', c.fatalError);
+      return;
+    }
+    controls.enablePhysics();
+    if (restarting) {
+      restarting = false;
+      rebuildAfterRestart();
+    } else {
+      loadScene(sceneControls.preset, stickPanel.applied);
+    }
+  });
+  c.onScene((next) => {
+    if (c === client) attachScene(next);
+  });
+  c.onLoadFailed((message, loadId) => {
+    if (c === client) loadFailed(message, loadId);
+  });
+  c.onError((message, sceneId) => {
+    if (c === client) failPhysics('the simulation stopped after an error', message, sceneId);
+  });
+  w.addEventListener('messageerror', (event) => {
+    if (c === client) failPhysics('the simulation stopped after an error', event);
+  });
+  w.addEventListener('error', (event) => {
+    event.preventDefault();
+    if (c !== client) return;
+    failPhysics(
+      c.status === 'ready'
+        ? 'the simulation stopped after an error'
+        : 'the physics engine failed to start',
+      event.message,
+    );
+  });
+}
+
+/** The worker refused to build a load that passed validation here. */
+function loadFailed(message: string, loadId: number): void {
+  // The worker has no scene (the first load, or the first after a Restart): nothing runs to
+  // keep, so show the default scene rather than end the page (#126).
+  if (!client.scene) {
+    firstLoadFailed(message, loads.get(loadId)?.options);
     return;
   }
   // Keep the scene that works; the worker kept running it.
@@ -318,21 +383,114 @@ client.onLoadFailed((message, loadId) => {
   // A builder edit that passed validation but did not build (a weave the worker cannot plan, say)
   // is taken back and explained, as a refused edit is, unless a later edit already replaced it.
   if (builderLoads.has(loadId) && loadId === client.lastLoadId) builder.rebuildFailed(message);
-});
-worker.addEventListener('messageerror', (event) =>
-  failPhysics('the simulation stopped after an error', event),
-);
-client.onError((message) => failPhysics('the simulation stopped after an error', message));
-worker.addEventListener('error', (event) => {
-  event.preventDefault();
-  hook.physics = 'error';
-  failPhysics(
-    client.status === 'ready'
-      ? 'the simulation stopped after an error'
-      : 'the physics engine failed to start',
-    event.message,
+}
+
+/**
+ * The first scene of a worker could not be built (#126): load the default scene instead and say
+ * why. Only if the default scene itself fails does the simulation stop.
+ */
+function firstLoadFailed(message: string, asked: SceneLoadOptions | undefined): void {
+  console.error('StickPhysics: the scene could not be built', message);
+  if (asked && isDefaultScene(asked)) {
+    failPhysics('the scene could not be built', message);
+    return;
+  }
+  const label = asked?.preset ? SCENE_PRESETS[asked.preset].label : 'chosen';
+  showDefaultScene();
+  if (loadScene(DEFAULT_PRESET, DEFAULT_STICK) !== undefined) return; // it stopped, and said so
+  controls.showNotice(
+    `The ${label} scene could not be built (${message}). Showing the default scene instead.`,
   );
-});
+}
+
+/** The scene the page starts with: its preset, the standard stick, the default settings. */
+function isDefaultScene(o: SceneLoadOptions): boolean {
+  return (
+    o.preset === DEFAULT_PRESET &&
+    JSON.stringify(o.stick) === JSON.stringify(DEFAULT_STICK) &&
+    (o.surface ?? DEFAULT_SURFACE) === DEFAULT_SURFACE &&
+    (o.gravitySI ?? STANDARD_GRAVITY_SI) === STANDARD_GRAVITY_SI
+  );
+}
+
+/** Puts every panel on the default scene (it is not loaded here). */
+function showDefaultScene(): void {
+  showLoadOptions({
+    preset: DEFAULT_PRESET,
+    stick: DEFAULT_STICK,
+    surface: DEFAULT_SURFACE,
+    gravitySI: STANDARD_GRAVITY_SI,
+  });
+}
+
+/** Puts the scene, stick and settings panels on `o` (it is not loaded here). */
+function showLoadOptions(o: SceneLoadOptions): void {
+  const preset = o.preset ?? DEFAULT_PRESET;
+  const surface = o.surface ?? DEFAULT_SURFACE;
+  sceneControls.setPreset(preset);
+  help.setMode(preset);
+  stickPanel.setApplied(o.stick ?? DEFAULT_STICK);
+  controls.setSettings(surface, o.gravitySI ?? STANDARD_GRAVITY_SI);
+  view?.setGroundColor(GROUND_COLORS[surface]);
+}
+
+/**
+ * "Restart simulation" (#126): a new worker and client. The builder's description and undo
+ * history, and every panel's values, live on this thread and carry over; once the new engine is
+ * ready, `rebuildAfterRestart` builds the scene the planner chooses.
+ */
+function restartPhysics(): void {
+  if (!failed) return;
+  recoveryPanel.showRestarting();
+  failed = false;
+  restarting = true;
+  loads.clear();
+  builderLoads.clear();
+  try {
+    worker = createWorker();
+  } catch (error) {
+    restarting = false;
+    failPhysics('the physics engine failed to start', error);
+    return;
+  }
+  client = new SimClient(worker as unknown as WorkerPort);
+  wirePhysics(client, worker);
+  // The settings the worker keeps for every scene; the friction settings go with the scene's
+  // attach (`triggers.attach`).
+  client.overlay = overlay.visible;
+  client.recording = replayControls.recording;
+  client.setAutoSlowMotion(triggers.autoSlowMotion);
+  client.setVisible(!document.hidden);
+}
+
+/** The restarted engine is ready: build what the planner says (see `RecoveryPlanner`). */
+function rebuildAfterRestart(): void {
+  const plan = recovery.restart();
+  if (plan.kind === 'default') {
+    showDefaultScene();
+    if (loadScene(DEFAULT_PRESET, DEFAULT_STICK) === undefined) {
+      controls.showNotice(
+        'Restarted with the default scene: the scene that stopped could not run again.',
+      );
+    }
+    return;
+  }
+  // Exactly what built (not edits made since that never built): the scene, stick, builder
+  // description and press layout it was built with; the surface and gravity as they are now (they
+  // change a running scene without a rebuild).
+  const { options } = plan;
+  showLoadOptions({ ...options, surface: controls.surface, gravitySI: controls.gravitySI });
+  if (options.preset === 'builder' && options.description) {
+    builder.restore(
+      options.description,
+      plan.kind === 'takeBackEdit'
+        ? 'Not applied: this edit stopped the simulation, so it was taken back (Undo brings it back).'
+        : undefined,
+    );
+  }
+  pressLayout.load(options.pressLayout);
+  loadScene(plan.options.preset ?? DEFAULT_PRESET, plan.options.stick ?? DEFAULT_STICK);
+}
 
 /**
  * Asks the worker to build the scene for `preset` with `stick` and the current settings: a fresh
@@ -341,22 +499,29 @@ worker.addEventListener('error', (event) => {
  * worker builds the new world before it disposes the old one, so if building fails the old scene
  * keeps running. Returns an error message if the options are invalid (nothing is built).
  */
-function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefined {
+function loadScene(
+  preset: ScenePreset,
+  stick: StickDefinition,
+  { fromEdit = false }: { fromEdit?: boolean } = {},
+): string | undefined {
   if (client.status !== 'ready' || failed) return 'the physics engine has not loaded';
-  const error = client.load({
+  const options: SceneLoadOptions = {
     preset,
     stick,
     surface: controls.surface,
     gravitySI: controls.gravitySI,
     description: builder.description,
     pressLayout: pressLayout.layoutFor(stick),
-  });
+  };
+  const error = client.load(options);
   if (error === undefined) {
     if (preset === 'builder') builderLoads.add(client.lastLoadId);
+    loads.set(client.lastLoadId, { options, fromEdit });
     return undefined;
   }
-  if (!scene) {
-    failPhysics('the scene could not be built', error);
+  if (!client.scene) {
+    // Nothing runs yet in this worker (#126): the default scene instead.
+    firstLoadFailed(error, options);
   } else {
     // Keep the scene that works; the select stays on the preset that failed to build.
     console.error(`StickPhysics: the ${preset} scene could not be built`, error);
@@ -368,6 +533,20 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
 function attachScene(next: RemoteScene): void {
   if (failed) return;
   const first = scene === undefined;
+  // A Restart's scene, too: the simulation runs again (#126).
+  recoveryPanel.hide();
+  sceneBuiltAt = performance.now() / 1000;
+  const asked = loads.get(next.id);
+  if (asked) recovery.sceneBuilt(next.id, asked.options, asked.fromEdit);
+  // Loads up to this one are settled (built, or replaced by it).
+  for (const id of loads.keys()) if (id < next.id) loads.delete(id);
+  for (const id of builderLoads) if (id < next.id) builderLoads.delete(id);
+  // The time scale a stopped simulation ran at, and its poke tool (#126).
+  const restored = carried;
+  carried = undefined;
+  if (restored && restored.timeScale !== next.controller.timeScale) {
+    next.controller.timeScale = restored.timeScale;
+  }
   scene = next;
   sim = next.controller;
   view?.clearViews();
@@ -414,6 +593,10 @@ function attachScene(next: RemoteScene): void {
   builder.attach(
     isBuilder ? { scene: next, controller: next.controller, views: stickViews } : undefined,
   );
+  if (restored) {
+    simControls.refresh();
+    triggers.setPokeTool(restored.pokeTool);
+  }
   if (first) {
     // A share link (#16) replaces the default scene once it has been built.
     void loadSharedScene();
@@ -492,13 +675,32 @@ function refreshPanel(): void {
   quickBar.refresh();
 }
 
-function failPhysics(what: string, error: unknown): void {
+/**
+ * The simulation stopped after an error (`sceneId`: the scene it ran, when the worker said). The
+ * error goes to the console for bug reports; the panels are disabled, but keep their values and
+ * the builder its description and undo history, and "Restart simulation" starts a new worker
+ * (#126).
+ */
+function failPhysics(what: string, error: unknown, sceneId?: number): void {
   console.error(`StickPhysics: ${what}`, error);
   if (failed) return;
   failed = true;
+  restarting = false;
+  const running = client.scene;
+  const failedId = sceneId ?? running?.id;
+  recovery.failed(
+    failedId,
+    running && running.id === failedId ? running.build?.phase : undefined,
+    running ? performance.now() / 1000 - sceneBuiltAt : 0,
+  );
+  carried = {
+    timeScale: sim?.timeScale ?? carried?.timeScale ?? 1,
+    pokeTool: triggers.pokeToolOn || (carried?.pokeTool ?? false),
+  };
   sim = undefined;
   // Nothing steps any more (as before #106, when stopping the frame loop's stepping did it).
   worker.terminate();
+  client.dispose();
   simControls.disable();
   replayControls.disable();
   sceneControls.disable();
@@ -508,7 +710,14 @@ function failPhysics(what: string, error: unknown): void {
   sceneFile.disable();
   pressLayout.disable();
   hook.physics = 'error';
-  controls.showError(`Sorry, ${what}. Reload the page to try again.`);
+  const sentence = what.charAt(0).toUpperCase() + what.slice(1);
+  controls.disablePhysics();
+  // The heading says it stopped; the message says why, when that tells the user more.
+  recoveryPanel.show(
+    what === 'the simulation stopped after an error'
+      ? 'An error stopped it. The details are in the browser console.'
+      : `${sentence}. The details are in the browser console.`,
+  );
 }
 
 function simHook(remote: RemoteScene): SimTestHook {

@@ -72,6 +72,12 @@ const handle = (message: ClientMessage) => {
   }
   host.apply(message);
   post(host.takeMessage());
+  // Test only (#126): an error thrown outside the host, as a crash in the worker itself would be.
+  if (message.commands.some((c) => c.type === 'testFail' && c.mode === 'worker')) {
+    setTimeout(() => {
+      throw new Error('StickPhysics test failure: the worker threw (forced by the test hook)');
+    });
+  }
 };
 
 scope.onmessage = (event) => {

@@ -98,7 +98,17 @@ export type Command =
       readonly action: 'enter' | 'exit' | 'play' | 'pause';
     }
   | { readonly type: 'seek'; readonly sceneId: number; readonly time: number }
-  | { readonly type: 'query'; readonly id: number; readonly query: 'holdingFriction' };
+  | { readonly type: 'query'; readonly id: number; readonly query: 'holdingFriction' }
+  /**
+   * Test only (#126; the e2e hook's `debug.failPhysics`): `step` makes the next tick throw, as a
+   * non-finite body would (the host's `error` event); `worker` throws in the worker outside the
+   * host (the worker's `error` event); `load` makes the next load fail to build (`loadFailed`).
+   * It harms nothing but this page's own simulation, which "Restart simulation" recovers.
+   */
+  | { readonly type: 'testFail'; readonly mode: TestFailMode };
+
+/** See the `testFail` command. */
+export type TestFailMode = 'step' | 'worker' | 'load';
 
 /** Every command one main-thread task issued, applied whole and in order (ADR 006 §3). */
 export interface CommandBatch {

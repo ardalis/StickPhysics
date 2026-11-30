@@ -91,14 +91,24 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   ground.receiveShadow = true;
   scene.add(ground);
   // 5 cm grid squares; lifted 0.5 mm so it does not z-fight the ground.
-  const grid = new THREE.GridHelper(GROUND_SIZE, Math.round(GROUND_SIZE / 0.05), 0x8a7f70, 0xa89e90);
+  const grid = new THREE.GridHelper(
+    GROUND_SIZE,
+    Math.round(GROUND_SIZE / 0.05),
+    0x8a7f70,
+    0xa89e90,
+  );
   grid.position.y = 0.0005;
   (grid.material as THREE.Material).transparent = true;
   (grid.material as THREE.Material).opacity = 0.5;
   scene.add(grid);
 
   const views: { source: PoseSource; mesh: THREE.Mesh }[] = [];
-  const disposables: { dispose(): void }[] = [groundMaterial, ground.geometry, grid.geometry];
+  const disposables: { dispose(): void }[] = [
+    groundMaterial,
+    ground.geometry,
+    grid.geometry,
+    grid.material as THREE.Material,
+  ];
 
   const syncViews = () => {
     for (const { source, mesh } of views) {

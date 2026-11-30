@@ -71,7 +71,11 @@ export type Command =
   | { readonly type: 'removePressPoint'; readonly index: number }
   /** The builder's Settle (#12): release and settle, playing. */
   | { readonly type: 'settle' }
-  | { readonly type: 'replay'; readonly action: 'enter' | 'exit' | 'toggle' }
+  /**
+   * Replay mode (#29). Play and pause say what the user saw: a toggle could flip the wrong way
+   * if the replay reached its end in the worker meanwhile.
+   */
+  | { readonly type: 'replay'; readonly action: 'enter' | 'exit' | 'play' | 'pause' }
   | { readonly type: 'seek'; readonly time: number }
   | { readonly type: 'query'; readonly id: number; readonly query: 'holdingFriction' };
 

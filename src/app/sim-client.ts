@@ -58,6 +58,22 @@ export type EngineStatus = 'loading' | 'ready' | 'error';
 
 /** {@link FixedStepLoop.alpha}'s upper bound: the largest double below 1. */
 const MAX_ALPHA = 1 - Number.EPSILON / 2;
+/** Above this, an extrapolated α eases towards 1 instead of stopping at it. */
+const SOFT_ALPHA_KNEE = 0.9;
+
+/**
+ * `raw` (≥ 0) as it is up to {@link SOFT_ALPHA_KNEE}, then easing towards 1 but rising for as long
+ * as `raw` does: when the worker's next frame is late (a busy machine), the views slow down
+ * rather than freeze on one pose, and each display frame still draws (#30).
+ */
+export function softAlpha(raw: number): number {
+  if (raw <= SOFT_ALPHA_KNEE) return raw;
+  const room = 1 - SOFT_ALPHA_KNEE;
+  return Math.min(
+    SOFT_ALPHA_KNEE + room * (1 - Math.exp(-(raw - SOFT_ALPHA_KNEE) / room)),
+    MAX_ALPHA,
+  );
+}
 
 type Listener<T> = (value: T) => void;
 
@@ -225,7 +241,7 @@ export class SimClient {
     const frameDt = this.current?.info.frameDt ?? 1 / 240;
     const speed = s.simSpeed > 0 ? s.simSpeed : s.timeScale;
     const ahead = ((this.now() - this.receivedAt) * speed) / frameDt;
-    return Math.min(Math.max(s.alpha + ahead, 0), MAX_ALPHA);
+    return softAlpha(Math.max(s.alpha + ahead, 0));
   }
 
   // ---- internals shared with the remote objects ---------------------------------------------
@@ -943,7 +959,10 @@ export class RemoteReplay {
   togglePlaying(): boolean {
     if (!this.active) return false;
     const playing = !this.state.playing;
-    this.client.sendPredicting({ type: 'replay', action: 'toggle' }, { replayPlaying: playing });
+    this.client.sendPredicting(
+      { type: 'replay', action: playing ? 'play' : 'pause' },
+      { replayPlaying: playing },
+    );
     return playing;
   }
 

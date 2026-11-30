@@ -230,13 +230,12 @@ test('the layout editor places press points: the stick holds the new layout, sha
   await page.goto(link);
   await waitForSim(page);
   await expect.poll(async () => (await sim(page)).preset).toBe('three-point-bend');
+  // The link only changes the hash, so the old bend is still running; the shared one replaces it
+  // when the physics worker has built it (#106): poll for it.
+  await expect
+    .poll(async () => (await layout()).map((p) => p.name))
+    .toEqual(['Left support', 'Right support', 'Centre press', 'Point 4']);
   const shared = await layout();
-  expect(shared.map((p) => p.name)).toEqual([
-    'Left support',
-    'Right support',
-    'Centre press',
-    'Point 4',
-  ]);
   expect(shared[2]!.x).toBe(1.5);
   await heldBy(4);
 

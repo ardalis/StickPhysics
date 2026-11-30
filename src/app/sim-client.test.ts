@@ -6,7 +6,7 @@ import { sceneLoadError, type SceneLoadOptions } from '../sim/scene-load';
 import { DEFAULT_STICK } from '../sim/stick-definition';
 import type { ClientMessage, CommandBatch, HostMessage } from '../worker/protocol';
 import { SimHost } from '../worker/sim-host';
-import { SimClient, type WorkerPort } from './sim-client';
+import { SimClient, softAlpha, type WorkerPort } from './sim-client';
 
 // The main thread's mirror of the physics worker (#106, ADR 006), connected to a real SimHost
 // in-process. Batches and state messages are held until `pump()`, so a test can look at the
@@ -294,6 +294,21 @@ describe('SimClient', () => {
     expect(c.client.interpolationAlpha()!).toBeLessThan(1);
     c.scene.controller.pause();
     expect(c.client.interpolationAlpha()).toBeUndefined();
+  });
+});
+
+describe('softAlpha', () => {
+  it('passes α through up to the knee, then rises towards 1 without reaching it', () => {
+    expect(softAlpha(0)).toBe(0);
+    expect(softAlpha(0.5)).toBe(0.5);
+    expect(softAlpha(0.9)).toBe(0.9);
+    let previous = 0.9;
+    for (const raw of [0.95, 1, 1.2, 1.5, 2]) {
+      const a = softAlpha(raw);
+      expect(a).toBeGreaterThan(previous);
+      expect(a).toBeLessThan(1);
+      previous = a;
+    }
   });
 });
 

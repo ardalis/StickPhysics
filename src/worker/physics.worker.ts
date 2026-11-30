@@ -26,7 +26,8 @@ const host = new SimHost({ now });
 let visible = true;
 let ready = false;
 let last = now();
-let timer: ReturnType<typeof setTimeout> | undefined;
+/** Whether a tick is due (by timer or at once); none while hidden or after a failure. */
+let scheduled = false;
 /** Batches that arrived while Jolt was still loading. */
 const queued: ClientMessage[] = [];
 
@@ -34,8 +35,19 @@ const post = (message: HostMessage | undefined) => {
   if (message) scope.postMessage(message, transferablesOf(message));
 };
 
-const tick = () => {
-  timer = undefined;
+// A zero-delay timer is clamped, and on a busy machine it can wake hundreds of milliseconds late
+// (measured: 4–6 ticks/s with every core busy, 0.02× sim speed instead of 0.2×). A message to
+// itself runs as soon as the thread is free.
+const channel = new MessageChannel();
+channel.port1.onmessage = () => tick();
+const schedule = (delayMs: number) => {
+  scheduled = true;
+  if (delayMs > 1) setTimeout(tick, delayMs);
+  else channel.port2.postMessage(undefined);
+};
+
+function tick(): void {
+  scheduled = false;
   if (!visible || host.hasFailed) {
     post(host.takeMessage());
     return;
@@ -44,16 +56,17 @@ const tick = () => {
   host.tick(start - last);
   last = start;
   post(host.takeMessage());
-  timer = setTimeout(tick, Math.max(0, TICK_MS - (now() - start) * 1000));
-};
+  // Light scenes wait for the next display frame or so; a scene that cannot keep up goes on.
+  schedule(TICK_MS - (now() - start) * 1000);
+}
 
 const handle = (message: ClientMessage) => {
   if (message.kind === 'visible') {
     visible = message.visible;
-    if (visible && timer === undefined) {
+    if (visible && !scheduled) {
       // Hidden time is not owed (as when requestAnimationFrame stopped the old loop).
       last = now();
-      timer = setTimeout(tick, 0);
+      schedule(0);
     }
     return;
   }
@@ -72,7 +85,7 @@ loadJolt({ wasmUrl: joltWasmUrl }).then(
     post({ kind: 'ready' });
     for (const message of queued.splice(0)) handle(message);
     last = now();
-    timer = setTimeout(tick, 0);
+    schedule(0);
   },
   (error: unknown) => {
     post({ kind: 'fatal', message: error instanceof Error ? error.message : String(error) });

@@ -276,7 +276,7 @@ export class SimHost {
       case 'replay':
         if (command.action === 'enter') session.enter();
         else if (command.action === 'exit') session.exit();
-        else session.togglePlaying();
+        else if ((command.action === 'play') !== session.state.playing) session.togglePlaying();
         break;
       case 'seek':
         session.seek(command.time);

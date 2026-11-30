@@ -213,6 +213,13 @@ describe('SimHost', () => {
     expect(m.snapshot!.replay.playing).toBe(false);
     // The views draw the recording's first sample, not the live poses.
     expect([...m.snapshot!.poses]).not.toEqual([...live.poses]);
+    // Pause and play say what the user saw: pausing a paused replay leaves it paused.
+    send({ type: 'replay', action: 'pause' });
+    expect(take().snapshot!.replay.playing).toBe(false);
+    send({ type: 'replay', action: 'play' });
+    expect(take().snapshot!.replay.playing).toBe(true);
+    send({ type: 'replay', action: 'play' });
+    expect(take().snapshot!.replay.playing).toBe(true);
 
     send({ type: 'replay', action: 'exit' });
     m = take();

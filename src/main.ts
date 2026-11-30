@@ -37,6 +37,15 @@ import { bindTriggerPanel } from './ui/trigger-panel';
 
 /** How often the panel's press point forces refresh, s. */
 const PANEL_REFRESH_SECONDS = 0.2;
+/**
+ * On software WebGL (#57), drawing between frames (#30) is CPU work in the browser's GPU process,
+ * and it starves the physics worker: with two or more such pages on one machine (parallel e2e
+ * workers), the worker got 4–20× less sim speed while the pages drew 30–40 fps, and its speed came
+ * back when draws were capped. So there, while the worker cannot keep up (`isBehind`), at most
+ * this many draws show each physics frame; a new frame, a camera move or anything else visible
+ * still draws at once, and a scene that keeps up (slow motion) draws every display frame.
+ */
+const MAX_SOFTWARE_DRAWS_PER_FRAME = 2;
 
 const hook = installTestHook();
 
@@ -179,6 +188,11 @@ if (view) {
 }
 
 let sincePanelRefresh = 0;
+const softwareWebGL = view?.quality.tier === 'software';
+/** The physics frame the last draws showed, how many draws showed it, and the α last passed. */
+let drawnFrame: string | undefined;
+let drawsOfFrame = 0;
+let passedAlpha: number | undefined;
 startFrameDriver((dt) => {
   // What the views will read (see the render call below); empty without a simulation.
   let simStateKey = '';
@@ -212,12 +226,21 @@ startFrameDriver((dt) => {
   // redraws every display frame. At rest or paused, α is undefined: one last draw snaps to the
   // latest frame and the page goes idle. A replay (#29) pauses the sim, so its views snap to the
   // replayed poses, and its render key redraws as the shown time moves.
+  let alpha = moving ? client.interpolationAlpha() : undefined;
+  const state = client.snapshot;
+  const frameKey = state && `${state.sceneId}:${state.frameCount}`;
+  if (frameKey !== drawnFrame) {
+    drawnFrame = frameKey;
+    drawsOfFrame = 0;
+  }
+  // An unchanged α asks for no draw (see MAX_SOFTWARE_DRAWS_PER_FRAME).
+  if (softwareWebGL && state?.isBehind && alpha !== undefined && passedAlpha !== undefined) {
+    if (drawsOfFrame >= MAX_SOFTWARE_DRAWS_PER_FRAME) alpha = passedAlpha;
+  }
+  passedAlpha = alpha;
   const drew =
-    view?.render(
-      simStateKey + (s?.replay.renderKey ?? ''),
-      s?.state?.frameCount,
-      moving ? client.interpolationAlpha() : undefined,
-    ) ?? false;
+    view?.render(simStateKey + (s?.replay.renderKey ?? ''), s?.state?.frameCount, alpha) ?? false;
+  if (drew) drawsOfFrame++;
   fps.record(dt, drew);
 });
 

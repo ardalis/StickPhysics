@@ -34,7 +34,7 @@ When several worktrees run e2e at once, a run that finds 4173 taken reuses the o
 
 ### 2. Port and server
 
-- [x] `e2e/support/port.ts`-free logic in `playwright.config.ts`: `E2E_PORT` / CI 4173 / free port,
+- [x] Port logic in `playwright.config.ts`: `E2E_PORT` / CI 4173 / free port,
       shared with workers through `process.env.E2E_PORT`
 - [x] `reuseExistingServer` only with `E2E_REUSE_SERVER=1` and an explicit `E2E_PORT`
 - [x] `e2e/support/global-setup.ts`: compare served build id with `dist/index.html`

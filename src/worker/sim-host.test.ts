@@ -259,7 +259,8 @@ describe('SimHost', () => {
   it('holds friction settings back while a woven bomb loads (it tensions at its own μ)', () => {
     create();
     send({ type: 'friction', global: 0.05, overrides: [] });
-    load({ preset: 'basket-weave' });
+    // At a gravity no settled state ships for, so it loads by settling (#131).
+    load({ preset: 'basket-weave', gravitySI: 9.5 });
     const m = take();
     expect(m.snapshot!.weavePhase).toBe('loading');
     const own = DEFAULT_STICK.staticFriction;

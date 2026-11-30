@@ -703,6 +703,16 @@ export class RemoteController {
     return this.s?.posesMoving ?? false;
   }
 
+  /** Settled and frozen (#131): nothing steps until a change thaws it. */
+  get frozen(): boolean {
+    return this.s?.frozen ?? false;
+  }
+
+  /** Settle runs hidden (#131): the views show the poses from before it. */
+  get preparing(): boolean {
+    return this.s?.preparing ?? false;
+  }
+
   /** The stability readout (#13) while the overlay tracks it. */
   stability(): StabilityReport | undefined {
     return this.s?.stats.stability;

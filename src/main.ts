@@ -574,6 +574,12 @@ function simHook(remote: RemoteScene): SimTestHook {
     get weavePhase() {
       return remote.weave?.phase;
     },
+    get frozen() {
+      return controller.frozen;
+    },
+    get preparing() {
+      return controller.preparing;
+    },
     get stability() {
       const s = controller.stability();
       return (

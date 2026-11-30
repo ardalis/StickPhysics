@@ -22,7 +22,12 @@ import { DEFAULT_EXPLOSION_OPTIONS } from '../sim/explosion';
 import { MAX_STICK_FRICTION } from '../sim/friction-control';
 import type { Vec3 } from '../sim/math';
 import type { TriggersTestHook } from '../test-hook';
-import { WOVEN_BOMB_RELOADING, wovenBombOutcomeMessage } from './settle-format';
+import {
+  WOVEN_BOMB_ARMED,
+  WOVEN_BOMB_PREPARING,
+  WOVEN_BOMB_RELOADING,
+  wovenBombOutcomeMessage,
+} from './settle-format';
 
 export { EXPLOSION_TIME_SCALE };
 /** How often the predicted holding threshold is re-read, s (one contact-cache read each). */
@@ -283,7 +288,25 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
         }
       });
       const offPoked = scene.onPoked((poke) => (lastPoke = poke));
-      const offState = scene.onState((state) => run(() => sample(scene, state)));
+      const offState = scene.onState((state) =>
+        run(() => {
+          showPreparing(state);
+          sample(scene, state);
+        }),
+      );
+      // The bomb settling out of sight (#131): say so while it does, and clear it after.
+      const showPreparing = (state: Snapshot) => {
+        if (!scene.weave) return;
+        const shown = status.textContent;
+        // "Loading the bomb again…" after a Reset already says it: one announcement, not two.
+        const saysLoading = shown === WOVEN_BOMB_PREPARING || shown === WOVEN_BOMB_RELOADING;
+        if (state.preparing) {
+          if (!saysLoading) status.textContent = WOVEN_BOMB_PREPARING;
+        } else if (saysLoading && state.weavePhase === 'armed') {
+          // Say it is ready, rather than going silent (an unsettled outcome says its own).
+          status.textContent = WOVEN_BOMB_ARMED;
+        }
+      };
       // The worker switched to slow motion; Reset brings the time scale before it back.
       const offExplosion = scene.onExplosion((scaleBefore) => {
         scaleBeforeSlow = scaleBefore;

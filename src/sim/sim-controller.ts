@@ -6,6 +6,12 @@
  * elapsed wall time, exactly as it would call `FixedStepLoop.advance`; tests call it (or
  * {@link SimController.stepOnce}) directly.
  *
+ * **Freezing (#131).** A settled scene can be frozen: {@link SimController.freeze} stops all
+ * stepping (not even a paused-style Step), so every body keeps its pose bit for bit and nothing
+ * moves on screen. No step runs while frozen, so thawing needs no restore: the world is exactly
+ * the state that froze. Step and Reset thaw it; the owner (the worker's `SimHost`) decides when
+ * to freeze and which other changes thaw.
+ *
  * Reset restores a Jolt snapshot (`PhysicsWorld.saveState`) rather than rebuilding the scene, so
  * the bodies (and everything holding them, like the renderer) stay the same objects. See
  * `WorldSnapshot` for what a snapshot does and does not include, and
@@ -91,6 +97,7 @@ export class SimController {
   elasticEnergySource: ElasticEnergySource | undefined;
 
   private running: boolean;
+  private isFrozen = false;
   private initial: WorldSnapshot;
   private saved: WorldSnapshot | undefined;
   private contacts: ContactCounter | undefined;
@@ -127,6 +134,30 @@ export class SimController {
 
   get playing(): boolean {
     return this.running;
+  }
+
+  /** Whether stepping is frozen (#131): see {@link freeze}. */
+  get frozen(): boolean {
+    return this.isFrozen;
+  }
+
+  /**
+   * Stops stepping until {@link thaw}: {@link advance} runs no frame while frozen (playing or
+   * not), so the world stays bit-identical. Play and pause still change {@link playing}, which
+   * applies again once thawed. Call it on a scene at rest (#131).
+   */
+  freeze(): void {
+    this.assertAlive();
+    this.isFrozen = true;
+    this.loop.reset();
+  }
+
+  /** Lets {@link advance} step again; time accumulates afresh. No-op unless frozen. */
+  thaw(): void {
+    this.assertAlive();
+    if (!this.isFrozen) return;
+    this.isFrozen = false;
+    this.loop.reset();
   }
 
   /** Whether {@link stats} counts contacts. Turn off while nobody looks: it slows stepping. */
@@ -194,7 +225,7 @@ export class SimController {
 
   /** Measured simulated s per wall s; 0 while paused. */
   get simSpeed(): number {
-    return this.running ? this.loop.simSpeed : 0;
+    return this.running && !this.isFrozen ? this.loop.simSpeed : 0;
   }
 
   /**
@@ -202,7 +233,7 @@ export class SimController {
    * `undefined` while paused, when nothing should interpolate (a Step shows exactly its frame).
    */
   get interpolationAlpha(): number | undefined {
-    return this.running ? this.loop.alpha : undefined;
+    return this.running && !this.isFrozen ? this.loop.alpha : undefined;
   }
 
   /**
@@ -222,7 +253,7 @@ export class SimController {
    */
   get posesMoving(): boolean {
     this.refreshPoses();
-    return this.posesBumped;
+    return this.posesBumped && !this.isFrozen; // frozen: nothing will move (#131)
   }
 
   /** Simulated time, s (the world's). */
@@ -259,19 +290,40 @@ export class SimController {
 
   /**
    * Accounts for `realDtSeconds` of wall time: steps the world while playing, does nothing while
-   * paused (paused time is not owed later).
+   * paused or frozen (that time is not owed later).
    */
   advance(realDtSeconds: number): void {
     this.assertAlive();
-    if (this.running) this.loop.advance(realDtSeconds);
+    if (this.running && !this.isFrozen) this.loop.advance(realDtSeconds);
   }
 
-  /** Advances exactly one fixed frame. Only while paused; returns whether it stepped. */
+  /** Advances exactly one fixed frame. Only while paused; returns whether it stepped. Thaws. */
   stepOnce(): boolean {
     this.assertAlive();
     if (this.running) return false;
+    this.thaw();
     this.stepWorld();
     return true;
+  }
+
+  /**
+   * Steps whole frames, playing or paused, until `done()` is true or `budgetSeconds` of wall
+   * time (by `now`, s) has gone, at least one frame unless already done: the hidden Settle
+   * (#131), which runs as fast as the machine allows rather than at the time scale. Thaws.
+   * Returns the frames stepped. Time the loop had accumulated is dropped, not owed.
+   */
+  fastForward(done: () => boolean, budgetSeconds: number, now: () => number): number {
+    this.assertAlive();
+    this.thaw();
+    const start = now();
+    let frames = 0;
+    while (!done()) {
+      this.stepWorld();
+      frames++;
+      if (now() - start >= budgetSeconds) break;
+    }
+    this.loop.reset();
+    return frames;
   }
 
   /** Remembers the current state as the target for {@link reset}, replacing any earlier save. */
@@ -313,7 +365,7 @@ export class SimController {
    * Restores the last saved state, or the initial state if nothing usable was saved. Snapshots
    * taken before a body or constraint was added or removed no longer fit and are dropped; if even the initial
    * one no longer fits, the current state becomes the new initial state (nothing moves).
-   * Keeps the play/pause state and time scale. Returns what was restored.
+   * Keeps the play/pause state and time scale; thaws (#131: the reset listeners may freeze it again). Returns what was restored.
    */
   reset(): ResetTarget {
     this.assertAlive();
@@ -331,6 +383,7 @@ export class SimController {
         this.initial = this.world.saveState();
       }
     }
+    this.isFrozen = false;
     this.loop.reset();
     this.contacts?.markStale();
     this.detector?.reset();
@@ -359,7 +412,7 @@ export class SimController {
       playing: this.running,
       timeScale: this.loop.timeScale,
       simSpeed: this.simSpeed,
-      isBehind: this.running && this.loop.isBehind,
+      isBehind: this.running && !this.isFrozen && this.loop.isBehind,
       bodyCount: world.bodyCount,
       contactCount: this.contacts?.count,
       kineticEnergy: totalKineticEnergy(world.allBodies().filter(isInWorld)),

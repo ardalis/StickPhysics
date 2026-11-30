@@ -267,6 +267,12 @@ export class NonFiniteBodyStateError extends Error {
   }
 }
 
+/** A world's state as plain bytes ({@link PhysicsWorld.serializeState}, #131). */
+export interface SerializedWorldState {
+  readonly frameCount: number;
+  readonly bytes: Uint8Array;
+}
+
 /**
  * A saved copy of a world's bodies, contacts and constraints (Jolt `SaveState`), plus its frame
  * count, made by {@link PhysicsWorld.saveState}. Restoring one is bit-exact: stepping afterwards
@@ -511,6 +517,90 @@ export class PhysicsWorld {
       throw new Error('restoreState: Jolt could not restore the snapshot.');
     }
     this.frames = snapshot.frameCount;
+  }
+
+  /**
+   * The bodies, contacts and constraints as bytes (Jolt `SaveState` through a `StateRecorderJS`,
+   * the same parts as {@link saveState}), plus the frame count: plain data that outlives this
+   * world, for {@link restoreSerializedState} on a world built the same way (#131). The bytes are
+   * Jolt's own state layout: they fit only the same Jolt build and the same bodies and
+   * constraints, created in the same order.
+   */
+  serializeState(): SerializedWorldState {
+    this.assertAlive();
+    const J = this.jolt;
+    const chunks: Uint8Array[] = [];
+    let length = 0;
+    const recorder = new J.StateRecorderJS();
+    recorder.WriteBytes = ((data: number, size: number) => {
+      chunks.push(J.HEAPU8.slice(data, data + size));
+      length += size;
+    }) as unknown as typeof recorder.WriteBytes;
+    recorder.ReadBytes = (() => {
+      throw new Error('serializeState: the recorder is write-only');
+    }) as unknown as typeof recorder.ReadBytes;
+    recorder.IsEOF = (() => false) as unknown as typeof recorder.IsEOF;
+    recorder.IsFailed = (() => false) as unknown as typeof recorder.IsFailed;
+    try {
+      this.system.SaveState(recorder, serializedStateMask(J));
+    } finally {
+      J.destroy(recorder);
+    }
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return { frameCount: this.frames, bytes };
+  }
+
+  /**
+   * Restores a {@link serializeState} state (#131), frame count included. Returns false, leaving
+   * the world as it was, if the bytes do not fit this world (another Jolt build, or other bodies
+   * or constraints); then nothing was applied.
+   */
+  restoreSerializedState(state: SerializedWorldState): boolean {
+    this.assertAlive();
+    // Jolt can fail half way and leave the world half restored: keep a copy to go back to.
+    const before = this.saveState();
+    const gravity = this.gravity();
+    const J = this.jolt;
+    const { bytes } = state;
+    let offset = 0;
+    let failed = false;
+    const recorder = new J.StateRecorderJS();
+    recorder.ReadBytes = ((data: number, size: number) => {
+      if (offset + size > bytes.length) {
+        failed = true;
+        J.HEAPU8.fill(0, data, data + size);
+        return;
+      }
+      J.HEAPU8.set(bytes.subarray(offset, offset + size), data);
+      offset += size;
+    }) as unknown as typeof recorder.ReadBytes;
+    recorder.WriteBytes = (() => {
+      throw new Error('restoreSerializedState: the recorder is read-only');
+    }) as unknown as typeof recorder.WriteBytes;
+    recorder.IsEOF = (() => offset >= bytes.length) as unknown as typeof recorder.IsEOF;
+    recorder.IsFailed = (() => failed) as unknown as typeof recorder.IsFailed;
+    let ok: boolean;
+    try {
+      ok = this.system.RestoreState(recorder) && !failed && offset === bytes.length;
+    } finally {
+      J.destroy(recorder);
+    }
+    if (!ok) {
+      this.restoreState(before);
+      this.setGravity(gravity);
+      before.dispose();
+      return false;
+    }
+    before.dispose();
+    // The global part also brought the saved gravity: the world's own is a user setting.
+    this.setGravity(gravity);
+    this.frames = state.frameCount;
+    return true;
   }
 
   /** @internal Called by {@link WorldSnapshot.dispose}. */
@@ -824,6 +914,17 @@ export class PhysicsWorld {
   private assertAlive(): void {
     if (this.disposed) throw new Error('PhysicsWorld: used after dispose().');
   }
+}
+
+/**
+ * {@link snapshotStateMask} plus Jolt's global state: gravity and the previous step's length. A
+ * snapshot restored into the world it came from has the right previous step length already; a
+ * fresh world has none, and its first step would then drop the contacts' and constraints'
+ * warm-start impulses (Jolt scales them by this step's length over the previous one), so a loaded
+ * bomb would jump (#131). The gravity it brings is put back by the restore.
+ */
+function serializedStateMask(J: JoltModule) {
+  return (snapshotStateMask(J) | J.EStateRecorderState_Global) as typeof J.EStateRecorderState_All;
 }
 
 /** Bodies | Contacts | Constraints: everything but Jolt's global state (gravity). */

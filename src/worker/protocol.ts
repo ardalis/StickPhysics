@@ -198,6 +198,16 @@ export interface Snapshot {
   readonly alpha: number | undefined;
   readonly poseVersion: number;
   readonly posesMoving: boolean;
+  /**
+   * The scene is frozen (#131): settled, and nothing steps until a change thaws it. The page
+   * draws nothing new and the worker sends nothing while it stays so.
+   */
+  readonly frozen: boolean;
+  /**
+   * Settle runs hidden (#131, outside debug mode): `poses` hold the poses from before it, and
+   * the scene appears at rest once it ends.
+   */
+  readonly preparing: boolean;
   /** The saved state Reset returns to (if it still fits the world), s and frame. */
   readonly savedTime: number | undefined;
   readonly savedFrame: number | undefined;

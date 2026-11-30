@@ -178,7 +178,7 @@ describe('PressPoints', () => {
     ]);
     expect(world.constraintCount).toBe(constraints + 1);
     const end = stick.segments[0]!;
-    const push = forceToSim(0.05); // 50 mN, ≈ 5× the stick's weight
+    const push = forceToSim(0.05); // 50 mN, ≈ 3.4× the stick's weight
     const stop = applyForce(world, end, () => vec3(push, 0, push));
     const centre = () => stick.centerOfMass();
     const yaw = () => stick.segments[4]!.rotation().y;
@@ -407,6 +407,9 @@ describe('three-point-bend preset: release', () => {
     expect(r.spin).toBeGreaterThan(50); // measured ≈ 165 rad/s
     // It falls 10 cm, so count gravity's work: the springs released at most the stored energy.
     expect(r.peakMechanical).toBeLessThanOrEqual(RELEASE_ENERGY_MARGIN * r.stored);
+    // The centre press's guide (#55) let go with the support: the stick flew off sideways
+    // (measured to x ≈ −51 cm) rather than dropping on a line through the press (x ≈ 0).
+    expect(Math.abs(r.stick.centerOfMass().x)).toBeGreaterThan(10);
 
     expectSettledOnGround(r.stick, r.press, r.stored);
   });

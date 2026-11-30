@@ -12,14 +12,15 @@
  * The force each one exerts is **estimated from the stick's own bending moments**
  * ({@link estimatePressForces}), so no contact listener is needed.
  *
- * A press point can also be a **guide** ({@link PressPointSpec.guide}, #55): a notched tip that keeps
- * the stick from sliding along or across it, or turning about it, while leaving the press direction,
- * bending and roll free (a six-DOF constraint between the press body and the segment under it). A
- * stick without friction needs one: see `THREE_POINT_BEND` in `demo-scene.ts`.
+ * A press point can also be a **guide** ({@link PressPointSpec.guide}, #55): a notched tip that
+ * keeps the stick from sliding along or across it, or turning about it, while leaving the press
+ * direction, bending and roll free (a six-DOF constraint between the press body and the segment
+ * under it). A stick without friction needs one: see `THREE_POINT_BEND` in `demo-scene.ts`. The
+ * fixture lets go as soon as any press point is removed, so a released stick flies free.
  *
  * Removing a press point **parks** its body far below the ground rather than deleting it (and
- * disables its guide), so the world keeps the same bodies and #11's saved snapshots stay usable. All JS-side state follows
- * the world: the ramp clock is the world's frame count, and {@link PressPoints.syncFromWorld}
+ * disables every guide), so the world keeps the same bodies and #11's saved snapshots stay usable.
+ * All JS-side state follows the world: the ramp clock is the world's frame count, and {@link PressPoints.syncFromWorld}
  * re-reads which press points are parked after a snapshot is restored.
  *
  * Headless; sim units (cm, kg, s). Forces are reported in newtons for the UI.
@@ -86,8 +87,8 @@ export interface PressPointSpec {
   readonly rampTime?: number;
   /**
    * Also hold the stick where this press point touches it: no sliding along the stick (x) or
-   * across it (z), and no turning about the press direction (y), until the press point is
-   * removed. Default false.
+   * across it (z), and no turning about the press direction (y), until any press point is
+   * removed (the bend is released). Default false.
    */
   readonly guide?: boolean;
 }
@@ -122,7 +123,7 @@ interface PressPoint {
   readonly rampTime: number;
   /** Force direction in the stick frame (±y). */
   readonly localDirection: Vec3;
-  /** Its guide constraint, if {@link PressPointSpec.guide}; enabled while not removed. */
+  /** Its guide constraint, if {@link PressPointSpec.guide}; enabled until any point is removed. */
   readonly guide: SimConstraint | undefined;
   removed: boolean;
 }
@@ -224,8 +225,10 @@ export class PressPoints {
     if (!point || this.disposed) return false;
     const J = this.world.jolt;
     const id = point.body.jolt.GetID();
-    // Let go of the stick before the body is parked, or the guide would drag it along.
-    point.guide?.jolt.SetEnabled(false);
+    // Every guide lets go of the stick: the bend is being released. (Before the body is parked,
+    // or its own guide would drag the stick along; and a guide left on after a support is
+    // removed would hold the falling stick on a vertical line through the press.)
+    for (const p of this.points) p.guide?.jolt.SetEnabled(false);
     withTemps(J, (t) => {
       const parked = vec3(point.end.x, point.end.y - PARK_DROP, point.end.z);
       this.world.bodyInterface.SetPositionAndRotation(
@@ -257,9 +260,11 @@ export class PressPoints {
     if (this.disposed) return;
     for (const p of this.points) {
       p.removed = p.body.position().y < p.end.y - PARK_DROP / 2;
-      // A snapshot already restores it with the constraints; this keeps it consistent regardless.
-      p.guide?.jolt.SetEnabled(!p.removed);
     }
+    // A snapshot already restores the guides' enabled state with the constraints; this keeps
+    // them consistent with the parked state regardless.
+    const released = this.points.some((p) => p.removed);
+    for (const p of this.points) p.guide?.jolt.SetEnabled(!released);
     this.changed();
   }
 
@@ -400,7 +405,7 @@ export class PressPoints {
     return this.world.addConstraint(constraint, [body, segment]);
   }
 
-  /** The segment of the (straight) stick whose centre is nearest `x`, stick frame. */
+  /** The segment of the (straight) stick that contains `x` (at a joint, the +x one), stick frame. */
   private segmentAt(x: number): SimBody {
     const { length, segmentLength } = this.stick.params;
     const n = this.stick.segments.length;

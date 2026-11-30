@@ -155,7 +155,8 @@ restitution 1) set the Young's modulus, density and restitution limits.
   `src/sim/bend-limits.test.ts` checks the bend scene at the size corners. μ = 0 is the friction
   corner: a frictionless stick twists off the rollers (turning lowers its stored energy), so
   [#55](https://github.com/ardalis/StickPhysics/issues/55) makes the centre press a guide that
-  holds the stick's centre against sliding and turning, and the same test file checks μ = 0.
+  holds the stick's centre against sliding and turning until the bend is released, and the same
+  test file checks μ = 0.
 
 ## Future Considerations
 

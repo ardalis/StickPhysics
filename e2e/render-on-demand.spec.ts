@@ -1,0 +1,183 @@
+import { expect, test, type Page } from '@playwright/test';
+import { waitForSim } from './support/sim';
+
+// Render on demand (#44): the scene draws only when something visible changed. These tests count
+// drawn frames through `window.__stickPhysics.render.frames` (never canvas pixels): a paused page
+// stops drawing, and every change made while paused is still drawn, so nothing goes stale.
+
+const frames = (page: Page) => page.evaluate(() => window.__stickPhysics!.render!.frames);
+
+/** Long enough for dozens of display frames; an idle page draws none of them. */
+const IDLE_WINDOW_MS = 600;
+
+/** Waits until the page stops drawing (camera damping and the last sim frame take a moment). */
+async function expectIdle(page: Page): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const before = await frames(page);
+        await page.waitForTimeout(IDLE_WINDOW_MS);
+        return (await frames(page)) - before;
+      },
+      { message: 'the page should stop drawing while nothing changes', timeout: 10_000 },
+    )
+    .toBe(0);
+}
+
+/** Runs `change` on an idle page and expects it to be drawn, then the page to go idle again. */
+async function expectDrawn(page: Page, what: string, change: () => Promise<void>): Promise<void> {
+  const before = await frames(page);
+  await change();
+  await expect
+    .poll(() => frames(page), { message: `${what} should be drawn`, timeout: 5_000 })
+    .toBeGreaterThan(before);
+  await expectIdle(page);
+}
+
+let errors: string[] = [];
+
+test.beforeEach(async ({ page }) => {
+  errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  await page.goto('./');
+  await waitForSim(page);
+});
+
+test.afterEach(() => {
+  expect(errors).toEqual([]);
+});
+
+test('a playing scene draws, a paused one goes idle, and the overlay says so', async ({ page }) => {
+  // The demo starts playing: every simulated frame draws.
+  const start = await frames(page);
+  await expect.poll(() => frames(page)).toBeGreaterThan(start + 5);
+
+  await page.getByRole('checkbox', { name: 'Show debug overlay' }).check();
+  const fps = page.getByRole('region', { name: 'Debug overlay' }).locator('[data-stat="fps"]');
+  await expect(fps).toHaveText(/^\d+$/);
+
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await expectIdle(page);
+  await expect(fps).toHaveText('idle');
+});
+
+test('changes made while paused are drawn', async ({ page }) => {
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await expectIdle(page);
+
+  await expectDrawn(page, 'Step', () => page.getByRole('button', { name: 'Step' }).click());
+
+  const surface = page.getByRole('combobox', { name: 'Surface' });
+  const surfaces = await surface
+    .locator('option')
+    .evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value));
+  const current = await surface.inputValue();
+  const other = surfaces.find((s) => s !== current)!;
+  await expectDrawn(page, 'a surface (ground colour) change', async () => {
+    await surface.selectOption(other);
+  });
+
+  // Zoom in as far as the camera goes (+ applies at once), then pan with an arrow key: damping
+  // eases the pan over many frames. Close in, one press moves less than the 1 mm that
+  // OrbitControls needs before it reports a change, yet several pixels on screen.
+  const canvas = page.getByRole('application', { name: '3D stick bomb simulation view' });
+  await expectDrawn(page, 'zooming in', async () => {
+    await canvas.focus();
+    for (let i = 0; i < 25; i++) await page.keyboard.press('+');
+  });
+  const target = () => page.evaluate(() => window.__stickPhysics!.camera!.target);
+  const before = await target();
+  await expectDrawn(page, 'a small pan at close zoom', () => page.keyboard.press('ArrowUp'));
+  expect(await target()).not.toEqual(before);
+  await expectDrawn(page, 'Reset view', () =>
+    page.getByRole('button', { name: 'Reset view' }).click(),
+  );
+  // Reset view at the starting pose still redraws (cheap, and never stale).
+  await expectDrawn(page, 'Reset view again', () =>
+    page.getByRole('button', { name: 'Reset view' }).click(),
+  );
+
+  // Reset simulation back to the frame already drawn.
+  await expectDrawn(page, 'Reset simulation', () =>
+    page.getByRole('button', { name: 'Reset simulation' }).click(),
+  );
+  // Again: the restored frame number is the one already drawn, so only the reset asks to draw.
+  await expectDrawn(page, 'Reset simulation again', () =>
+    page.getByRole('button', { name: 'Reset simulation' }).click(),
+  );
+
+  await expectDrawn(page, 'a viewport resize', () =>
+    page.setViewportSize({ width: 1000, height: 700 }),
+  );
+});
+
+test('removing a press point while paused is drawn', async ({ page }) => {
+  await page.getByRole('combobox', { name: 'Scene' }).selectOption({ label: 'Three-point bend' });
+  await expect(page.getByRole('heading', { name: 'Press points' })).toBeVisible();
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await expectIdle(page);
+  await expectDrawn(page, 'a press point removal', () =>
+    page.getByRole('button', { name: 'Remove Centre press' }).click(),
+  );
+});
+
+test('a tension colour change while paused is drawn (#13)', async ({ page }) => {
+  // The three-point bend from its initial state: the press points ramp in, so each Step bends
+  // the stick further and its tension colours change with it.
+  await page.getByRole('combobox', { name: 'Scene' }).selectOption({ label: 'Three-point bend' });
+  await expect(page.getByRole('heading', { name: 'Press points' })).toBeVisible();
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await page.getByRole('button', { name: 'Reset simulation' }).click();
+  await expectIdle(page);
+  const stress = () => page.evaluate(() => window.__stickPhysics!.sim!.sticks[0]!.maxStressRatio);
+  const before = await stress();
+  await expectDrawn(page, 'the stick bending further', async () => {
+    for (let i = 0; i < 10; i++) await page.getByRole('button', { name: 'Step' }).click();
+  });
+  expect(await stress()).toBeGreaterThan(before);
+});
+
+test('the moving highlight turning off while paused is drawn (#13)', async ({ page }) => {
+  // With the overlay shown, a falling stick glows as moving. Hiding the overlay stops stability
+  // tracking, which turns the glow off without a sim step.
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await page.getByRole('checkbox', { name: 'Show debug overlay' }).check();
+  await page.getByRole('button', { name: 'Reset simulation' }).click(); // the stick in the air
+  for (let i = 0; i < 5; i++) await page.getByRole('button', { name: 'Step' }).click();
+  const stability = () => page.evaluate(() => window.__stickPhysics!.sim!.stability);
+  await expect.poll(async () => (await stability())?.settled).toBe(false);
+  expect((await stability())!.maxSpeed).toBeGreaterThan(0);
+  await expectIdle(page);
+
+  await expectDrawn(page, 'hiding the overlay (the glow turns off)', () =>
+    page.getByRole('checkbox', { name: 'Show debug overlay' }).uncheck(),
+  );
+  expect(await stability()).toBeUndefined();
+});
+
+test('a builder selection change while paused is drawn', async ({ page }) => {
+  await page.getByRole('combobox', { name: 'Scene' }).selectOption({ label: 'Stick bomb builder' });
+  await expect(page.getByRole('heading', { name: 'Build' })).toBeVisible();
+  await page.getByRole('button', { name: 'Pause' }).click();
+  const add = page.getByRole('button', { name: 'Add stick' });
+  await add.click();
+  await add.click();
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.builder!.selectedId))
+    .toBe('stick-2');
+  await expectIdle(page);
+
+  await expectDrawn(page, 'selecting stick 1', () =>
+    page.getByRole('radio', { name: /^Stick 1\b/ }).check(),
+  );
+  expect(await page.evaluate(() => window.__stickPhysics!.builder!.selectedId)).toBe('stick-1');
+
+  // Undo rebuilds the scene's views (the same path as a field edit or redo).
+  await expectDrawn(page, 'an undo', () => page.getByRole('button', { name: 'Undo' }).click());
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.builder!.sticks.length))
+    .toBe(1);
+});

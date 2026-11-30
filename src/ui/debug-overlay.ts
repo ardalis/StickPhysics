@@ -2,9 +2,10 @@ import type { SimStats, StabilityReport } from '../sim/sim-controller';
 import { energyFromSim } from '../sim/units';
 
 /**
- * The debug overlay (#11): FPS, sim time and speed, body and contact counts, total kinetic and
- * elastic energy, and stability (#13): whether the structure has settled, and how close its
- * contacts are to slipping (the highest |F_t| / (μ·F_n), and how many are at 0.9 or more). Elastic energy shows "n/a" when no
+ * The debug overlay (#11): FPS (frames drawn per second, or "idle"; the scene renders on demand,
+ * #44), sim time and speed, body and contact counts, total kinetic and elastic energy, and
+ * stability (#13): whether the structure has settled, and how close its contacts are to slipping
+ * (the highest |F_t| / (μ·F_n), and how many are at 0.9 or more). Elastic energy shows "n/a" when no
  * `ElasticEnergySource` is set on the `SimController`; the app sums its sticks' bending energy.
  *
  * Not a live region: values change several times a second and would flood a screen reader.
@@ -26,7 +27,8 @@ export function formatOverlayRows(
 ): OverlayRow[] {
   const dash = '—';
   return [
-    { id: 'fps', label: 'FPS', value: fps === undefined ? dash : fps.toFixed(0) },
+    // The render rate (#44): frames drawn per second; "idle" when nothing needed drawing.
+    { id: 'fps', label: 'FPS', value: formatRenderRate(fps) },
     { id: 'time', label: 'Sim time', value: stats ? `${stats.time.toFixed(3)} s` : dash },
     {
       id: 'speed',
@@ -60,6 +62,13 @@ export function formatOverlayRows(
     { id: 'settled', label: 'Settled', value: formatSettled(stats?.stability) },
     { id: 'friction', label: 'Friction use', value: formatFriction(stats?.stability) },
   ];
+}
+
+/** Frames drawn per second as a whole number; "idle" when it rounds to 0 (#44). */
+function formatRenderRate(fps: number | undefined): string {
+  if (fps === undefined) return '—';
+  const rounded = Math.round(fps);
+  return rounded > 0 ? String(rounded) : 'idle';
 }
 
 /**

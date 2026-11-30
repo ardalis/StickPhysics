@@ -3,6 +3,7 @@ dist/
 coverage/
 test-results/
 playwright-report/
+.e2e-dist/
 package-lock.json
 
 # Claude Code configuration and project skills are not app source.

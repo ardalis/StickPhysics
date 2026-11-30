@@ -1,4 +1,5 @@
 import { FpsMeter } from './app/fps-meter';
+import { hasSharedScene } from './app/share-link';
 import { nowSeconds, startFrameDriver } from './app/frame-driver';
 import { loadPhysics, type SimModule } from './physics-loader';
 import {
@@ -11,6 +12,7 @@ import {
 import type {
   DemoScene,
   PressPointState,
+  SceneConfiguration,
   ScenePreset,
   SimController,
   StickDefinition,
@@ -20,6 +22,7 @@ import { createBuilder } from './ui/builder';
 import { GROUND_COLORS, bindControls } from './ui/controls';
 import { createDebugOverlay } from './ui/debug-overlay';
 import { bindSceneControls } from './ui/scene-controls';
+import { bindSceneFilePanel } from './ui/scene-file-panel';
 import { bindSimControls } from './ui/sim-controls';
 import { bindStickPanel } from './ui/stick-panel';
 
@@ -76,7 +79,7 @@ const overlay = createDebugOverlay(
   document.querySelector<HTMLElement>('#debug-overlay')!,
   // Contact counting slows stepping; only pay for it while the overlay shows it.
   (visible) => {
-    if (sim) sim.countContacts = visible;
+    if (sim) sim.countContacts = sim.trackStability = visible;
   },
 );
 const simControls = bindSimControls({
@@ -99,6 +102,15 @@ const sceneControls = bindSceneControls({
 });
 const stickPanel = bindStickPanel({
   onApply: (definition) => loadScene(sceneControls.preset, definition),
+});
+const sceneFile = bindSceneFilePanel({
+  current: () => ({
+    preset: sceneControls.preset,
+    stick: stickPanel.applied,
+    settings: { surface: controls.surface, gravitySI: controls.gravitySI },
+    description: builder.description,
+  }),
+  apply: applyConfiguration,
 });
 const fps = new FpsMeter();
 if (view) {
@@ -138,6 +150,9 @@ loadPhysics(hook)
     physics = module;
     loadScene(sceneControls.preset, stickPanel.applied);
     controls.enablePhysics();
+    // A share link (#16) replaces the default scene once it has been built.
+    void loadSharedScene();
+    addEventListener('hashchange', () => void loadSharedScene());
   })
   .catch((error: unknown) => failPhysics('the physics engine failed to start', error));
 
@@ -170,6 +185,7 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
         ...(sim && { timeScale: sim.timeScale }),
       },
       countContacts: overlay.visible,
+      trackStability: overlay.visible,
       elasticEnergySource: () => d.sticks.reduce((sum, s) => sum + s.stick.elasticEnergy(), 0),
     });
     // A restored snapshot says where the press points are; their JS-side state follows it.
@@ -196,13 +212,16 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
   simControls.attach(controller);
   sceneControls.enable();
   stickPanel.enable();
+  sceneFile.enable();
   sceneControls.showPressPoints(demo.pressPoints?.list());
   const isBuilder = preset === 'builder';
   const stickViews = new Map<string, StickViewHandle>();
   try {
     for (const s of demo.sticks) {
       const pick = isBuilder ? () => builder.select(s.name) : undefined;
-      const v = view?.addStickView(s.stick, s.stick.params, STICK_COLOR, pick);
+      // Glows while it moves and the scene has not settled, with the overlay shown (#13).
+      const highlight = () => s.stick.segments.some((b) => controller.isUnstable(b));
+      const v = view?.addStickView(s.stick, s.stick.params, STICK_COLOR, pick, { highlight });
       if (v) stickViews.set(s.name, v);
     }
     addPressPointViews(demo);
@@ -215,6 +234,41 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
   builder.setActive(isBuilder);
   builder.attach(isBuilder ? { scene: demo, controller, views: stickViews } : undefined);
   return undefined;
+}
+
+/**
+ * Loads a saved configuration (#16) completely or not at all: every panel shows it and the
+ * scene is rebuilt once; if that build fails, every panel goes back to what it showed and the
+ * running scene is left as it was.
+ */
+function applyConfiguration(c: SceneConfiguration): string | undefined {
+  const show = (shown: Omit<SceneConfiguration, 'description'>) => {
+    sceneControls.setPreset(shown.preset);
+    stickPanel.setApplied(shown.stick);
+    controls.setSettings(shown.settings.surface, shown.settings.gravitySI);
+    view?.setGroundColor(GROUND_COLORS[shown.settings.surface]);
+  };
+  const before = {
+    preset: sceneControls.preset,
+    stick: stickPanel.applied,
+    settings: { surface: controls.surface, gravitySI: controls.gravitySI },
+  };
+  const unload = builder.load(c.description);
+  show(c);
+  const error = loadScene(c.preset, c.stick);
+  if (error === undefined) return undefined;
+  // The scene that was running keeps running (`loadScene` only swaps a scene that built).
+  unload();
+  show(before);
+  return error;
+}
+
+/** Loads the scene in the URL hash, if any, then drops the hash: later edits are not it. */
+async function loadSharedScene(): Promise<void> {
+  const { hash } = location;
+  if (!hasSharedScene(hash)) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  await sceneFile.loadHash(hash);
 }
 
 function addPressPointViews(demo: DemoScene): void {
@@ -254,6 +308,7 @@ function failPhysics(what: string, error: unknown): void {
   sceneControls.disable();
   stickPanel.disable();
   builder.disable();
+  sceneFile.disable();
   hook.physics = 'error';
   controls.showError(`Sorry, ${what}. Reload the page to try again.`);
 }
@@ -297,7 +352,13 @@ function simHook(demo: DemoScene, controller: SimController): SimTestHook {
       return demo.ground.friction;
     },
     get stick() {
-      return { ...demo.stickDefinition, segmentCount: demo.sticks[0]!.stick.params.segmentCount };
+      // An empty builder scene has no sticks (#65): report the segment count the applied
+      // definition would get instead of throwing.
+      const segmentCount =
+        demo.sticks[0]?.stick.params.segmentCount ??
+        physics?.mapStickToSim(demo.stickDefinition).segmentCount ??
+        0;
+      return { ...demo.stickDefinition, segmentCount };
     },
     get bodies() {
       return demo.bodies.map((b) => ({
@@ -325,6 +386,26 @@ function simHook(demo: DemoScene, controller: SimController): SimTestHook {
     },
     get pressRampComplete() {
       return demo.pressPoints?.rampComplete ?? true;
+    },
+    get sticks() {
+      return demo.sticks.map((s) => ({
+        name: s.name,
+        elasticEnergy: s.stick.elasticEnergy(),
+        maxStressRatio: Math.max(0, ...s.stick.jointStressRatios()),
+      }));
+    },
+    get stability() {
+      const s = controller.stability();
+      return (
+        s && {
+          settled: s.settled,
+          restingFor: s.restingFor,
+          maxSpeed: s.maxSpeed,
+          maxFrictionUtilization: s.friction.maxUtilization,
+          nearSlipping: s.friction.nearSlipping,
+          loadedContacts: s.friction.loadedContacts,
+        }
+      );
     },
   };
 }

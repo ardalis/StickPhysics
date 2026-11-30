@@ -564,3 +564,49 @@ body,
     background: #5b554c;
   }
 }
+
+/* Save and share (#16), inside the settings panel. */
+.scene-file {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid color-mix(in srgb, CanvasText 20%, transparent);
+}
+
+.scene-file [hidden] {
+  display: none;
+}
+
+.scene-file h2 {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+/* Status and alert regions stay rendered while empty (so they are announced); no gap. */
+.scene-file-messages > * {
+  margin: 0;
+}
+
+.scene-file .error p,
+.scene-file .error ul {
+  margin: 0;
+}
+
+.scene-file .error ul {
+  padding-left: 1.25rem;
+}
+
+.share-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.share-row input {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 0.75rem;
+}

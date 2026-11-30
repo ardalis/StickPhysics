@@ -152,9 +152,11 @@ test('Exit replay returns to a paused scene; Play during a replay ends it', asyn
 test('a paused replay stays idle; Reset ends it and starts the recording over', async ({
   page,
 }) => {
+  // Long enough to still be playing when Pause replay is pressed: since #106 the replay runs in
+  // the physics worker, and its controls show it one message after the click.
   await expect
     .poll(async () => (await state(page)).replay.samples, { timeout: RELEASE_TIMEOUT_MS })
-    .toBeGreaterThan(30);
+    .toBeGreaterThan(240);
   const replayButton = page.getByRole('button', { name: /^Replay last/ });
   await replayButton.click();
   await page.getByRole('button', { name: 'Pause replay' }).click();

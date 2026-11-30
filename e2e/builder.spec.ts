@@ -99,7 +99,8 @@ test('add, place, duplicate, delete, undo and redo sticks', async ({ page }) => 
   // Delete removes the selected stick.
   await page.keyboard.press('Delete');
   await expect.poll(() => stickIds(page)).toHaveLength(1);
-  expect(await page.evaluate(() => window.__stickPhysics!.sim!.bodies.length)).toBe(9);
+  // The physics worker rebuilds the scene one message later (#106).
+  await expect.poll(() => page.evaluate(() => window.__stickPhysics!.sim!.bodies.length)).toBe(9);
 });
 
 test('Settle releases the sticks, then saves the settled state for Reset', async ({ page }) => {

@@ -72,6 +72,11 @@ main thread renders from `requestAnimationFrame` whatever state arrived last. Wh
 hidden the client sends `setVisible(false)` and the worker stops ticking (as `requestAnimationFrame`
 stopped the old loop), so a background tab does not burn a core.
 
+A tick that is behind continues through a `MessageChannel` message to itself, not a zero-delay
+`setTimeout`: on a busy machine (every core loaded), timers in the worker woke so late that it
+ran 4–6 ticks a second and the woven bomb loaded at 0.02× instead of 0.2× (the main-thread loop
+managed 0.25× on the same machine).
+
 ### 3. Commands: one batch per main-thread task
 
 Every command a main-thread task issues is queued and posted in **one** message at the end of
@@ -97,19 +102,22 @@ type Command =
   | { type: 'poke'; stick: number; point: Vec3; direction: Vec3; milliNewtonSeconds: number }
   | { type: 'removePressPoint'; index: number }
   | { type: 'settle' }
-  | { type: 'replay'; action: 'enter' | 'exit' | 'toggle' }
+  | { type: 'replay'; action: 'enter' | 'exit' | 'play' | 'pause' }
   | { type: 'seek'; time: number }
   | { type: 'query'; id: number; query: 'holdingFriction' };
 ```
 
 A batch is applied whole, in order, before the worker posts anything, so a sequence a UI
 handler issues together (the builder's "rebuild, then Settle, then play") reaches the worker
-as one unit and the next state message reflects all of it.
+as one unit and the next state message reflects all of it. Commands say what the user saw, not
+what to flip: replay sends `play` or `pause`, never a toggle, because a replay can reach its end
+in the worker while the click is on its way.
 
 ### 4. State messages: snapshot, events, replies
 
 The worker posts at most one state message per tick, and only when something changed (a new
-frame, a command, a replay frame), so a paused, idle page exchanges nothing:
+frame, a command, a replay frame, or α while something moves, so slow motion glides between
+frames), so a paused, idle page exchanges nothing:
 
 ```ts
 interface StateMessage {
@@ -123,7 +131,8 @@ interface StateMessage {
 ```
 
 `Snapshot` carries every number the UI or the hook reads: frame, time, play state, time scale,
-measured sim speed, the saved state's time and frame, the loop's α, the pose version and
+measured sim speed and whether it keeps up with the time scale (`keepingUp`: at least half of it
+over 0.5 s of wall time), the saved state's time and frame, the loop's α, the pose version and
 whether poses moved, `SimStats` (stability only while tracked, re-read at most every 0.25 s),
 press point states, the weave and settler phase, replay state, and four typed arrays:
 
@@ -159,7 +168,9 @@ running in the worker and is logged, and the first scene's failure is reported l
 
 ### 6. The test hook
 
-`window.__stickPhysics` keeps its shape (`SimTestHook` and friends). Its getters read the mirror:
+`window.__stickPhysics` keeps its shape (`SimTestHook` and friends), plus `sim.synced`: true once
+every command sent so far is reflected, which e2e tests wait for before reading a value that
+arrives one message after a click. Its getters read the mirror:
 `bodies` from `poses` and `velocities`, `sticks` from `stickValues`, `stability` from the
 snapshot. `triggers.poke` returns whether the mirrored stick can be poked (present, not held,
 not removed) and `lastPoke` fills in when the worker's poke event arrives.
@@ -233,7 +244,18 @@ channel, without a browser.
 - **A build can fail after validation** in the worker; the old scene keeps running there, the
   error is logged, and the panels may show the edit the worker did not build until the next one.
 - **Interpolation (#30) reads α from the last message**, extrapolated by the measured sim speed
-  and the time since it arrived, rather than from the loop itself.
+  and the time since it arrived, rather than from the loop itself. Past 0.9 it eases towards 1
+  (hyperbolically, so it keeps rising in floating point), so a late message slows the views
+  instead of freezing them.
+- **On software WebGL, drawing competes with the worker.** Software rasterization runs in the
+  browser's GPU process, at the same time as the physics now, not between steps. With two or more
+  such pages on one machine (parallel e2e workers) the worker lost 4–20× of its speed while the
+  pages drew 30–40 fps; capping draws brought it back. So on the `software` quality tier (#57),
+  while the worker does not keep up (`keepingUp`), at most two draws show each physics frame
+  (`MAX_SOFTWARE_DRAWS_PER_FRAME` in `main.ts`). Camera moves and new states still draw at once,
+  and a scene that keeps up (slow motion) still draws every display frame. The cost: a single
+  software-rendered page at 40 sticks draws ≈ 25 fps instead of ≈ 33 (its UI still runs at
+  ≈ 46 frames a second). GPU rendering is not capped.
 - **The worker owns the clock**, so a paused tab is the only time it stops; a slow scene keeps one
   core busy while it plays, as it did before on the main thread.
 

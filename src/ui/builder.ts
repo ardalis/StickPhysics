@@ -120,6 +120,11 @@ export interface BuilderHandle {
    * rebuild fails (the redo steps the load cleared stay cleared).
    */
   load(description: SceneDescription): () => void;
+  /**
+   * The last rebuild passed validation but the simulation could not build it (the old scene
+   * keeps running): takes the edit back and says why, as a refused edit does.
+   */
+  rebuildFailed(error: string): void;
   /** Call once per frame after stepping: advances Settle. */
   update(): void;
   disable(): void;
@@ -195,11 +200,27 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
    * Rebuilds the world from the present description now. If that fails, the present is
    * discarded (`revert`), so the panel never shows sticks the world does not have.
    */
+  /**
+   * How to take back the last rebuild's description if the physics worker fails to build it
+   * after it passed validation (ADR 006): see {@link BuilderHandle.rebuildFailed}.
+   */
+  let lastRevert: (() => void) | undefined;
+
   const rebuildNow = (revert: () => void): boolean => {
     rebuildPending = false;
     lastRebuildAt = performance.now() / 1000;
     const error = options.rebuild();
-    if (error === undefined) return true;
+    if (error === undefined) {
+      lastRevert = revert;
+      return true;
+    }
+    notBuilt(revert, error);
+    return false;
+  };
+
+  /** The description `revert` takes back could not be built: show the one before it again. */
+  const notBuilt = (revert: () => void, error: string) => {
+    lastRevert = undefined;
     revert();
     if (!history.present.sticks.some((s) => s.id === selectedId)) {
       selectedId = history.present.sticks.at(-1)?.id;
@@ -209,7 +230,6 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     options.rebuild();
     status = `Not applied: ${readable(error)}`;
     render();
-    return false;
   };
 
   /**
@@ -683,6 +703,10 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       render();
     },
     select: (id) => select(id),
+    rebuildFailed(error) {
+      const revert = lastRevert;
+      if (revert) run(() => notBuilt(revert, error));
+    },
     load(description) {
       fieldRun = undefined;
       gizmoDrag = undefined;

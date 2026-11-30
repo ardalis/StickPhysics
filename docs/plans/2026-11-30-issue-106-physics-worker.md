@@ -71,8 +71,34 @@ Decision record: [ADR 006](../adr/adr-006-physics-in-a-web-worker.md).
 
 ### 5. Independent review
 
-- [ ] Review of the full diff by a separate agent (correctness, protocol races, security,
-      performance, accessibility); address significant findings, record skipped ones here
+- [x] Review of the full diff by a separate agent (correctness, protocol races, security,
+      performance, accessibility). No high-severity findings; it verified the pose / velocity
+      layout, events vs scene swaps, batching and acks, the friction loading rule, the worker
+      clock, the draw cap logic, the headless constraints, security and the e2e edits.
+- [x] Addressed:
+  - a failure on the main thread left the worker stepping: `failPhysics` terminates it;
+  - a builder edit that passes validation but fails to build in the worker (e.g. a weave it cannot
+    plan) stayed in the panel silently: the builder takes it back with "Not applied: …"
+    (`BuilderHandle.rebuildFailed`, by load id);
+  - poke, press point release, Settle and replay commands now carry the scene id, and the worker
+    drops them if another scene replaced it meanwhile (tested);
+  - replay exit predicts the live simulation resuming; open holding-friction queries resolve on
+    an error; a listener throwing inside a state message reports the error (`failPhysics`);
+    `messageerror` is handled;
+  - stats are no longer re-read on every settings-only batch (slider drags with the overlay on);
+    no per-segment array literal per snapshot; `readSegmentPoses` copies without a view;
+  - two probe output files committed by mistake are removed.
+- [x] Not addressed, with reasons:
+  - a gizmo grabbed again within the ≈ 50 ms before the released drag's rebuild arrives is
+    dropped by `attach`: the window is one worker message; tracking drags across rebuilds would
+    change the builder's undo coalescing, for an edge case;
+  - Settle refused by the worker (a Reset in flight) shows the Reset message for `building`:
+    needs a Reset and Settle within one message; the phase shown is still correct;
+  - Step / Reset / Save are not scene-scoped: they act on the scene the user sees once it
+    arrives, which is what they mean; only the prediction of what Reset restores can be wrong for
+    one message;
+  - the five-page arming time (66–69 s against 90 s) is recorded above; CI runs two workers;
+  - explosion slow motion engages one message later (inherent to the design).
 
 ### 6. Verification
 

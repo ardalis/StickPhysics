@@ -106,7 +106,7 @@ export class SimClient {
   private current: RemoteScene | undefined;
   private readonly sceneListeners = new Set<Listener<RemoteScene>>();
   private readonly statusListeners = new Set<Listener<EngineStatus>>();
-  private readonly loadFailListeners = new Set<Listener<string>>();
+  private readonly loadFailListeners = new Set<(message: string, loadId: number) => void>();
   private readonly errorListeners = new Set<Listener<string>>();
   private overlayOn = false;
   private recordingOn = true;
@@ -120,7 +120,15 @@ export class SimClient {
   ) {
     this.schedule = options.schedule ?? ((flush) => queueMicrotask(flush));
     this.now = options.now ?? (() => performance.now() / 1000);
-    port.onmessage = (event) => this.receive(event.data);
+    port.onmessage = (event) => {
+      try {
+        this.receive(event.data);
+      } catch (error) {
+        // A listener (a panel attaching a scene, say) threw: the page cannot go on as it was.
+        const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+        for (const listener of this.errorListeners) listener(message);
+      }
+    };
   }
 
   /** Whether the physics engine has loaded in the worker (the test hook's `physics`). */
@@ -163,7 +171,7 @@ export class SimClient {
   }
 
   /** A load passed validation here but failed to build in the worker (the old scene runs on). */
-  onLoadFailed(listener: Listener<string>): () => void {
+  onLoadFailed(listener: (message: string, loadId: number) => void): () => void {
     this.loadFailListeners.add(listener);
     return () => this.loadFailListeners.delete(listener);
   }
@@ -184,6 +192,11 @@ export class SimClient {
     if (error !== undefined) return error;
     this.send({ type: 'load', id: ++this.loadId, options });
     return undefined;
+  }
+
+  /** The id of the last load sent (as `onLoadFailed` reports it). */
+  get lastLoadId(): number {
+    return this.loadId;
   }
 
   /** Whether the debug overlay shows: contact counting and stability tracking cost stepping time. */
@@ -285,10 +298,17 @@ export class SimClient {
     }
     if (message.kind === 'fatal') {
       this.fatalMessage = message.message;
+      this.answerQueries();
       this.setStatus('error');
       return;
     }
     this.receiveState(message);
+  }
+
+  /** Nothing will answer the open queries any more: resolve them with no value. */
+  private answerQueries(): void {
+    for (const resolve of this.queries.values()) resolve(undefined);
+    this.queries.clear();
   }
 
   private setStatus(status: EngineStatus): void {
@@ -322,11 +342,12 @@ export class SimClient {
 
   private dispatch(event: SceneEvent): void {
     if (event.type === 'error') {
+      this.answerQueries();
       for (const listener of this.errorListeners) listener(event.message);
       return;
     }
     if (event.type === 'loadFailed') {
-      for (const listener of this.loadFailListeners) listener(event.message);
+      for (const listener of this.loadFailListeners) listener(event.message, event.id);
       return;
     }
     const scene = this.current;
@@ -507,7 +528,14 @@ export class RemoteScene {
    */
   poke(stick: RemoteStick, point: Vec3, direction: Vec3, milliNewtonSeconds: number): boolean {
     if (this.sticks[stick.index]?.stick !== stick || stick.isRemoved || stick.held) return false;
-    this.client.send({ type: 'poke', stick: stick.index, point, direction, milliNewtonSeconds });
+    this.client.send({
+      type: 'poke',
+      sceneId: this.id,
+      stick: stick.index,
+      point,
+      direction,
+      milliNewtonSeconds,
+    });
     return true;
   }
 
@@ -713,7 +741,8 @@ export class RemoteStick {
     const n = this.segmentCount;
     if (!s) return 0;
     const o = this.firstSegment * SEGMENT_POSE_STRIDE;
-    out.set(s.poses.subarray(o, o + n * SEGMENT_POSE_STRIDE));
+    const poses = s.poses;
+    for (let i = 0, end = n * SEGMENT_POSE_STRIDE; i < end; i++) out[i] = poses[o + i]!;
     return n;
   }
 
@@ -804,7 +833,7 @@ export class RemotePressPoints {
     const point = this.list().find((p) => p.index === index);
     if (!point || point.removed) return false;
     this.client.sendPredicting(
-      { type: 'removePressPoint', index },
+      { type: 'removePressPoint', sceneId: this.scene.id, index },
       { [`pressRemoved:${index}`]: true },
     );
     return true;
@@ -859,7 +888,10 @@ export class RemoteBuild {
    */
   startSettle(): boolean {
     if (this.phase !== 'building') return false;
-    this.client.sendPredicting({ type: 'settle' }, { buildPhase: 'settling', playing: true });
+    this.client.sendPredicting(
+      { type: 'settle', sceneId: this.scene.id },
+      { buildPhase: 'settling', playing: true },
+    );
     return true;
   }
 
@@ -881,6 +913,8 @@ export class RemoteBuild {
 export class RemoteReplay {
   private readonly listeners = new Set<(state: ReplayState, reason?: ReplayExitReason) => void>();
   private disposed = false;
+  /** Whether the live simulation played when the replay started (it resumes on exit). */
+  private resumeLive = false;
 
   constructor(
     private readonly client: SimClient,
@@ -933,8 +967,9 @@ export class RemoteReplay {
   enter(): boolean {
     if (this.active) return true;
     if (!this.canReplay) return false;
+    this.resumeLive = this.scene.controller.playing;
     this.client.sendPredicting(
-      { type: 'replay', action: 'enter' },
+      { type: 'replay', sceneId: this.scene.id, action: 'enter' },
       {
         replayActive: true,
         replayPlaying: true,
@@ -949,8 +984,9 @@ export class RemoteReplay {
   exit(): void {
     if (!this.active) return;
     this.client.sendPredicting(
-      { type: 'replay', action: 'exit' },
-      { replayActive: false, replayPlaying: false },
+      { type: 'replay', sceneId: this.scene.id, action: 'exit' },
+      // The live simulation resumes if it was playing before the replay.
+      { replayActive: false, replayPlaying: false, playing: this.resumeLive },
     );
   }
 
@@ -959,7 +995,7 @@ export class RemoteReplay {
     if (!this.active) return false;
     const playing = !this.state.playing;
     this.client.sendPredicting(
-      { type: 'replay', action: playing ? 'play' : 'pause' },
+      { type: 'replay', sceneId: this.scene.id, action: playing ? 'play' : 'pause' },
       { replayPlaying: playing },
     );
     return playing;
@@ -971,7 +1007,7 @@ export class RemoteReplay {
     const { startTime, endTime } = this.state;
     const clamped = Math.min(Math.max(time, startTime), endTime);
     this.client.sendPredicting(
-      { type: 'seek', time },
+      { type: 'seek', sceneId: this.scene.id, time },
       { replayTime: clamped, replayPlaying: false },
     );
   }

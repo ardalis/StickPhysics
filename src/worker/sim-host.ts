@@ -54,6 +54,17 @@ import {
 export const STEP_BUDGET_SECONDS = 0.025;
 /** How often the stability readout's contact friction is re-read while tracked, s (#13). */
 export const STABILITY_REFRESH_SECONDS = 0.25;
+/** Commands that change no energy or contact: the stats read can stay throttled. */
+const SETTINGS_ONLY: ReadonlySet<Command['type']> = new Set([
+  'timeScale',
+  'friction',
+  'recording',
+  'query',
+  'play',
+  'pause',
+  'replay',
+  'seek',
+]);
 /** Commands after which the pace (`Snapshot.keepingUp`) is judged afresh. */
 const PACE_RESETS: ReadonlySet<Command['type']> = new Set(['load', 'reset', 'play', 'timeScale']);
 
@@ -133,8 +144,9 @@ export class SimHost {
     this.dirty = true;
     // A load, reset, play or new time scale is judged afresh.
     if (batch.commands.some((c) => PACE_RESETS.has(c.type))) this.resetPace();
-    // A command can change energies without a step (a poke while paused): read them afresh.
-    this.fullStats = undefined;
+    // A command can change energies without a step (a poke while paused): read them afresh. Not
+    // for settings alone (a dragged slider), which would bypass the stability read's throttle.
+    if (batch.commands.some((c) => !SETTINGS_ONLY.has(c.type))) this.fullStats = undefined;
   }
 
   /** Accounts for `realDtSeconds` of wall time: steps while playing, advances replay and Settle. */
@@ -246,6 +258,8 @@ export class SimHost {
       return;
     }
     if (!h) return;
+    // Aimed at a scene that has since been replaced: drop it (see `Command`).
+    if ('sceneId' in command && command.sceneId !== h.id) return;
     const { controller, demo, session } = h;
     switch (command.type) {
       case 'play':
@@ -501,7 +515,13 @@ export class SimHost {
     demo.bodies.forEach((b, i) => {
       const v = b.body.linearVelocity();
       const w = b.body.angularVelocity();
-      velocities.set([v.x, v.y, v.z, w.x, w.y, w.z], i * VELOCITY_STRIDE);
+      const o = i * VELOCITY_STRIDE;
+      velocities[o] = v.x;
+      velocities[o + 1] = v.y;
+      velocities[o + 2] = v.z;
+      velocities[o + 3] = w.x;
+      velocities[o + 4] = w.y;
+      velocities[o + 5] = w.z;
     });
     const stickValues = new Float64Array(demo.sticks.length * STICK_VALUE_STRIDE);
     demo.sticks.forEach(({ stick }, i) => {

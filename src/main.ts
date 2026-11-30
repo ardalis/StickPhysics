@@ -81,6 +81,8 @@ const client = new SimClient(worker as unknown as WorkerPort);
 let scene: RemoteScene | undefined;
 let sim: RemoteController | undefined;
 let failed = false;
+/** Ids of the loads that built builder scenes (see `onLoadFailed`). */
+const builderLoads = new Set<number>();
 
 const controls = bindControls({
   onSurfaceChange(surface) {
@@ -261,11 +263,20 @@ client.onStatus((status) => {
   controls.enablePhysics();
 });
 client.onScene(attachScene);
-client.onLoadFailed((message) => {
-  if (!scene) failPhysics('the scene could not be built', message);
+client.onLoadFailed((message, loadId) => {
+  if (!scene) {
+    failPhysics('the scene could not be built', message);
+    return;
+  }
   // Keep the scene that works; the worker kept running it.
-  else console.error('StickPhysics: the scene could not be built', message);
+  console.error('StickPhysics: the scene could not be built', message);
+  // A builder edit that passed validation but did not build (a weave the worker cannot plan, say)
+  // is taken back and explained, as a refused edit is, unless a later edit already replaced it.
+  if (builderLoads.has(loadId) && loadId === client.lastLoadId) builder.rebuildFailed(message);
 });
+worker.addEventListener('messageerror', (event) =>
+  failPhysics('the simulation stopped after an error', event),
+);
 client.onError((message) => failPhysics('the simulation stopped after an error', message));
 worker.addEventListener('error', (event) => {
   event.preventDefault();
@@ -295,7 +306,10 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
     description: builder.description,
     pressLayout: pressLayout.layoutFor(stick),
   });
-  if (error === undefined) return undefined;
+  if (error === undefined) {
+    if (preset === 'builder') builderLoads.add(client.lastLoadId);
+    return undefined;
+  }
   if (!scene) {
     failPhysics('the scene could not be built', error);
   } else {
@@ -436,6 +450,8 @@ function failPhysics(what: string, error: unknown): void {
   if (failed) return;
   failed = true;
   sim = undefined;
+  // Nothing steps any more (as before #106, when stopping the frame loop's stepping did it).
+  worker.terminate();
   simControls.disable();
   replayControls.disable();
   sceneControls.disable();

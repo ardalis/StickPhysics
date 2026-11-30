@@ -36,6 +36,10 @@ export const STICK_REMOVED = 4;
 
 // ---- main thread → worker -------------------------------------------------------------------
 
+/**
+ * Commands that act on what the user saw (a stick, a press point, the replay) carry the scene's
+ * id ({@link SceneInfo.id}): if another scene replaced it meanwhile, the worker drops them.
+ */
 export type Command =
   /** Builds a scene; the old one keeps running if this one fails (`loadFailed`). */
   | { readonly type: 'load'; readonly id: number; readonly options: SceneLoadOptions }
@@ -65,21 +69,26 @@ export type Command =
   /** Poke stick `stick` (scene order) at `point` (cm) along `direction` (#15). */
   | {
       readonly type: 'poke';
+      readonly sceneId: number;
       readonly stick: number;
       readonly point: Vec3;
       readonly direction: Vec3;
       readonly milliNewtonSeconds: number;
     }
   /** Releases press point `index` (1-based, #10). */
-  | { readonly type: 'removePressPoint'; readonly index: number }
+  | { readonly type: 'removePressPoint'; readonly sceneId: number; readonly index: number }
   /** The builder's Settle (#12): release and settle, playing. */
-  | { readonly type: 'settle' }
+  | { readonly type: 'settle'; readonly sceneId: number }
   /**
    * Replay mode (#29). Play and pause say what the user saw: a toggle could flip the wrong way
    * if the replay reached its end in the worker meanwhile.
    */
-  | { readonly type: 'replay'; readonly action: 'enter' | 'exit' | 'play' | 'pause' }
-  | { readonly type: 'seek'; readonly time: number }
+  | {
+      readonly type: 'replay';
+      readonly sceneId: number;
+      readonly action: 'enter' | 'exit' | 'play' | 'pause';
+    }
+  | { readonly type: 'seek'; readonly sceneId: number; readonly time: number }
   | { readonly type: 'query'; readonly id: number; readonly query: 'holdingFriction' };
 
 /** Every command one main-thread task issued, applied whole and in order (ADR 006 §3). */

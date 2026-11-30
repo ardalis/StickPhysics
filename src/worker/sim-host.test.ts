@@ -28,8 +28,12 @@ const take = (): StateMessage => {
 };
 const events = (m: StateMessage, type: HostEvent['type']) =>
   m.events.filter((e) => e.type === type);
-const load = (options: Extract<Command, { type: 'load' }>['options'], id = seq + 1) =>
+/** The id of the last scene loaded (scene-scoped commands carry it). */
+let sceneId = 0;
+const load = (options: Extract<Command, { type: 'load' }>['options'], id = seq + 1) => {
+  sceneId = id;
   send({ type: 'load', id, options });
+};
 
 const create = () => {
   clock = 0;
@@ -149,6 +153,7 @@ describe('SimHost', () => {
     const point = { x: before.poses[o]!, y: before.poses[o + 1]!, z: before.poses[o + 2]! };
     send({
       type: 'poke',
+      sceneId,
       stick: 0,
       point,
       direction: { x: 0, y: -1, z: 0 },
@@ -164,7 +169,7 @@ describe('SimHost', () => {
     create();
     load({ preset: 'three-point-bend' });
     take();
-    send({ type: 'removePressPoint', index: 2 });
+    send({ type: 'removePressPoint', sceneId, index: 2 });
     const p = take().snapshot!.pressPoints!;
     expect(p.list.map((x) => x.removed)).toEqual([false, true, false]);
     expect(p.version).toBeGreaterThan(0);
@@ -177,7 +182,7 @@ describe('SimHost', () => {
     const first = take();
     expect(first.snapshot!.build).toEqual({ phase: 'building', elapsed: 0 });
     expect(first.snapshot!.stickValues[STICK_HELD]).toBe(1); // added sticks start held
-    send({ type: 'pause' }, { type: 'settle' });
+    send({ type: 'pause' }, { type: 'settle', sceneId });
     let m = take();
     expect(m.snapshot!.playing).toBe(true);
     expect(m.snapshot!.build?.phase).toBe('settling');
@@ -199,7 +204,7 @@ describe('SimHost', () => {
     for (let i = 0; i < 30; i++) host.tick(1 / 60);
     const live = take().snapshot!;
     expect(live.replay.canReplay).toBe(true);
-    send({ type: 'replay', action: 'enter' });
+    send({ type: 'replay', sceneId, action: 'enter' });
     let m = take();
     expect(m.snapshot!.replay.active).toBe(true);
     expect(m.snapshot!.playing).toBe(false); // replay pauses the live simulation
@@ -207,21 +212,21 @@ describe('SimHost', () => {
     expect([...m.snapshot!.livePoses!]).toEqual([...live.poses]);
     expect(events(m, 'replay')[0]).toMatchObject({ state: { active: true } });
 
-    send({ type: 'seek', time: live.replay.startTime });
+    send({ type: 'seek', sceneId, time: live.replay.startTime });
     m = take();
     expect(m.snapshot!.replay.time).toBe(live.replay.startTime);
     expect(m.snapshot!.replay.playing).toBe(false);
     // The views draw the recording's first sample, not the live poses.
     expect([...m.snapshot!.poses]).not.toEqual([...live.poses]);
     // Pause and play say what the user saw: pausing a paused replay leaves it paused.
-    send({ type: 'replay', action: 'pause' });
+    send({ type: 'replay', sceneId, action: 'pause' });
     expect(take().snapshot!.replay.playing).toBe(false);
-    send({ type: 'replay', action: 'play' });
+    send({ type: 'replay', sceneId, action: 'play' });
     expect(take().snapshot!.replay.playing).toBe(true);
-    send({ type: 'replay', action: 'play' });
+    send({ type: 'replay', sceneId, action: 'play' });
     expect(take().snapshot!.replay.playing).toBe(true);
 
-    send({ type: 'replay', action: 'exit' });
+    send({ type: 'replay', sceneId, action: 'exit' });
     m = take();
     expect(m.snapshot!.replay.active).toBe(false);
     expect(m.snapshot!.playing).toBe(true); // it was playing before

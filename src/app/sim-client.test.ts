@@ -257,6 +257,7 @@ describe('SimClient', () => {
     expect(replay.state.playing).toBe(false);
     replay.exit();
     expect(replay.active).toBe(false);
+    expect(c.scene.controller.playing).toBe(true); // predicted: it played before the replay
     c.pump();
     expect(changes.at(-1)).toBe(false);
     expect(c.scene.controller.playing).toBe(true); // it was playing before the replay
@@ -274,6 +275,40 @@ describe('SimClient', () => {
     expect(c.scene.poke(stick, point, { x: 0, y: -1, z: 0 }, 5)).toBe(true);
     c.pump();
     expect(pokes).toEqual([{ stick: 'stick', segment: 2 }]);
+  });
+
+  it('drops commands aimed at a scene that has been replaced meanwhile', () => {
+    const c = loaded({ preset: 'three-point-bend' });
+    const old = c.scene;
+    c.client.load({ preset: 'three-point-bend' }); // the rebuild is on its way...
+    expect(old.pressPoints!.removeIndex(1)).toBe(true); // ...when a press point is released
+    c.pump();
+    expect(c.client.scene).not.toBe(old);
+    // The new scene kept all its press points; the release was for the old one.
+    expect(c.host.scene!.pressPoints!.list().every((p) => !p.removed)).toBe(true);
+    expect(c.client.scene!.pressPoints!.list().every((p) => !p.removed)).toBe(true);
+  });
+
+  it('reports a load that fails in the worker with its id, and keeps the old scene', () => {
+    const c = loaded();
+    const failures: [string, number][] = [];
+    c.client.onLoadFailed((message, id) => failures.push([message, id]));
+    // Passes the main thread's checks only because they are skipped here.
+    c.client.send({ type: 'load', id: 42, options: { preset: 'drop', gravitySI: -1 } });
+    c.pump();
+    expect(failures).toEqual([[expect.stringContaining('gravity'), 42]]);
+    expect(c.client.scene).toBe(c.scene);
+  });
+
+  it('answers open queries with no value when the simulation stops', async () => {
+    const c = loaded();
+    const errors: string[] = [];
+    c.client.onError((m) => errors.push(m));
+    const answer = c.client.holdingFriction();
+    c.client.send({ type: 'timeScale', value: Number.NaN }); // fails in the worker first
+    c.pump();
+    await expect(answer).resolves.toBeUndefined();
+    expect(errors).toHaveLength(1);
   });
 
   it('refuses invalid scene options before sending anything', () => {

@@ -64,6 +64,67 @@ for (const size of [
   });
 }
 
+/** The settings panel's floor on a short window (#137), px: an 8rem box. */
+const SETTINGS_FLOOR_PX = 128;
+
+// Very short desktop windows (#137): the simulation controls scroll instead of covering the
+// settings panel, which keeps at least its floor (or half the height, once even that does not
+// fit). Every control of both panels is still reached by scrolling its panel.
+for (const size of [
+  { width: 1024, height: 320, settingsAtLeast: SETTINGS_FLOOR_PX },
+  // Half the height less a 1rem margin and half the 0.5rem gap.
+  { width: 1024, height: 240, settingsAtLeast: 240 / 2 - 20 },
+]) {
+  test(`at ${size.width}×${size.height} both panels keep room and every control is reachable (#137)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: size.width, height: size.height });
+    await page.goto('./');
+    await waitForSim(page);
+
+    await expect.poll(() => gapAbove(page)).toBeGreaterThanOrEqual(PANEL_GAP_PX - 1);
+    expect((await settings(page).boundingBox())!.height).toBeGreaterThanOrEqual(
+      size.settingsAtLeast - 1,
+    );
+    // Both panels are capped and scroll, and the simulation panel stays inside the window.
+    for (const panel of [settings(page), sim(page)]) {
+      expect(await panel.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    }
+    const simBox = (await sim(page).boundingBox())!;
+    expect(simBox.y + simBox.height).toBeLessThanOrEqual(size.height);
+
+    // Every control of the simulation panel, then the settings panel's last ones, is reached by
+    // scrolling its own panel, and is then on top at its centre (nothing covers it) and inside its
+    // panel's box. A hit test, not a trial click: Step is aria-disabled while playing.
+    const simControls = sim(page).locator('button:visible, input:visible, select:visible');
+    const count = await simControls.count();
+    expect(count).toBeGreaterThan(3);
+    for (let i = 0; i < count; i++) {
+      const control = simControls.nth(i);
+      await control.scrollIntoViewIfNeeded();
+      expect(
+        await control.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          return hit !== null && (el === hit || el.contains(hit));
+        }),
+      ).toBe(true);
+      const box = (await control.boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(simBox.y - 1);
+      expect(box.y + box.height).toBeLessThanOrEqual(simBox.y + simBox.height + 1);
+    }
+    for (const control of [
+      page.getByRole('spinbutton', { name: /Gravity/ }),
+      page.getByRole('button', { name: 'Copy share link' }),
+    ]) {
+      await control.scrollIntoViewIfNeeded();
+      await control.click({ trial: true });
+      const box = (await control.boundingBox())!;
+      expect(box.y + box.height).toBeLessThanOrEqual(simBox.y);
+    }
+  });
+}
+
 test('the settings panel shrinks when the replay controls make the simulation panel taller', async ({
   page,
 }) => {

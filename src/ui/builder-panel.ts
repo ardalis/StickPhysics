@@ -8,7 +8,6 @@
  */
 import type { SceneStickDescription } from '../sim/scene-description';
 import type { BuildPhase } from '../sim/scene-settler';
-import { STICK_PRESETS, type StickPresetId } from '../sim/stick-definition';
 import {
   POSE_FIELDS,
   displayValue,
@@ -29,10 +28,13 @@ export interface BuilderPanelView {
   readonly status: string;
   /** False until a builder scene runs (and after a physics failure). */
   readonly enabled: boolean;
+  /** Name of the stick "Add stick" adds: the Stick panel's applied stick (#24). */
+  readonly addName: string;
 }
 
 export interface BuilderPanelCallbacks {
-  onAdd(size: StickPresetId): void;
+  /** Add a stick of the Stick panel's applied definition. */
+  onAdd(): void;
   onSelect(id: string): void;
   /** `display` is in the field's display unit (mm or °) and within its range. */
   onEdit(id: string, field: PoseField, display: number): void;
@@ -67,8 +69,8 @@ const PLAN_GRID = 5;
 
 export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanelHandle {
   const section = requireElement('#builder', HTMLElement);
-  const sizeSelect = requireElement('#builder-stick-size', HTMLSelectElement);
   const addButton = requireElement('#builder-add', HTMLButtonElement);
+  const addHelp = requireElement('#builder-add-help', HTMLSpanElement);
   const plan = requireElement('#builder-plan', SVGSVGElement);
   const empty = requireElement('#builder-empty', HTMLParagraphElement);
   const sticksFieldset = requireElement('#builder-sticks', HTMLFieldSetElement);
@@ -85,12 +87,6 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
   const settleButton = requireElement('#builder-settle', HTMLButtonElement);
   const progress = requireElement('#builder-progress', HTMLProgressElement);
   const status = requireElement('#builder-status', HTMLParagraphElement);
-
-  sizeSelect.replaceChildren(
-    ...Object.entries(STICK_PRESETS).map(
-      ([id, def]) => new Option(`${def.name} (${def.lengthMm} mm)`, id, id === 'standard'),
-    ),
-  );
 
   let view: BuilderPanelView | undefined;
   const selected = () => view?.sticks.find((s) => s.id === view?.selectedId);
@@ -154,9 +150,7 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
     callbacks.onEdit(stick.id, spec.key, value);
   }
 
-  addButton.addEventListener('click', () => {
-    if (sizeSelect.value in STICK_PRESETS) callbacks.onAdd(sizeSelect.value as StickPresetId);
-  });
+  addButton.addEventListener('click', () => callbacks.onAdd());
   heldBox.addEventListener('change', () => {
     const stick = selected();
     if (stick) callbacks.onHeld(stick.id, heldBox.checked);
@@ -325,7 +319,7 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
       }
 
       addButton.disabled = !v.enabled;
-      sizeSelect.disabled = !v.enabled;
+      addHelp.textContent = `${v.addName}, from the Stick panel`;
       for (const b of [undoButton, redoButton, settleButton]) b.disabled = !v.enabled;
       setApplicable(undoButton, v.canUndo);
       setApplicable(redoButton, v.canRedo);

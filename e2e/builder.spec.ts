@@ -37,7 +37,9 @@ test('add, place, duplicate, delete, undo and redo sticks', async ({ page }) => 
   await page.getByRole('button', { name: 'Pause' }).click();
   const add = page.getByRole('button', { name: 'Add stick' });
   await add.click();
-  await page.getByRole('combobox', { name: 'Stick' }).selectOption({ label: 'Jumbo (150 mm)' });
+  // "Add stick" adds the Stick panel's stick (#24).
+  await page.getByRole('combobox', { name: 'Preset' }).selectOption('jumbo');
+  await expect(page.getByText('Jumbo, from the Stick panel')).toBeVisible();
   await add.click();
   await expect.poll(() => stickIds(page)).toEqual(['stick-1', 'stick-2']);
   expect((await builder(page)).selectedId).toBe('stick-2');

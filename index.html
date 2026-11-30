@@ -18,105 +18,151 @@
         role="application"
         tabindex="0"
       ></canvas>
-      <section class="panel settings-panel" aria-label="Scene settings">
-        <label>
-          Scene
-          <select id="scene-preset" disabled></select>
-        </label>
-        <section
-          id="press-points"
-          class="press-points"
-          aria-labelledby="press-points-heading"
-          hidden
-        >
-          <h2 id="press-points-heading">Press points</h2>
-          <ul id="press-point-list"></ul>
-          <p class="hint">
-            Remove one to release the stick: click it in the view, press its number key, or use its
-            Remove button. Reset simulation bends it again; Save state first to return to the held
-            bend directly.
-          </p>
-        </section>
-        <section id="builder" class="builder" aria-labelledby="builder-heading" hidden>
-          <h2 id="builder-heading">Build</h2>
-          <div class="builder-add">
-            <label>
-              Stick
-              <select id="builder-stick-size"></select>
-            </label>
-            <button id="builder-add" type="button">Add stick</button>
-          </div>
-          <div class="button-row">
-            <button id="builder-undo" type="button" aria-keyshortcuts="Control+Z">Undo</button>
-            <button id="builder-redo" type="button" aria-keyshortcuts="Control+Shift+Z">
-              Redo
-            </button>
-            <button id="builder-settle" type="button">Settle</button>
-          </div>
-          <progress
-            id="builder-progress"
-            class="builder-progress"
-            aria-label="Settling"
-            max="1"
-            value="0"
+      <!-- Narrow screens stack these two panels in one scrolling column (style.css). -->
+      <div class="panel-stack">
+        <section class="panel settings-panel" aria-label="Scene settings">
+          <label>
+            Scene
+            <select id="scene-preset" disabled></select>
+          </label>
+          <section
+            id="press-points"
+            class="press-points"
+            aria-labelledby="press-points-heading"
             hidden
-          ></progress>
-          <p id="builder-status" class="hint" role="status"></p>
-          <svg id="builder-plan" class="builder-plan" aria-hidden="true"></svg>
-          <p id="builder-empty" class="hint">No sticks yet. Add one to start building.</p>
-          <fieldset id="builder-sticks" class="builder-sticks">
-            <legend>Sticks</legend>
-            <div id="builder-list" class="builder-list"></div>
-          </fieldset>
-          <fieldset
-            id="builder-editor"
-            class="builder-editor"
-            aria-describedby="builder-nudge-help"
           >
-            <legend id="builder-editor-legend">Stick</legend>
-            <div id="builder-fields" class="builder-fields"></div>
-            <p id="builder-field-error" class="error" role="alert" hidden></p>
-            <label class="checkbox">
-              <input id="builder-held" type="checkbox" />
-              Hold in place
-            </label>
-            <div class="button-row">
-              <button id="builder-duplicate" type="button">Duplicate</button>
-              <button id="builder-delete" type="button" aria-keyshortcuts="Delete">Delete</button>
+            <h2 id="press-points-heading">Press points</h2>
+            <ul id="press-point-list"></ul>
+            <p class="hint">
+              Remove one to release the stick: click it in the view, press its number key, or use
+              its Remove button. Reset simulation bends it again; Save state first to return to the
+              held bend directly.
+            </p>
+          </section>
+          <section id="builder" class="builder" aria-labelledby="builder-heading" hidden>
+            <h2 id="builder-heading">Build</h2>
+            <div class="builder-add">
+              <button id="builder-add" type="button" aria-describedby="builder-add-help">
+                Add stick
+              </button>
+              <span id="builder-add-help" class="hint"></span>
             </div>
-          </fieldset>
-          <p id="builder-nudge-help" class="hint">
-            Up and down arrows nudge a field, Shift nudges further. Click a stick in the view or the
-            top view to select it.
+            <div class="button-row">
+              <button id="builder-undo" type="button" aria-keyshortcuts="Control+Z">Undo</button>
+              <button id="builder-redo" type="button" aria-keyshortcuts="Control+Shift+Z">
+                Redo
+              </button>
+              <button id="builder-settle" type="button">Settle</button>
+            </div>
+            <progress
+              id="builder-progress"
+              class="builder-progress"
+              aria-label="Settling"
+              max="1"
+              value="0"
+              hidden
+            ></progress>
+            <p id="builder-status" class="hint" role="status"></p>
+            <svg id="builder-plan" class="builder-plan" aria-hidden="true"></svg>
+            <p id="builder-empty" class="hint">No sticks yet. Add one to start building.</p>
+            <fieldset id="builder-sticks" class="builder-sticks">
+              <legend>Sticks</legend>
+              <div id="builder-list" class="builder-list"></div>
+            </fieldset>
+            <fieldset
+              id="builder-editor"
+              class="builder-editor"
+              aria-describedby="builder-nudge-help"
+            >
+              <legend id="builder-editor-legend">Stick</legend>
+              <div id="builder-fields" class="builder-fields"></div>
+              <p id="builder-field-error" class="error" role="alert" hidden></p>
+              <label class="checkbox">
+                <input id="builder-held" type="checkbox" />
+                Hold in place
+              </label>
+              <div class="button-row">
+                <button id="builder-duplicate" type="button">Duplicate</button>
+                <button id="builder-delete" type="button" aria-keyshortcuts="Delete">Delete</button>
+              </div>
+            </fieldset>
+            <p id="builder-nudge-help" class="hint">
+              Up and down arrows nudge a field, Shift nudges further. Click a stick in the view or
+              the top view to select it.
+            </p>
+          </section>
+          <label>
+            Surface
+            <select id="surface" disabled></select>
+          </label>
+          <label>
+            Gravity (m/s²)
+            <input
+              id="gravity"
+              aria-describedby="gravity-error"
+              type="number"
+              min="0"
+              max="100"
+              step="0.01"
+              inputmode="decimal"
+              disabled
+            />
+          </label>
+          <p id="gravity-error" class="error" role="alert" hidden>
+            Enter a gravity between 0 and 100 m/s².
           </p>
+          <button id="reset-view" type="button">Reset view</button>
+          <p id="camera-help" class="hint">
+            Drag to rotate, right-drag to pan, scroll to zoom. With the view focused: arrow keys
+            pan, Shift + arrow keys rotate, + and − zoom.
+          </p>
+          <p id="status" class="hint" role="status">Loading physics engine…</p>
         </section>
-        <label>
-          Surface
-          <select id="surface" disabled></select>
-        </label>
-        <label>
-          Gravity (m/s²)
-          <input
-            id="gravity"
-            aria-describedby="gravity-error"
-            type="number"
-            min="0"
-            max="100"
-            step="0.01"
-            inputmode="decimal"
-            disabled
-          />
-        </label>
-        <p id="gravity-error" class="error" role="alert" hidden>
-          Enter a gravity between 0 and 100 m/s².
-        </p>
-        <button id="reset-view" type="button">Reset view</button>
-        <p id="camera-help" class="hint">
-          Drag to rotate, right-drag to pan, scroll to zoom. With the view focused: arrow keys pan,
-          Shift + arrow keys rotate, + and − zoom.
-        </p>
-        <p id="status" class="hint" role="status">Loading physics engine…</p>
-      </section>
+        <section class="panel stick-panel" aria-labelledby="stick-panel-title">
+          <h2 id="stick-panel-title">Stick</h2>
+          <figure class="stick-figure">
+            <svg
+              class="stick-drawing"
+              viewBox="0 0 160 29"
+              role="img"
+              aria-labelledby="stick-drawing-label stick-dimensions"
+            >
+              <rect id="stick-plan" class="stick-shape" />
+              <rect id="stick-edge" class="stick-shape" />
+            </svg>
+            <figcaption>
+              <span id="stick-drawing-label" class="visually-hidden"
+                >To-scale top and side view,</span
+              >
+              <span id="stick-dimensions"></span>
+            </figcaption>
+          </figure>
+          <label>
+            Preset
+            <select id="stick-preset" disabled></select>
+          </label>
+          <dl class="stick-derived">
+            <dt>Mass</dt>
+            <dd data-derived="mass"></dd>
+            <dt>Bending stiffness EI</dt>
+            <dd data-derived="bendingStiffness"></dd>
+            <dt>Segments</dt>
+            <dd data-derived="segments"></dd>
+          </dl>
+          <details class="stick-edit">
+            <summary>Edit values</summary>
+            <form id="stick-form" novalidate>
+              <div id="stick-fields"></div>
+              <p id="stick-pending" class="hint" hidden>Changes not applied yet.</p>
+              <div class="button-row">
+                <button id="stick-apply" type="submit" disabled>Apply</button>
+                <button id="stick-revert" type="button" disabled>Revert</button>
+              </div>
+            </form>
+          </details>
+          <p id="stick-status" class="hint stick-status" role="status"></p>
+        </section>
+      </div>
       <section class="panel sim-panel" aria-label="Simulation controls">
         <div class="button-row">
           <button id="play-pause" type="button" disabled>Pause</button>

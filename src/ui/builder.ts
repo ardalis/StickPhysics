@@ -25,7 +25,7 @@ import {
 import { History } from '../sim/scene-history';
 import { SceneSettler } from '../sim/scene-settler';
 import type { SimController } from '../sim/sim-controller';
-import { STICK_PRESETS } from '../sim/stick-definition';
+import type { StickDefinition } from '../sim/stick-definition';
 import type { BuilderTestHook } from '../test-hook';
 import { posePatch } from './builder-format';
 import { bindBuilderPanel, stickLabel } from './builder-panel';
@@ -42,6 +42,12 @@ export interface BuilderOptions {
   /** The play state or saved state changed (Settle plays, and saves when done). */
   playbackChanged(): void;
   onError(error: unknown): void;
+  /**
+   * The Stick panel's applied stick (#24), which "Add stick" uses. The attached scene's stick
+   * (`DemoScene.stickDefinition`) takes precedence: it is the one just applied, even while the
+   * panel is still applying it.
+   */
+  definition(): StickDefinition;
   readonly colors: { readonly stick: number; readonly selected: number };
 }
 
@@ -75,6 +81,8 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
   let attached: (BuilderAttachment & { settler: SceneSettler; unbind: () => void }) | undefined;
   let shownPhase = attached?.settler.phase;
 
+  const addDefinition = () => attached?.scene.stickDefinition ?? options.definition();
+
   const run = (action: () => void) => {
     try {
       action();
@@ -107,9 +115,9 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
   };
 
   const panel = bindBuilderPanel({
-    onAdd: (size) =>
+    onAdd: () =>
       run(() => {
-        const { scene, id } = addStick(history.present, STICK_PRESETS[size]);
+        const { scene, id } = addStick(history.present, addDefinition());
         selectedId = id;
         commit(scene, `Added ${stickLabel(id)}.`);
       }),
@@ -188,6 +196,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       canRedo: history.canRedo,
       status,
       enabled: enabled && active,
+      addName: addDefinition().name,
     });
   }
 

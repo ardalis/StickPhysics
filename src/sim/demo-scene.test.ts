@@ -3,7 +3,8 @@ import { DEMO_STICK, DemoScene, THREE_POINT_BEND } from './demo-scene';
 import { SURFACES, combinedFriction } from './ground';
 import { withTemps } from './jolt-memory';
 import { vec3, type Vec3 } from './math';
-import { STICK_SIM_TUNING } from './stick-mapping';
+import { STICK_PRESETS, createStickDefinition } from './stick-definition';
+import { STICK_SIM_TUNING, mapStickToSim } from './stick-mapping';
 import { relativeError, stepFor, stepUntil } from './testing/helpers';
 import { GRAVITY_SIM, accelerationToSim } from './units';
 import { DEFAULT_PHYSICS_SETTINGS } from './world';
@@ -127,6 +128,29 @@ describe('DemoScene', () => {
 
     expect(maxSpeed).toBeLessThan(REST_SPEED);
     expect(maxDrift).toBeLessThan(0.001); // 10 µm
+  });
+
+  it('builds the demo stick from a given definition (#24)', () => {
+    const jumbo = STICK_PRESETS.jumbo;
+    const scene = createScene({ stick: jumbo, surface: 'carpet' });
+    expect(scene.stickDefinition).toBe(jumbo);
+    const expected = mapStickToSim(jumbo);
+    expect(stickOf(scene).params).toEqual(expected);
+    expect(scene.bodies).toHaveLength(expected.segmentCount);
+    expect(scene.bodies[0]!.halfExtents).toEqual(expected.segmentHalfExtents);
+    // The ground is solved against this stick's μ, so the pair value is still the surface's.
+    expect(combinedFriction(scene.ground.friction, jumbo.staticFriction)).toBeCloseTo(
+      SURFACES.carpet.stickPairFriction,
+      6,
+    );
+  });
+
+  it('accepts a frictionless stick and rejects an invalid one', () => {
+    const slick = createStickDefinition({ staticFriction: 0, kineticFriction: 0 });
+    expect(() => createScene({ stick: slick })).not.toThrow();
+    expect(() => new DemoScene({ stick: { ...STICK_PRESETS.standard, lengthMm: -1 } })).toThrow(
+      RangeError,
+    );
   });
 
   it('setSurface sets the ground coefficient so the stick sees the pair value', () => {

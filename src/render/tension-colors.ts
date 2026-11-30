@@ -114,6 +114,9 @@ export class TensionColorizer {
    * ({@link SEGMENT_POSE_STRIDE} numbers each), so the render loop needs no pose objects (#36).
    */
   colorizeBuffer(poses: ArrayLike<number>, count: number, colors: Float32Array): boolean {
+    if (!Number.isInteger(count) || count < 0) {
+      throw new RangeError(`TensionColorizer: invalid pose count ${count}.`);
+    }
     if (poses.length < count * SEGMENT_POSE_STRIDE) {
       throw new RangeError(
         `TensionColorizer: ${count} poses need ${count * SEGMENT_POSE_STRIDE} numbers, got ${poses.length}.`,

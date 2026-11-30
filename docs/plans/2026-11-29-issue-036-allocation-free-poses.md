@@ -20,17 +20,24 @@ After #31 the stick render loop (`syncViews` in `src/render/scene.ts`) still:
   Float64 rather than Float32 so the buffer holds exactly what `segmentPoses()` returns whatever
   Jolt's precision build.
 - **Renderer consumers.** `StickMeshDeformer.setPoseBuffer(poses, count)` and
-  `TensionColorizer.colorizeBuffer(poses, count, colors)` read that layout. The object-taking
-  `setPoses` / `colorize` pack into an internal buffer and delegate, so both paths share one
-  implementation.
-- **Bounds.** Every vertex is `frame.position + normal·oy + binormal·oz` with an orthonormal frame,
-  so it lies within `max √(oy² + oz²)` (the template's cross-section radius) of its ring's
-  centreline point. `StickMeshDeformer.boundingSphere(scale, out)` takes the bounding-box centre of
+  `TensionColorizer.colorizeBuffer(poses, count, colors)` read that layout. `setPoses` packs into
+  an internal buffer and delegates (its maths stays tested against the `StickCurve` reference);
+  `colorize` keeps its own loop over pose objects, sharing only the ratio and paint steps, so it
+  stays an independent reference for `colorizeBuffer`.
+- **`bendAngle` (`sim/tension.ts`).** `Math.hypot` → `Math.sqrt(x² + y²)`: V8 allocates for
+  `Math.hypot`'s variadic call (measured ~48 B per call), which made the colorizer allocate 32 B
+  per joint per frame. Quaternion parts are ≤ 1, so overflow is impossible; results move by at
+  most an ulp.
+- **Bounds.** Every vertex is `frame.position + normal·oy + binormal·oz`, with the binormal a unit
+  vector and the normal `b × t` perpendicular to it and at most unit length (also in the fallback
+  frames), so it lies within `max √(oy² + oz²)` (the template's cross-section radius) of its
+  ring's centreline point. `StickMeshDeformer.boundingSphere(scale, out)` takes the bounding-box centre of
   the ring positions computed by the last `deform()` and the largest distance to them, plus that
   radius: a provably conservative sphere from ~55 ring points instead of ~440 vertices × 2, at most
   one cross-section radius (≈ 0.5 cm) larger than three.js's.
-- **Scene.** `StickPoseSource` becomes `{ segmentCount; readSegmentPoses(out) }`; each stick view
-  allocates its pose buffer once and assigns a `THREE.Sphere` it updates in place.
+- **Scene.** `StickPoseSource` gains `segmentCount` and `readSegmentPoses(out)` (and keeps
+  `segmentPoses()` for the poke tool's pointer events, #85); each stick view allocates its pose
+  buffer once and assigns a `THREE.Sphere` it updates in place.
 
 ## Phases
 
@@ -73,3 +80,24 @@ After #31 the stick render loop (`syncViews` in `src/render/scene.ts`) still:
 - No e2e change: rendering output is identical, and e2e never asserts on pixels.
 - `geometry.boundingBox` stays null (nothing computes it), as before; `Mesh.raycast` skips the box
   test when it is null.
+
+## Review (fresh-context agent)
+
+No bugs found: the sphere is conservative (including fallback frames and negative scale), frames
+cannot go stale, three.js 0.187 never recomputes a preassigned `boundingSphere`, Jolt's getters
+return cached wrappers, and the `bendAngle` change only moves the last bit. Addressed:
+
+- Plan and doc comment said "orthonormal frame" and that `colorize` delegates: corrected.
+- The equivalence test compared the buffer path with `setPoses`, which now shares its code: it
+  also compares with an independent `StickCurve` + `deformStickMesh` reference.
+- Bounds test now covers the folded-back (fallback-frame) poses.
+- `colorizeBuffer` rejects a non-integer or negative count, like `setPoseBuffer`.
+- Stray comment in `stick-curve.test.ts`, `framesValid` comment, bench world disposal.
+- Not changed, noted in the PR: the bench's "before" frame runs today's `setPoses` (which packs
+  first) and today's `bendAngle` (no `Math.hypot`), so it slightly understates the gain over the
+  code on `main`.
+
+## Found along the way
+
+- #87: thirty freely bending sticks in one zero-gravity world → one stick's pose becomes NaN at
+  t ≈ 0.56 s (pre-existing, unrelated to rendering; found because the first bench fixture used it).

@@ -381,7 +381,7 @@ export class StickMeshDeformer {
   /** {@link setPoses}'s poses, packed for {@link setPoseBuffer}. */
   private packed = new Float64Array(0);
   private readonly frames: Float64Array;
-  /** Whether {@link frames} hold the current knots (set by {@link deform}). */
+  /** Whether {@link frames} hold the current knots (see {@link ensureFrames}). */
   private framesValid = false;
   /** Largest distance of a vertex from its ring's centreline point, cm. */
   private readonly crossSectionRadius: number;
@@ -498,9 +498,11 @@ export class StickMeshDeformer {
    * A sphere (× `scale`, as {@link deform}) containing every vertex of the mesh for the last
    * {@link setPoses} / {@link setPoseBuffer}, written into `out` (#36). It replaces three.js's
    * `computeBoundingSphere()`, which walks every vertex twice. Each vertex is its ring's
-   * centreline point plus an offset along an orthonormal frame, so it lies within the template's
-   * cross-section radius of that point: the sphere is centred on the bounding box of the ring
-   * points and reaches the farthest of them plus that radius. Conservative, and at most one
+   * centreline point p plus n·oy + b·oz, where the binormal b is a unit vector and the normal
+   * n = b × t is perpendicular to it with |n| ≤ 1 (also for the fallback frames of folded-back
+   * joints), so it lies within √(oy² + oz²) ≤ the template's cross-section radius of p. The sphere
+   * is centred on the bounding box of the ring points and reaches the farthest of them plus that
+   * radius. Conservative, and at most one
    * cross-section radius (half the stick's diagonal section) larger than the tight sphere about
    * the same centre. Cheap after {@link deform}, which already computed the ring points.
    */

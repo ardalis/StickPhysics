@@ -12,8 +12,10 @@ import { stepFor } from '../sim/testing/helpers';
 import { PhysicsWorld } from '../sim/world';
 import {
   SEGMENT_POSE_STRIDE,
+  StickCurve,
   StickMeshDeformer,
   buildStickMeshTemplate,
+  deformStickMesh,
   packPoses,
   type PoseLike,
   type StickMeshTemplate,
@@ -73,7 +75,12 @@ function view(stick: SegmentedStick) {
 }
 type View = ReturnType<typeof view>;
 
-/** The frame before #36: pose objects, and three.js's bounding sphere over every vertex. */
+/**
+ * The frame before #36: pose objects, and three.js's bounding sphere over every vertex. (Since
+ * #36 `setPoses` packs the objects and runs `setPoseBuffer`, so for the mesh this checks the
+ * pose read; the deformer's maths is checked against `StickCurve` below and in
+ * stick-curve.test.ts. `colorize` still has its own loop over the objects.)
+ */
 function objectFrame(stick: SegmentedStick, v: View, geometry: THREE.BufferGeometry) {
   const poses = stick.segmentPoses();
   v.deformer.setPoses(poses);
@@ -114,6 +121,21 @@ describe('stick render frame from packed poses (#36)', () => {
       expect(Array.from(after.colorizer.jointRatios)).toEqual(
         Array.from(before.colorizer.jointRatios),
       );
+      // And the independent reference: a new StickCurve per frame, as before #31.
+      const reference = { positions: after.positions.slice(), normals: after.normals.slice() };
+      deformStickMesh(
+        after.template,
+        new StickCurve(stick.segmentPoses(), stick.params.segmentLength),
+        SCALE,
+        reference.positions,
+        reference.normals,
+      );
+      for (const key of ['positions', 'normals'] as const) {
+        after[key].forEach((value, i) => {
+          // A few float32 ulps: the two paths round their intermediate doubles differently.
+          expect(Math.abs(value - reference[key][i]!)).toBeLessThan(1e-6);
+        });
+      }
       stepFor(stick.world, 0.02);
     }
   });
@@ -183,6 +205,11 @@ describe('StickMeshDeformer.boundingSphere (#36)', () => {
       ),
       // Folded far beyond any real stick: the curve overshoots its joints between them.
       chain(l, Array(joints).fill(0.9)),
+      // Folded back on itself: opposed axes make the deformer use its fallback frames.
+      [
+        { position: vec3(-l / 2, 0, 0), rotation: quatFromAxisAngle(vec3(0, 0, 1), 0) },
+        { position: vec3(-l / 2, 0.3, 0), rotation: quatFromAxisAngle(vec3(0, 1, 0), Math.PI) },
+      ],
     ];
     const geometry = geometryFor(v);
     const margin = crossSectionRadius(v.template) * SCALE;

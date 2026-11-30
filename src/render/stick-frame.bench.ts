@@ -11,7 +11,7 @@
  * after a full GC (see `testing/heap.ts`).
  */
 import * as THREE from 'three';
-import { test } from 'vitest';
+import { afterAll, test } from 'vitest';
 import { loadJolt } from '../sim/jolt';
 import { quatFromAxisAngle, vec3 } from '../sim/math';
 import { createStick, type SegmentedStick } from '../sim/stick-body';
@@ -40,6 +40,9 @@ interface StickFixture {
 }
 
 const cache = new Map<number, StickFixture[]>();
+afterAll(() => {
+  for (const sticks of cache.values()) sticks[0]?.stick.world.dispose();
+});
 /**
  * `count` bent sticks in one world, each with the buffers `addStickView` gives a view. Built once
  * per count and shared by the benches (a world per bench would exhaust Jolt's WASM heap).

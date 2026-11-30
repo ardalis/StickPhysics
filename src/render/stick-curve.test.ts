@@ -229,7 +229,6 @@ describe('stick mesh', () => {
   });
 });
 
-/** Runs a full GC (the documented `--expose-gc` trick for a process started without it). */
 describe('StickMeshDeformer (allocation-free path, #31)', () => {
   const template = buildStickMeshTemplate(SHAPE);
   const buffers = () => ({

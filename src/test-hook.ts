@@ -8,6 +8,7 @@ import type { StickPose } from './sim/scene-description';
 import type { ScenePreset } from './sim/scene-presets';
 import type { BuildPhase } from './sim/scene-settler';
 import type { StickDefinition } from './sim/stick-definition';
+import type { WeavePhase } from './sim/weave-loader';
 
 export type PhysicsStatus = 'loading' | 'ready' | 'error';
 
@@ -65,6 +66,31 @@ export interface SimTestHook {
   readonly sticks: readonly StickSnapshot[];
   /** Stability readout (#13); tracked only while the debug overlay is shown. */
   readonly stability: StabilitySnapshot | undefined;
+  /** The woven bomb's loading phase (`basket-weave` scene only, #15). */
+  readonly weavePhase: WeavePhase | undefined;
+}
+
+/** Explosion triggers (#15). Friction is the sticks' Jolt coefficient (unitless). */
+export interface TriggersTestHook {
+  /** The "All sticks" value, or undefined while each stick keeps its own μ. */
+  readonly globalFriction: number | undefined;
+  /** Each stick's friction now. */
+  readonly sticks: readonly { readonly name: string; readonly friction: number }[];
+  /** The predicted holding threshold the panel shows, if read yet. */
+  readonly holdingFriction: number | undefined;
+  /** Explosions detected (counted while "Slow motion on explosion" is on). */
+  readonly explosions: number;
+  readonly pokeToolOn: boolean;
+  readonly pokeImpulseMilliNewtonSeconds: number;
+  /** The last poke's stick and segment. */
+  readonly lastPoke: { readonly stick: string; readonly segment: number } | undefined;
+  /**
+   * Pokes a stick at a segment's centre with the set impulse, as a click in the view does.
+   * Direction defaults to straight down. Returns whether it poked.
+   */
+  poke(stick: string, segment: number, direction?: Vec3): boolean;
+  /** A segment's centre, cm (to aim a click with {@link CameraTestHook.project}). */
+  segmentPosition(stick: string, segment: number): Vec3 | undefined;
 }
 
 export interface StickSnapshot {
@@ -106,6 +132,8 @@ export interface BuilderTestHook {
 export interface CameraTestHook {
   readonly position: Vec3;
   readonly target: Vec3;
+  /** Where a sim point (cm) shows on the page, CSS px (#15: aiming a poke). */
+  project(point: Vec3): { x: number; y: number };
 }
 
 /** Render on demand (#44): e2e checks that a change is drawn, and that an idle page stops drawing. */
@@ -133,6 +161,8 @@ export interface StickPhysicsTestHook {
   render?: RenderTestHook;
   /** The builder's description and Settle phase (always present; empty until used). */
   builder?: BuilderTestHook;
+  /** The explosion triggers panel (#15; always present). */
+  triggers?: TriggersTestHook;
 }
 
 declare global {

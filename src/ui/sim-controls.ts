@@ -36,7 +36,10 @@ export interface SimControlsHandle {
   disable(): void;
   /** Whether the user has keyboard shortcuts on; other panels' shortcuts follow it (#10). */
   readonly shortcutsEnabled: boolean;
-  /** Re-reads play state and the saved state after another panel changed them (#12's Settle). */
+  /**
+   * Re-reads play state, the saved state and the time scale after another panel changed them
+   * (#12's Settle, #15's slow motion on explosion).
+   */
   refresh(): void;
 }
 
@@ -221,6 +224,7 @@ export function bindSimControls(options: SimControlsOptions): SimControlsHandle 
     },
     refresh() {
       showState();
+      if (target) showTimeScale(target.timeScale);
     },
   };
 }

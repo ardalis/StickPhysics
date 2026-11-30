@@ -10,7 +10,12 @@ const frames = (page: Page) => page.evaluate(() => window.__stickPhysics!.render
 /** Long enough for dozens of display frames; an idle page draws none of them. */
 const IDLE_WINDOW_MS = 600;
 
-/** Waits until the page stops drawing (camera damping and the last sim frame take a moment). */
+/**
+ * Waits until the page stops drawing (camera damping and the last sim frame take a moment).
+ * OrbitControls damping decays per drawn frame, not per second: a pan needs roughly 70 frames to
+ * fall under the redraw tolerance, which is about 1 s on a desktop but well over 10 s on CI's
+ * software WebGL at a few frames per second. Hence the long timeout.
+ */
 async function expectIdle(page: Page): Promise<void> {
   await expect
     .poll(
@@ -19,7 +24,7 @@ async function expectIdle(page: Page): Promise<void> {
         await page.waitForTimeout(IDLE_WINDOW_MS);
         return (await frames(page)) - before;
       },
-      { message: 'the page should stop drawing while nothing changes', timeout: 10_000 },
+      { message: 'the page should stop drawing while nothing changes', timeout: 30_000 },
     )
     .toBe(0);
 }
@@ -65,6 +70,8 @@ test('a playing scene draws, a paused one goes idle, and the overlay says so', a
 });
 
 test('changes made while paused are drawn', async ({ page }) => {
+  // Ten changes, each waiting for the page to go idle again; see expectIdle.
+  test.slow();
   await page.getByRole('button', { name: 'Pause' }).click();
   await expectIdle(page);
 

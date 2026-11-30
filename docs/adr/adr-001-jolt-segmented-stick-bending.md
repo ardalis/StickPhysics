@@ -296,6 +296,8 @@ reused or `Jolt.destroy`ed, so `src/sim` should wrap it (see Consequences).
   10–15% tolerance in the `physics-testing` skill. Only the standard preset was measured;
   jumbo and mini are tracked in [#21](https://github.com/ardalis/StickPhysics/issues/21) (the
   mini stick's joints are ~2.3× higher in frequency and may need different N or substeps).
+  Resolved by [ADR 002](adr-002-per-stick-segment-tuning.md): the segment count and inertia
+  scale are chosen per stick (mini gets N = 7), and the substep rate stays at 3840 Hz.
 - Spring stiffness maps directly from material data (k = EI/ℓ in N·m/rad), with no
   timestep-dependent fudge factors. #8's mapping is one formula.
 - Static friction holds a bent stick under large normal forces with no measurable creep, and

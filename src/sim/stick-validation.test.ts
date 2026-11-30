@@ -1,37 +1,82 @@
-// Validation of the segmented stick against beam theory and for rest stability (#9, ADR 001).
-// Standard stick, recommended settings (N = 9, bend inertia × 10, 3840 Hz, 20 velocity steps).
-// Other presets are validated in #21.
+// Validation of the segmented stick against beam theory, for release and for rest stability
+// (#9, #21; ADR 001, ADR 002). Every preset runs at its default tuning from `simTuningFor`
+// (standard and jumbo N = 9 × 10, mini N = 7 × ≈ 19.5) with the world's 3840 Hz substeps and 20
+// velocity steps.
 import { afterEach, describe, expect, it } from 'vitest';
 import { GROUND_HALF_EXTENTS, SURFACES, groundFrictionFor } from './ground';
 import { quatFromAxisAngle, vec3 } from './math';
 import { createStick, type SegmentedStick } from './stick-body';
-import { DEFAULT_STICK } from './stick-definition';
-import { STICK_SIM_TUNING } from './stick-mapping';
+import {
+  DEFAULT_STICK,
+  STICK_PRESETS,
+  type StickDefinition,
+  type StickPresetId,
+} from './stick-definition';
+import { STICK_SIM_TUNING, simTuningFor } from './stick-mapping';
 import { stepFor } from './testing/helpers';
 import {
+  addPress,
   addRoundedSupport,
   applyForce,
   centrelineHeightAt,
+  drivePress,
   length3,
   maxDisplacement,
 } from './testing/stick-fixtures';
 import { GRAVITY_SIM, energyToSim, forceToSim, lengthFromSim, lengthToSim } from './units';
 import { PhysicsWorld } from './world';
 
-// Beam theory vs. the segmented model. The spike measured −2.0% (three-point bend) at these
-// settings; the discrete-spring cantilever is within 1% of theory when the clamp is taken at the
-// clamped segment's centre (see below). 10% (the low end of the issue's 10–15%) leaves margin
-// without hiding a wrong stiffness: a k off by 2× would miss by 50%.
+// Beam theory vs. the segmented model. At these settings the three-point bend comes out at
+// −2.0% (standard), −2.6% (jumbo) and −3.5% (mini, fewer segments), and the discrete-spring
+// cantilever is within 1% of theory when the clamp is taken at the clamped segment's centre
+// (see below). 10% (the low end of the issue's 10–15%) leaves margin without hiding a wrong
+// stiffness: a k off by 2× would miss by 50%.
 const BEAM_THEORY_TOLERANCE = 0.1;
 // After settling under a constant load, the leftover kinetic energy relative to the load's work
-// F·δ/2. The spike measured ≤ 1e-10; 1e-8 still means "at rest" by eight orders of magnitude.
+// F·δ/2. Measured ≤ 1e-10 for every preset; 1e-8 still means "at rest" by eight orders of
+// magnitude. An unstable configuration fails this with a ratio far above 1.
 const RESIDUAL_KE_RATIO = 1e-8;
 // Load ramp-in time and settle time (s), as in the spike.
 const LOAD_RAMP = 0.25;
 const SETTLE_TIME = 1.5;
 // Each test steps up to 7 simulated seconds at 3840 Hz (about 0.1 s wall per sim second on a
-// fast machine); the timeout leaves room for slow CI runners.
+// fast machine, per stick); the timeout leaves room for slow CI runners.
 const SLOW_TEST = { timeout: 60_000 };
+
+/**
+ * Per-preset load cases, scaled so every stick bends by about the same fraction of its span as
+ * the spike's standard case (10 N on a 100 mm span: δ ≈ 2.6% of the span). The cantilever tip
+ * load gives δ ≈ 2% of the lever, which keeps the bend linear. The standard values are the
+ * spike's, unchanged.
+ */
+interface LoadCase {
+  readonly spanMm: number;
+  readonly bendN: number;
+  readonly tipN: number;
+  /**
+   * Residual-KE bound for the zero-gravity cantilever (see `RESIDUAL_KE_RATIO`). The jumbo stick
+   * keeps a tiny steady jitter there: about 1e-10 J (2.5e-7 of the load's work, tip ≈ 0.3 mm/s),
+   * the same for any load, ζ (0.05–1) or N (7–11), and also seen on a 150 mm standard-section
+   * stick. It grows with the substep rate (≈ 3× the tip speed at 7680 Hz, gone at 1920 Hz),
+   * which points at single-precision constraint correction on a long lever rather than an
+   * unstable mode. It is not seen with contacts (the bend and rest tests reach 1e-10). The bound
+   * keeps 4× margin over the measured floor and is still seven orders of magnitude below the
+   * load's work. Follow-up: #34.
+   */
+  readonly cantileverResidualKe: number;
+}
+
+const LOAD_CASES: Readonly<Record<StickPresetId, LoadCase>> = {
+  standard: { spanMm: 100, bendN: 10, tipN: 0.5, cantileverResidualKe: RESIDUAL_KE_RATIO },
+  jumbo: { spanMm: 130, bendN: 7.5, tipN: 0.35, cantileverResidualKe: 1e-6 },
+  mini: { spanMm: 55, bendN: 8, tipN: 0.4, cantileverResidualKe: RESIDUAL_KE_RATIO },
+};
+
+const PRESETS = (Object.keys(STICK_PRESETS) as StickPresetId[]).map((id) => ({
+  id,
+  def: STICK_PRESETS[id],
+  ...LOAD_CASES[id],
+}));
 
 const worlds: PhysicsWorld[] = [];
 function createWorld(...args: ConstructorParameters<typeof PhysicsWorld>): PhysicsWorld {
@@ -49,22 +94,39 @@ const ramped = (forceN: number) => (time: number) =>
 /** Kinetic energy with the solver's (scaled) inertia: what Jolt is integrating. */
 const solverKineticEnergy = (stick: SegmentedStick) => stick.kineticEnergy('solver');
 
-describe('segmented stick: beam theory (standard stick)', () => {
+/** Half the stick's thickness, cm: the centre height of a stick lying on y = 0. */
+const halfThickness = (def: StickDefinition) => lengthToSim(def.thicknessMm / 1000 / 2);
+
+/** Three-point setup: two rollers `span` (cm) apart, the stick resting on them at y = 0. */
+function onTwoSupports(def: StickDefinition, span: number, settling: boolean) {
+  const world = createWorld();
+  addRoundedSupport(world, -span / 2, 0, def.staticFriction);
+  const right = addRoundedSupport(world, span / 2, 0, def.staticFriction);
+  const stick = createStick(world, def, {
+    // Resting on the supports' tops (y = 0), with a 10 µm gap.
+    position: vec3(0, halfThickness(def) + 0.001, 0),
+    sim: settling ? { dampingRatio: STICK_SIM_TUNING.settlingDampingRatio } : {},
+  });
+  return { world, stick, right };
+}
+
+describe('the default tuning per preset (ADR 002)', () => {
+  it('uses N = 9 × 10 for standard and jumbo, and N = 7 with more inertia for mini', () => {
+    expect(simTuningFor(STICK_PRESETS.standard)).toEqual({ segmentCount: 9, bendInertiaScale: 10 });
+    expect(simTuningFor(STICK_PRESETS.jumbo)).toEqual({ segmentCount: 9, bendInertiaScale: 10 });
+    expect(simTuningFor(STICK_PRESETS.mini).segmentCount).toBe(7);
+  });
+});
+
+describe.each(PRESETS)('segmented stick: beam theory ($id stick)', (preset) => {
+  const { def, spanMm, bendN, tipN } = preset;
   it('three-point bend deflection is within 10% of F·L³/(48·EI)', SLOW_TEST, () => {
-    // Span 100 mm on two rounded supports, 10 N at mid-span on the middle segment (spike setup).
-    const span = lengthToSim(0.1);
-    const forceN = 10;
-    const world = createWorld();
-    addRoundedSupport(world, -span / 2, 0, DEFAULT_STICK.staticFriction);
-    addRoundedSupport(world, span / 2, 0, DEFAULT_STICK.staticFriction);
-    const stick = createStick(world, DEFAULT_STICK, {
-      // Resting on the supports' tops (y = 0), with a 10 µm gap.
-      position: vec3(0, lengthToSim(DEFAULT_STICK.thicknessMm / 1000 / 2) + 0.001, 0),
-      sim: { dampingRatio: STICK_SIM_TUNING.settlingDampingRatio },
-    });
+    // Two rollers, the load at mid-span on the middle segment (spike setup, scaled per preset).
+    const span = lengthToSim(spanMm / 1000);
+    const { world, stick } = onTwoSupports(def, span, true);
     expect(stick.segments.length % 2).toBe(1); // a segment sits at mid-span
     const middle = stick.segments[(stick.segments.length - 1) / 2]!;
-    applyForce(world, middle, ramped(forceN));
+    applyForce(world, middle, ramped(bendN));
 
     stepFor(world, SETTLE_TIME);
 
@@ -75,12 +137,12 @@ describe('segmented stick: beam theory (standard stick)', () => {
     const supportLine =
       (centrelineHeightAt(poses, l, -span / 2) + centrelineHeightAt(poses, l, span / 2)) / 2;
     const deflection = lengthFromSim(supportLine - centrelineHeightAt(poses, l, 0)); // m
-    const expected = (forceN * lengthFromSim(span) ** 3) / (48 * stick.params.si.bendingStiffness);
+    const expected = (bendN * lengthFromSim(span) ** 3) / (48 * stick.params.si.bendingStiffness);
 
     expect(deflection).toBeGreaterThan(0);
     expect(Math.abs(deflection - expected) / expected).toBeLessThan(BEAM_THEORY_TOLERANCE);
     // It has come to rest under the load.
-    const loadWork = energyToSim((forceN * expected) / 2);
+    const loadWork = energyToSim((bendN * expected) / 2);
     expect(solverKineticEnergy(stick) / loadWork).toBeLessThan(RESIDUAL_KE_RATIO);
     // Mirror symmetry: the load is centred, so the two halves bend alike.
     const sag = (x: number) => supportLine - centrelineHeightAt(poses, l, x);
@@ -89,10 +151,9 @@ describe('segmented stick: beam theory (standard stick)', () => {
 
   it('cantilever tip deflection is within 10% of F·L³/(3·EI)', SLOW_TEST, () => {
     // No gravity. Segment 0 is held kinematic (the clamp); a small tip load on the last segment's
-    // centre keeps the bend linear (δ ≈ 2 mm on a 10 cm lever).
-    const forceN = 0.5;
+    // centre keeps the bend linear (δ ≈ 2% of the lever).
     const world = createWorld({ gravity: vec3(0, 0, 0) });
-    const stick = createStick(world, DEFAULT_STICK, {
+    const stick = createStick(world, def, {
       position: vec3(0, 0, 0),
       sim: { dampingRatio: STICK_SIM_TUNING.settlingDampingRatio },
     });
@@ -102,7 +163,7 @@ describe('segmented stick: beam theory (standard stick)', () => {
       world.jolt.EActivation_DontActivate,
     );
     const tip = stick.segments.at(-1)!;
-    applyForce(world, tip, ramped(forceN));
+    applyForce(world, tip, ramped(tipN));
 
     stepFor(world, SETTLE_TIME);
 
@@ -110,16 +171,70 @@ describe('segmented stick: beam theory (standard stick)', () => {
     // beam starts at segment 0's centre and the lever to the load is (N − 1)·ℓ = L − ℓ.
     const lever = lengthFromSim(stick.params.length - stick.params.segmentLength); // m
     const deflection = -lengthFromSim(tip.position().y); // m
-    const expected = (forceN * lever ** 3) / (3 * stick.params.si.bendingStiffness);
+    const expected = (tipN * lever ** 3) / (3 * stick.params.si.bendingStiffness);
 
     expect(Math.abs(deflection - expected) / expected).toBeLessThan(BEAM_THEORY_TOLERANCE);
-    const loadWork = energyToSim((forceN * expected) / 2);
-    expect(solverKineticEnergy(stick) / loadWork).toBeLessThan(RESIDUAL_KE_RATIO);
+    const loadWork = energyToSim((tipN * expected) / 2);
+    expect(solverKineticEnergy(stick) / loadWork).toBeLessThan(preset.cantileverResidualKe);
   });
 });
 
-describe('segmented stick: rest stability (standard stick)', () => {
-  it('a dropped stick settles on the ground without jitter or creep', SLOW_TEST, () => {
+describe.each(PRESETS)('segmented stick: release ($id stick)', ({ def, spanMm }) => {
+  // ADR 001's release scenario, scaled: a roller presses mid-span down by 5% of the span between
+  // two rollers, holds, then the +x roller is removed. The stored energy matches beam theory,
+  // 24·EI·δ²/L³, within 10% (the model's Σ½kθ² came out 5–10% low at these N). Peak kinetic
+  // energy after release, less the work gravity does as the stick falls (a jumbo stick gains
+  // ~40 mJ in 0.5 s of free fall, as much as it stores), must not exceed the stored energy by
+  // more than 5% (ADR 001's documented margin). Unstable tunings measured 115–500%; stable ones
+  // 25–75%, the rest going into the press, friction and the restitution-0.3 contacts.
+  const RELEASE_ENERGY_MARGIN = 1.05;
+  const STORED_ENERGY_TOLERANCE = 0.1;
+
+  it('holds the bend, then releases without gaining energy', SLOW_TEST, () => {
+    const span = lengthToSim(spanMm / 1000);
+    const depth = 0.05 * span;
+    const { world, stick, right } = onTwoSupports(def, span, false);
+    const t = 2 * halfThickness(def);
+    const startY = t + 0.005;
+    const press = addPress(world, 0, startY, def.staticFriction);
+    const lowerFor = 0.4;
+    const stop = drivePress(
+      world,
+      press,
+      (time) => startY - (startY - (t - depth)) * Math.min(1, time / lowerFor),
+    );
+
+    stepFor(world, 1); // lower 0.4 s, hold 0.6 s
+    const stored = stick.elasticEnergy();
+    const theory = energyToSim(
+      (24 * stick.params.si.bendingStiffness * lengthFromSim(depth) ** 2) /
+        lengthFromSim(span) ** 3,
+    );
+    expect(Math.abs(stored - theory) / theory).toBeLessThan(STORED_ENERGY_TOLERANCE);
+    // Held: no energy leaking into motion.
+    expect(stick.kineticEnergy() / stored).toBeLessThan(1e-6);
+
+    world.removeBody(right);
+    const mass = stick.params.segmentMass * stick.segments.length;
+    const y0 = stick.centerOfMass().y;
+    let peak = 0;
+    const frames = Math.round(0.5 / world.frameDt);
+    for (let i = 0; i < frames; i++) {
+      world.step();
+      const gravityWork = mass * GRAVITY_SIM * (y0 - stick.centerOfMass().y);
+      peak = Math.max(peak, stick.kineticEnergy() - gravityWork);
+    }
+    stop();
+
+    expect(Number.isFinite(peak)).toBe(true);
+    expect(peak / stored).toBeLessThan(RELEASE_ENERGY_MARGIN);
+    // It springs free: a good part of the stored energy becomes motion.
+    expect(peak / stored).toBeGreaterThan(0.1);
+  });
+});
+
+describe.each(PRESETS)('segmented stick: rest stability ($id stick)', ({ def }) => {
+  it('a dropped stick settles on the ground without jitter or creep for 5 s', SLOW_TEST, () => {
     const dropHeight = 10; // cm
     const world = createWorld();
     const ground = world.addBox({
@@ -127,13 +242,10 @@ describe('segmented stick: rest stability (standard stick)', () => {
       position: vec3(0, -GROUND_HALF_EXTENTS.y, 0),
       motion: 'static',
     });
-    ground.friction = groundFrictionFor(
-      SURFACES.table.stickPairFriction,
-      DEFAULT_STICK.staticFriction,
-    );
+    ground.friction = groundFrictionFor(SURFACES.table.stickPairFriction, def.staticFriction);
     // The play damping ratio (the definition's ζ = 0.05), as in the app; tilted so it does not
     // land flat.
-    const stick = createStick(world, DEFAULT_STICK, {
+    const stick = createStick(world, def, {
       position: vec3(0, dropHeight, 0),
       rotation: quatFromAxisAngle(vec3(0.37, 0, 0.93), 0.1),
     });
@@ -143,9 +255,9 @@ describe('segmented stick: rest stability (standard stick)', () => {
 
     // Lying flat: every segment centre at half the thickness (within the 0.1 mm slop), hardly
     // any energy left in motion or in the springs.
-    const halfThickness = stick.params.segmentHalfExtents.y;
+    const half = stick.params.segmentHalfExtents.y;
     for (const segment of stick.segments) {
-      expect(Math.abs(segment.position().y - halfThickness)).toBeLessThan(0.02);
+      expect(Math.abs(segment.position().y - half)).toBeLessThan(0.02);
     }
     expect(solverKineticEnergy(stick) / dropEnergy).toBeLessThan(1e-9);
     expect(stick.elasticEnergy() / dropEnergy).toBeLessThan(1e-6);
@@ -169,7 +281,8 @@ describe('segmented stick: no creep on an incline (standard stick)', () => {
   // ADR 001 measured 0.000 mm of creep over 5 s for N = 9 on an incline below tan θ = μ. The
   // rigid-box version of this check is incline.test.ts (#25); this one runs the bending stick,
   // whose hinges could let segments inch down the slope one at a time. Wood floor: the stick's
-  // own μ = 0.4 on both bodies, so the pair is 0.4 under any combine rule.
+  // own μ = 0.4 on both bodies, so the pair is 0.4 under any combine rule. Friction does not
+  // depend on the preset's stiffness, so the other presets are not repeated here.
   const mu = SURFACES['wood-floor'].stickPairFriction;
 
   function onIncline(angle: number) {
@@ -184,7 +297,7 @@ describe('segmented stick: no creep on an incline (standard stick)', () => {
       motion: 'static',
       friction: groundFrictionFor(mu, DEFAULT_STICK.staticFriction),
     });
-    const lift = slabHalf.y + lengthToSim(DEFAULT_STICK.thicknessMm / 1000 / 2);
+    const lift = slabHalf.y + halfThickness(DEFAULT_STICK);
     const stick = createStick(world, DEFAULT_STICK, {
       position: vec3(normal.x * lift, normal.y * lift, 0),
       rotation, // long axis down the slope

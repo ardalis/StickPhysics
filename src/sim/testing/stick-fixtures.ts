@@ -1,17 +1,52 @@
 // Reusable fixtures for segmented-stick validation tests (see the `physics-testing` skill).
 // Headless: Jolt only, sim units (cm, kg, s).
-import { quatFromAxisAngle, rotateVec3, vec3, type Vec3 } from '../math';
+import { withTemps } from '../jolt-memory';
+import { quatFromAxisAngle, rotateVec3, vec3, type Quat, type Vec3 } from '../math';
 import type { SegmentPose } from '../stick-body';
-import type { PhysicsWorld, SimBody } from '../world';
+import {
+  OBJECT_LAYER_MOVING,
+  OBJECT_LAYER_STATIC,
+  applyBodyDefaults,
+  type PhysicsWorld,
+  type SimBody,
+} from '../world';
 
-/** Radius of the rounded top of {@link addRoundedSupport}, cm (3 mm, like the spike's rollers). */
+/** Radius of the rollers {@link addRoundedSupport} and {@link addPress} make, cm (3 mm, as in the spike). */
 export const SUPPORT_RADIUS = 0.3;
-const SUPPORT_HALF_SIZE = 0.35;
+/** Half the roller length along z, cm: wider than any preset stick (jumbo is 18 mm wide). */
+const ROLLER_HALF_LENGTH = 1.5;
+/** A roller's orientation: Jolt capsules run along local y; this turns them to run along z. */
+const ROLLER_ROTATION: Quat = Object.freeze(quatFromAxisAngle(vec3(1, 0, 0), Math.PI / 2));
+
+function addRoller(
+  world: PhysicsWorld,
+  centre: Vec3,
+  friction: number,
+  motion: 'static' | 'kinematic',
+): SimBody {
+  const J = world.jolt;
+  return withTemps(J, (t) => {
+    const shape = new J.CapsuleShape(ROLLER_HALF_LENGTH, SUPPORT_RADIUS);
+    const settings = t.keep(
+      new J.BodyCreationSettings(
+        shape,
+        t.rvec3(centre),
+        t.quat(ROLLER_ROTATION),
+        motion === 'static' ? J.EMotionType_Static : J.EMotionType_Kinematic,
+        motion === 'static' ? OBJECT_LAYER_STATIC : OBJECT_LAYER_MOVING,
+      ),
+    );
+    applyBodyDefaults(settings);
+    settings.mFriction = friction;
+    return world.addBodyFromSettings(settings);
+  });
+}
 
 /**
- * A static support whose rounded top edge runs along z at (`x`, `topY`): a square box turned 45°
- * about z with a large convex radius, so the stick rests on a roller-like edge of radius
- * {@link SUPPORT_RADIUS}.
+ * A static round roller (a capsule of radius {@link SUPPORT_RADIUS} along z) whose top is at
+ * (`x`, `topY`). A capsule, not a box with a big convex radius: Jolt collides a box by its sharp
+ * corners once the contact penetrates (as resting contacts do, within the slop), so the 45° box
+ * this replaced sat 1.24 mm above `topY` and acted as an edge, not a roller (#21).
  */
 export function addRoundedSupport(
   world: PhysicsWorld,
@@ -19,18 +54,49 @@ export function addRoundedSupport(
   topY: number,
   friction: number,
 ): SimBody {
-  const a = SUPPORT_HALF_SIZE;
-  const r = SUPPORT_RADIUS;
-  // The rounded corner's centre sits (a − r)·√2 from the box centre along the diagonal.
-  const centreToTop = (a - r) * Math.SQRT2 + r;
-  return world.addBox({
-    halfExtents: vec3(a, a, 1),
-    position: vec3(x, topY - centreToTop, 0),
-    rotation: quatFromAxisAngle(vec3(0, 0, 1), Math.PI / 4),
-    convexRadius: r,
-    motion: 'static',
-    friction,
+  return addRoller(world, vec3(x, topY - SUPPORT_RADIUS, 0), friction, 'static');
+}
+
+/**
+ * A kinematic roller like {@link addRoundedSupport}, for pressing down on a stick, with its
+ * bottom at (`x`, `bottomY`). Move it with {@link drivePress}.
+ */
+export function addPress(
+  world: PhysicsWorld,
+  x: number,
+  bottomY: number,
+  friction: number,
+): SimBody {
+  return addRoller(world, vec3(x, bottomY + SUPPORT_RADIUS, 0), friction, 'kinematic');
+}
+
+/**
+ * Drives a press from {@link addPress} so that its bottom reaches `bottomY(time)` (cm) by the end
+ * of each substep, `time` being the sim time at the end of that substep (Jolt's `MoveKinematic`
+ * sets the velocity that gets it there). Returns a function that stops it and frees the Jolt
+ * temporaries.
+ */
+export function drivePress(
+  world: PhysicsWorld,
+  press: SimBody,
+  bottomY: (time: number) => number,
+): () => void {
+  const J = world.jolt;
+  const x = press.position().x;
+  const target = new J.RVec3(0, 0, 0);
+  const q = ROLLER_ROTATION;
+  const rotation = new J.Quat(q.x, q.y, q.z, q.w);
+  let time = world.time;
+  const stop = world.onBeforeSubstep((h) => {
+    time += h;
+    target.Set(x, bottomY(time) + SUPPORT_RADIUS, 0);
+    world.bodyInterface.MoveKinematic(press.jolt.GetID(), target, rotation, h);
   });
+  return () => {
+    stop();
+    J.destroy(target);
+    J.destroy(rotation);
+  };
 }
 
 /**

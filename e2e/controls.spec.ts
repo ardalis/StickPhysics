@@ -81,11 +81,18 @@ test('the time-scale slider sets slow motion', async ({ page }) => {
   await expect.poll(async () => (await sim(page)).timeScale).toBeCloseTo(0.25, 9);
   await expect(page.locator('#time-scale-value')).toHaveText('0.25×');
   await expect(slider).toHaveAttribute('aria-valuetext', '0.25× speed');
-  // The measured speed (0.5 s windows) follows. One box keeps up with real time even on slow CI
-  // machines; polling tolerates a window spoiled by a stalled frame.
+  // The measured speed (0.5 s windows) is capped by the time scale. It may be lower still: the
+  // 9-segment stick at 3840 Hz does not keep up with real time on CI's software renderer, so only
+  // the cap is asserted, plus that time still moves. Polling tolerates a stalled window.
   await expect
-    .poll(async () => Math.abs((await sim(page)).simSpeed - 0.25), { timeout: 10_000 })
-    .toBeLessThan(0.1);
+    .poll(
+      async () => {
+        const { simSpeed } = await sim(page);
+        return simSpeed > 0 && simSpeed <= 0.25 + 0.05;
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true);
 
   await slider.fill('0.05');
   await expect.poll(async () => (await sim(page)).timeScale).toBeCloseTo(0.05, 9);

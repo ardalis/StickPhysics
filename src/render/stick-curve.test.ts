@@ -1,3 +1,5 @@
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import {
   IDENTITY_QUAT,
@@ -16,6 +18,7 @@ import {
 } from '../sim/math';
 import {
   StickCurve,
+  StickMeshDeformer,
   buildStickMeshTemplate,
   deformStickMesh,
   stickOutline,
@@ -224,5 +227,165 @@ describe('stick mesh', () => {
     const v = mid * 8;
     const centre = scaleVec3(scaleVec3(addVec3(at(positions, v), at(positions, v + 1)), 0.5), 100);
     expectVec(centre, addVec3(fm.position, scaleVec3(fm.normal, 0.1)), 4);
+  });
+});
+
+/** Runs a full GC (the documented `--expose-gc` trick for a process started without it). */
+function collectGarbage(): void {
+  setFlagsFromString('--expose-gc');
+  (runInNewContext('gc') as () => void)();
+}
+
+describe('StickMeshDeformer (allocation-free path, #31)', () => {
+  const template = buildStickMeshTemplate(SHAPE);
+  const buffers = () => ({
+    positions: new Float32Array(template.vertexCount * 3),
+    normals: new Float32Array(template.vertexCount * 3),
+  });
+  const reference = (poses: readonly PoseLike[], scale: number) => {
+    const out = buffers();
+    deformStickMesh(template, new StickCurve(poses, l), scale, out.positions, out.normals);
+    return out;
+  };
+  // Both paths do the same double-precision arithmetic, nearly always in the same order (the
+  // expanded quaternion rotation sums its terms differently from rotateVec3), so any difference
+  // is a rounding-level one that float32 output either hides or turns into 1 ulp. Allow 2 ulps
+  // relative to the value (or absolute below 1): 2⁻²² · max(|x|, 1).
+  const FLOAT32_TOLERANCE = 2 ** -22;
+  /** Largest |a − b| / max(|b|, 1) over the arrays. */
+  const maxDifference = (a: Float32Array, b: Float32Array) => {
+    let max = 0;
+    for (let i = 0; i < a.length; i++) {
+      max = Math.max(max, Math.abs(a[i]! - b[i]!) / Math.max(Math.abs(b[i]!), 1));
+    }
+    return max;
+  };
+  const expectMatchesReference = (
+    actual: { positions: Float32Array; normals: Float32Array },
+    expected: { positions: Float32Array; normals: Float32Array },
+  ) => {
+    expect(maxDifference(actual.positions, expected.positions)).toBeLessThan(FLOAT32_TOLERANCE);
+    expect(maxDifference(actual.normals, expected.normals)).toBeLessThan(FLOAT32_TOLERANCE);
+  };
+
+  /** Twisted, jittered poses (constraint error and out-of-plane bend), deterministic. */
+  function messyPoses(seed: number): PoseLike[] {
+    let state = seed;
+    const random = () => {
+      state = (state * 1664525 + 1013904223) % 4294967296;
+      return state / 4294967296 - 0.5;
+    };
+    const base = quatFromAxisAngle(vec3(0.3, 1, -0.2), 2.3);
+    return chain(
+      Array.from({ length: N - 1 }, () => 0.3 * random()),
+      base,
+      vec3(4, 1, -2),
+    ).map((pose) => ({
+      position: addVec3(pose.position, vec3(0.01 * random(), 0.01 * random(), 0.01 * random())),
+      rotation: multiplyQuat(pose.rotation, quatFromAxisAngle(vec3(1, 0.5, 0), 0.2 * random())),
+    }));
+  }
+
+  const cases: [string, PoseLike[]][] = [
+    ['straight', chain(Array(N - 1).fill(0), IDENTITY_QUAT, vec3(-5.7, 0, 0))],
+    ['uniform bend', chain(Array(N - 1).fill(0.1))],
+    ['S bend', chain([0.2, 0.15, 0.1, 0, -0.1, -0.15, -0.2, -0.1])],
+    [
+      'bent and arbitrarily oriented',
+      chain([0.05, 0.1, 0.2, 0.3, 0.2, 0.1, 0.05, 0], quatFromAxisAngle(vec3(0.6, 0.8, 0), 1.1)),
+    ],
+    ['twisted, with joint error', messyPoses(7)],
+  ];
+
+  it.each(cases)('matches StickCurve + deformStickMesh: %s', (_name, poses) => {
+    const deformer = new StickMeshDeformer(template, l);
+    for (const scale of [1, 0.01]) {
+      const expected = reference(poses, scale);
+      const actual = buffers();
+      deformer.setPoses(poses);
+      deformer.deform(scale, actual.positions, actual.normals);
+      expectMatchesReference(actual, expected);
+    }
+  });
+
+  it('is reusable: new poses overwrite the previous frame completely', () => {
+    const deformer = new StickMeshDeformer(template, l);
+    const out = buffers();
+    for (const seed of [1, 2, 3]) {
+      const poses = messyPoses(seed);
+      deformer.setPoses(poses);
+      deformer.deform(1, out.positions, out.normals);
+      expectMatchesReference(out, reference(poses, 1));
+    }
+  });
+
+  it('handles a change in segment count (fewer, one, back to N) like StickCurve', () => {
+    const deformer = new StickMeshDeformer(template, l);
+    const out = buffers();
+    // The template is laid out for N segments; the curve still clamps every ring onto its span.
+    for (const poses of [
+      chain(Array(N - 1).fill(0.1)),
+      chain(Array(N - 1).fill(0.05)).slice(2),
+      [chain(Array(N - 1).fill(0))[4]!],
+      messyPoses(5),
+    ]) {
+      deformer.setPoses(poses);
+      expect(deformer.segmentCount).toBe(poses.length);
+      deformer.deform(1, out.positions, out.normals);
+      expectMatchesReference(out, reference(poses, 1));
+    }
+  });
+
+  it('uses the same fallbacks as StickCurve for degenerate (folded-back) joints', () => {
+    // Segment 1 is turned half a turn about y: its x and z axes oppose segment 0's, so the
+    // joint's mean tangent and width axis are zero vectors and both paths fall back.
+    const flipped = quatFromAxisAngle(vec3(0, 1, 0), Math.PI);
+    const poses: PoseLike[] = [
+      { position: vec3(-l / 2, 0, 0), rotation: IDENTITY_QUAT },
+      { position: vec3(-l / 2, 0.3, 0), rotation: flipped },
+    ];
+    const deformer = new StickMeshDeformer(template, l);
+    const out = buffers();
+    deformer.setPoses(poses);
+    deformer.deform(1, out.positions, out.normals);
+    expectMatchesReference(out, reference(poses, 1));
+    for (const value of out.normals) expect(Number.isFinite(value)).toBe(true);
+  });
+
+  it('rejects empty poses and deform before setPoses', () => {
+    const deformer = new StickMeshDeformer(template, l);
+    const out = buffers();
+    expect(() => deformer.deform(1, out.positions, out.normals)).toThrow(/setPoses/);
+    expect(() => deformer.setPoses([])).toThrow(RangeError);
+  });
+
+  it('allocates nothing per frame once warmed up', () => {
+    // The reference path creates thousands of objects per call (~100 kB of heap per stick per
+    // frame); the deformer should create none. The bound leaves room for incidental runtime
+    // bookkeeping and is still ~1000x below the reference.
+    const deformer = new StickMeshDeformer(template, l);
+    const out = buffers();
+    const frames = [messyPoses(11), messyPoses(12)];
+    const run = (count: number) => {
+      for (let i = 0; i < count; i++) {
+        deformer.setPoses(frames[i % 2]!);
+        deformer.deform(0.01, out.positions, out.normals);
+      }
+    };
+    run(5000); // let the JIT optimize the hot path (interpreted code boxes doubles)
+    // A full GC first empties the young generation, so a near-zero allocation rate cannot be
+    // hidden by a collection inside the measured window. A collection that still lands in a
+    // window makes its growth negative (unusable), so take the smallest usable of a few windows.
+    const CALLS = 2000;
+    const growth: number[] = [];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      collectGarbage();
+      const before = process.memoryUsage().heapUsed;
+      run(CALLS);
+      growth.push((process.memoryUsage().heapUsed - before) / CALLS);
+    }
+    const usable = growth.filter((bytes) => bytes >= 0);
+    expect(usable.length).toBeGreaterThan(0);
+    expect(Math.min(...usable)).toBeLessThan(100); // bytes per call
   });
 });

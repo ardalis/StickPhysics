@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MAX_BEND_POINTS } from '../sim/bend-profile';
 import { EMPTY_SCENE, MAX_SCENE_STICKS, addStick, restingPose } from '../sim/scene-description';
 import { MAX_SCENE_FILE_CHARS, serializeSceneFile } from '../sim/scene-file';
 import { STICK_PRESETS, mergeStickDefinition } from '../sim/stick-definition';
@@ -16,7 +17,10 @@ async function deflate(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-/** A full builder scene: the most sticks, each a different custom stick at an awkward pose. */
+/**
+ * A full builder scene: the most sticks, each a different custom stick at an awkward pose, bent
+ * through the most bend points (#47) at awkward offsets.
+ */
 function largestScene(): string {
   let scene = EMPTY_SCENE;
   for (let i = 0; i < MAX_SCENE_STICKS; i++) {
@@ -24,6 +28,10 @@ function largestScene(): string {
     const pose = {
       ...restingPose(def, i * 2.123 - 40, i * -1.789 + 35, i * 0.1234),
       height: 1 + i / 3,
+      bend: Array.from({ length: MAX_BEND_POINTS }, (_, k) => ({
+        at: (k - 2.5) * 0.9137 + i * 0.0011,
+        offset: (k % 2 ? 1 : -1) * (0.0123 + (i * k) / 7777),
+      })),
     };
     scene = addStick(scene, def, pose).scene;
   }
@@ -51,7 +59,8 @@ describe('share links', () => {
   it('fits the largest builder scene in a link', async () => {
     const encoded = await encodeShareHash(largestScene());
     expect(encoded.ok).toBe(true);
-    if (encoded.ok) expect(encoded.hash.length).toBeLessThan(MAX_SHARE_HASH_CHARS / 2);
+    // Measured 4 194 characters with every stick bent through six points: room to spare.
+    if (encoded.ok) expect(encoded.hash.length).toBeLessThan(0.6 * MAX_SHARE_HASH_CHARS);
   });
 
   it('refuses to make a link longer than the limit', async () => {

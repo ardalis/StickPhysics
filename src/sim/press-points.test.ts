@@ -167,6 +167,39 @@ describe('PressPoints', () => {
     expect(world.bodyCount).toBe(bodies);
     expect(press.removeIndex(2)).toBe(false);
   });
+
+  it('a guide holds the stick against sliding and turning until it is removed (#55)', () => {
+    // No gravity and no contact (the press is 50 µm clear and never ramps in): only the guide
+    // can resist. A sideways and axial push on an end segment plus a twist would move it ≈ cm.
+    const { world, stick, position } = bareStick();
+    const constraints = world.constraintCount;
+    const press = new PressPoints(world, stick, { position }, [
+      { name: 'guide', x: 0, side: 'above', depth: 0, rampTime: 1e6, guide: true },
+    ]);
+    expect(world.constraintCount).toBe(constraints + 1);
+    const end = stick.segments[0]!;
+    const push = forceToSim(0.05); // 50 mN, ≈ 3.4× the stick's weight
+    const stop = applyForce(world, end, () => vec3(push, 0, push));
+    const centre = () => stick.centerOfMass();
+    const yaw = () => stick.segments[4]!.rotation().y;
+
+    stepFor(world, 0.2);
+    // Held: the guided segment neither slides nor turns, up to the solver's softness (measured
+    // 0.2 µm along, 38 µm across, quaternion y 4.6e-4, i.e. 0.9 mrad of yaw).
+    expect(Math.abs(centre().x - position.x)).toBeLessThan(1e-3);
+    expect(Math.abs(centre().z - position.z)).toBeLessThan(0.02);
+    expect(Math.abs(yaw())).toBeLessThan(2e-3);
+
+    // Removed: let go, so the same push carries the stick off (measured 68 cm in 0.2 s).
+    const held = centre();
+    expect(press.remove('guide')).toBe(true);
+    stepFor(world, 0.2);
+    expect(centre().x - held.x).toBeGreaterThan(0.5);
+
+    stop();
+    press.dispose();
+    expect(world.constraintCount).toBe(constraints);
+  });
 });
 
 describe('force estimate against a known load', () => {
@@ -374,6 +407,9 @@ describe('three-point-bend preset: release', () => {
     expect(r.spin).toBeGreaterThan(50); // measured ≈ 165 rad/s
     // It falls 10 cm, so count gravity's work: the springs released at most the stored energy.
     expect(r.peakMechanical).toBeLessThanOrEqual(RELEASE_ENERGY_MARGIN * r.stored);
+    // The centre press's guide (#55) let go with the support: the stick flew off sideways
+    // (measured to x ≈ −51 cm) rather than dropping on a line through the press (x ≈ 0).
+    expect(Math.abs(r.stick.centerOfMass().x)).toBeGreaterThan(10);
 
     expectSettledOnGround(r.stick, r.press, r.stored);
   });

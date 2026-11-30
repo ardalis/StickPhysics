@@ -1,7 +1,8 @@
 // The three-point-bend scene with sticks at the corners of `STICK_LIMITS` (#50). Its press depth
 // is the constant-strain depth, capped at 10% of the span (`BEND_MAX_DEPTH_FRACTION`); before the
 // cap, the longest, thinnest sticks were pressed 13.9 cm on a 26.3 cm span, through the supports.
-// Each corner must hold a real bend on its supports and release without gaining energy.
+// Each corner must hold a real bend on its supports and release without gaining energy. So must a
+// frictionless stick (#55), which the centre press's guide holds against twisting off.
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   BEND_MAX_DEPTH_FRACTION,
@@ -11,6 +12,7 @@ import {
 } from './demo-scene';
 import { rotateVec3, vec3 } from './math';
 import { DEFAULT_PRESS_RAMP_TIME } from './press-points';
+import { SimController } from './sim-controller';
 import type { SegmentedStick } from './stick-body';
 import {
   STICK_LIMITS,
@@ -178,5 +180,107 @@ describe.each(CORNERS)('three-point bend at the limits: $name', ({ def, capped }
     // Then it comes to rest (on the supports or on the ground).
     stepFor(scene.world, 2.5);
     expect(stick.kineticEnergy('solver') / stored).toBeLessThan(1e-6); // measured ≤ 5e-8
+  });
+});
+
+// The μ = 0 corner (#55). Without friction, a stick turned by ψ across the rollers stores
+// E₀·cos³ψ, so it twists off (within 0.2 s, mid-ramp, before the guide); the segmented stick is
+// also unstable along its length. The centre press's guide holds both, and does no work in the
+// symmetric bend, so the bend is the same as with friction.
+const FRICTIONLESS: readonly { readonly name: string; readonly def: StickDefinition }[] = [
+  {
+    name: 'standard stick',
+    def: createStickDefinition({ staticFriction: 0, kineticFriction: 0 }),
+  },
+  {
+    name: 'longest and thinnest',
+    def: createStickDefinition({
+      lengthMm: L.max,
+      thicknessMm: T.min,
+      staticFriction: 0,
+      kineticFriction: 0,
+    }),
+  },
+];
+// A "stays stable" check runs at least 5 s (physics-testing skill).
+const FRICTIONLESS_HOLD_TIME = 5;
+// Off-centre drift allowed after the hold, cm (10 µm). Measured ≤ 1 µm along and across for the
+// standard stick; before the guide it left the supports, i.e. moved by centimetres.
+const CENTRING_TOLERANCE = 1e-3;
+// Largest segment yaw, as the quaternion's y component (≈ ψ/2): 1 mrad. Measured ≤ 0.04 mrad; a
+// stick twisting off the rollers passes 0.1 rad.
+const YAW_TOLERANCE = 5e-4;
+
+describe.each(FRICTIONLESS)('three-point bend without friction (#55): $name', ({ def }) => {
+  const [left, right, centre] = threePointBendFor(def);
+  const span = right!.x - left!.x;
+
+  function frictionlessHold() {
+    const scene = new DemoScene({ preset: 'three-point-bend', stick: def });
+    scenes.push(scene);
+    stepFor(scene.world, FRICTIONLESS_HOLD_TIME);
+    return { scene, stick: scene.sticks[0]!.stick, press: scene.pressPoints! };
+  }
+
+  it('holds a centred, untwisted bend storing beam-theory energy', SLOW_TEST, () => {
+    const { stick, press } = frictionlessHold();
+
+    expect(press.list().every((p) => p.touching)).toBe(true);
+    const com = stick.centerOfMass();
+    expect(Math.abs(com.x)).toBeLessThan(CENTRING_TOLERANCE);
+    expect(Math.abs(com.z)).toBeLessThan(CENTRING_TOLERANCE);
+    const yaw = Math.max(...stick.segments.map((s) => Math.abs(s.rotation().y)));
+    expect(yaw).toBeLessThan(YAW_TOLERANCE);
+
+    const poses = stick.segmentPoses();
+    const l = stick.params.segmentLength;
+    const supportLine =
+      (centrelineHeightAt(poses, l, left!.x) + centrelineHeightAt(poses, l, right!.x)) / 2;
+    const delta = supportLine - centrelineHeightAt(poses, l, 0);
+    expect(relativeError(delta, centre!.depth)).toBeLessThan(BEAM_THEORY_TOLERANCE);
+    const si = stickDefinitionToSI(def);
+    const EI = (si.youngsModulus * si.width * si.thickness ** 3) / 12; // N·m²
+    const theory = (24 * EI * lengthFromSim(delta) ** 2) / lengthFromSim(span) ** 3; // J
+    const stored = stick.elasticEnergy();
+    expect(relativeError(energyFromSim(stored), theory)).toBeLessThan(STORED_ENERGY_TOLERANCE);
+    expect(stick.kineticEnergy('solver') / stored).toBeLessThan(1e-6);
+  });
+
+  it('springs free when the centre press (and its guide) is removed', SLOW_TEST, () => {
+    const { scene, stick, press } = frictionlessHold();
+    const stored = stick.elasticEnergy();
+    const mg = stick.params.segmentMass * stick.segments.length * GRAVITY_SIM;
+    const heldY = stick.centerOfMass().y;
+    expect(press.remove('Centre press')).toBe(true);
+
+    let peak = 0;
+    const frames = Math.round(0.5 / scene.world.frameDt);
+    for (let i = 0; i < frames; i++) {
+      scene.world.step();
+      peak = Math.max(peak, stick.kineticEnergy() + mg * (stick.centerOfMass().y - heldY));
+    }
+    // No "comes to rest" check: on frictionless contacts the stick can keep sliding.
+    expect(Number.isFinite(peak)).toBe(true);
+    expect(peak / stored).toBeLessThan(RELEASE_ENERGY_MARGIN);
+    expect(peak / stored).toBeGreaterThan(0.1);
+  });
+
+  it('holds again after a saved bend is restored (#11 reset restores the guide)', SLOW_TEST, () => {
+    const { scene, stick, press } = frictionlessHold();
+    const controller = new SimController(scene.world, { countContacts: false });
+    controller.onReset(() => press.syncFromWorld());
+    controller.saveState();
+    const stored = stick.elasticEnergy();
+    expect(press.remove('Centre press')).toBe(true);
+    stepFor(scene.world, 0.3);
+
+    expect(controller.reset()).toBe('saved');
+    // The snapshot restores the guide's enabled state (Jolt saves it with the constraints), and
+    // syncFromWorld re-reads it too; without it the stick would twist off again within 0.2 s.
+    stepFor(scene.world, 1);
+    expect(press.list().every((p) => !p.removed && p.touching)).toBe(true);
+    expect(relativeError(stick.elasticEnergy(), stored)).toBeLessThan(0.01);
+    expect(Math.abs(stick.centerOfMass().x)).toBeLessThan(CENTRING_TOLERANCE);
+    controller.dispose();
   });
 });

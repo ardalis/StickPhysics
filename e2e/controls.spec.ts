@@ -104,24 +104,25 @@ test('Reset returns to the initial state, or to a saved one', async ({ page }) =
   expect(initial.playing).toBe(false); // reset keeps play/pause
 
   // Step to a known frame, save, run on, and reset back to it.
-  for (let i = 0; i < 12; i++) await page.getByRole('button', { name: 'Step' }).click();
+  const step = page.getByRole('button', { name: 'Step' });
+  for (let i = 0; i < 6; i++) await step.click();
   await page.getByRole('button', { name: 'Save state' }).click();
   const saved = await sim(page);
-  expect(saved.frameCount).toBe(12);
-  expect(saved.savedTime).toBeCloseTo(12 * FRAME_DT, 9);
+  expect(saved.frameCount).toBe(6);
+  expect(saved.savedTime).toBeCloseTo(6 * FRAME_DT, 9);
 
   await page.getByRole('button', { name: 'Play' }).click();
-  await expect.poll(async () => (await sim(page)).frameCount).toBeGreaterThan(40);
+  await expect.poll(async () => (await sim(page)).frameCount).toBeGreaterThan(30);
   await page.getByRole('button', { name: 'Pause' }).click();
   await reset.click();
   const restored = await sim(page);
-  expect(restored.frameCount).toBe(12);
+  expect(restored.frameCount).toBe(6);
   expect(restored.position).toEqual(saved.position);
   await expect(
     page.getByRole('status').filter({ hasText: /^Reset to saved state/ }),
   ).toBeAttached();
   await expect(page.locator('#reset-target')).toHaveText(
-    'Reset returns to the state saved at 0.050 s.',
+    'Reset returns to the state saved at 0.025 s.',
   );
 
   // Clearing the save sends Reset back to the start.

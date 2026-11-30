@@ -40,6 +40,8 @@ Real sticks vary by ±5%; use the table values as defaults.
 
 For N rigid segments of length `ℓ = L/N` connected by angular springs, give each joint a bending stiffness of `k = EI / ℓ` (N·m/rad). Check the result against the three-point-bend formula. Use N ≥ 8 for visibly smooth bending.
 
+Unlike a continuous beam, the chain is not neutral along its length: how much energy a bend stores depends on where its loads fall between joints, so it is pushed along its length towards less stored energy (off centre, in the three-point bend). Friction holds it if μ ≳ max|θ_joint|/4, the largest joint angle in radians: ≈ 0.02–0.035 for the presets, up to rupture strain. Below that, the model slips where a real stick would hold (#70, ADR 001).
+
 ## Friction
 
 | Pair                       | Static μs | Kinetic μk |

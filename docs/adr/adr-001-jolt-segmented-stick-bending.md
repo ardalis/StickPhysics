@@ -342,6 +342,19 @@ reused or `Jolt.destroy`ed, so `src/sim` should wrap it (see Consequences).
   [plan](../plans/2026-11-29-issue-034-cantilever-jitter.md)). Re-check the cutoff when upgrading
   `jolt-physics` (`world.test.ts` fails if it changes), and if sleeping is enabled (#13): the
   workaround touches every resting body every substep.
+- **Rigid segments push a bent stick along its length.** The joint springs see the bending moment
+  only at the joints, so how much energy a bend stores at a fixed press depth depends on where the
+  loads fall between joints. A continuous beam is neutral along its axis in a three-point bend. The
+  chain stores most when it is centred: the standard stick stores 4.2% less 6 mm off centre (N =
+  9), and a closed form with no contact geometry predicts the curve within 0.1 percentage points.
+  The axial force this produces needs friction of about a quarter of the largest joint angle,
+  μ ≳ max|θ|/4, to hold the stick: 0.018 for the standard bend, and at most 0.035 for the presets
+  bent to rupture strain. That is under a tenth of wood's μ ≈ 0.4, so the model was left as it
+  is. Below that μ an off-centre stick slides where a real one would stay. Capsule segment
+  collision would not change this. More segments would (the error goes as ℓ²), but ADR 002's
+  frequency ceiling caps them
+  ([#70](https://github.com/ardalis/StickPhysics/issues/70),
+  [plan](../plans/2026-11-29-issue-070-axial-instability.md), `axial-offset.test.ts`).
 
 ## Open Issues
 

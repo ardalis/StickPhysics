@@ -31,6 +31,8 @@ export interface SceneControlsHandle {
   enable(): void;
   disable(): void;
   readonly preset: ScenePreset;
+  /** Selects `preset` without building it (a loaded configuration, #16, rebuilds once). */
+  setPreset(preset: ScenePreset): void;
   /** Rebuilds the press point list (call after a scene is built). */
   showPressPoints(points: readonly PressPointState[] | undefined): void;
   /** Refreshes forces and removed state; cheap, call it a few times a second. */
@@ -79,6 +81,10 @@ export function bindSceneControls(callbacks: SceneControlsCallbacks): SceneContr
     },
     get preset() {
       return preset;
+    },
+    setPreset(value) {
+      preset = value;
+      presetSelect.value = value;
     },
     showPressPoints(points) {
       pressSection.hidden = !points || points.length === 0;

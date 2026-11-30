@@ -29,6 +29,11 @@ describe('units (1 sim unit = 1 cm, kg, s)', () => {
     expect(units.angularStiffnessToSim(EI / segmentLength)).toBeCloseTo(62992.1, 1); // 6.299 N·m/rad
   });
 
+  it('maps a joint damping from N·m·s/rad like a torque (time scale 1)', () => {
+    expect(units.angularDampingToSim(1)).toBe(1e4);
+    expect(units.angularDampingToSim(2.5e-6)).toBeCloseTo(0.025, 15);
+  });
+
   it('round-trips every conversion', () => {
     const pairs: Array<[(v: number) => number, (v: number) => number]> = [
       [units.lengthToSim, units.lengthFromSim],
@@ -40,6 +45,7 @@ describe('units (1 sim unit = 1 cm, kg, s)', () => {
       [units.torqueToSim, units.torqueFromSim],
       [units.energyToSim, units.energyFromSim],
       [units.angularStiffnessToSim, units.angularStiffnessFromSim],
+      [units.angularDampingToSim, units.angularDampingFromSim],
       [units.linearStiffnessToSim, units.linearStiffnessFromSim],
       [units.densityToSim, units.densityFromSim],
       [units.inertiaToSim, units.inertiaFromSim],

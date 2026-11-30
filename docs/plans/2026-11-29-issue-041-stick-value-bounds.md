@@ -132,7 +132,8 @@ decision and replaces ADR 002's rule 3.
 
 ### 7. Verification
 
-- [ ] `npm run verify` clean; `npm run test:e2e` passes.
+- [x] `npm run verify` clean (323 unit tests); `npm run test:e2e` passes (20/20) after merging
+      `main` (#48).
 
 ## Out of scope
 

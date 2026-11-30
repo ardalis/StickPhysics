@@ -48,31 +48,63 @@ is false, `src/sim/world.ts`), so that never happens.
 
 ### 1. Signal (sim)
 
-- [ ] `PoseChangeTracker` in `src/sim/pose-change.ts`, exported from `src/sim/index.ts`
-- [ ] `SimController.poseVersion` / `posesMoving`, refreshed after reset
+- [x] `PoseChangeTracker` in `src/sim/pose-change.ts`, exported from `src/sim/index.ts`
+- [x] `SimController.poseVersion` / `posesMoving`, refreshed after reset
 
 ### 2. Render path
 
-- [ ] `main.ts`: state key from the pose version and press point version; α only while moving
-- [ ] Update the comments in `main.ts` and `SceneHandle.render`
+- [x] `main.ts`: state key from the pose version and press point version; α only while moving
+- [x] Update the comments in `main.ts` and `SceneHandle.render`
 
 ### 3. Tests
 
-- [ ] Unit (`src/sim/pose-change.test.ts`): a falling stick bumps every frame; a stick at rest
+- [x] Unit (`src/sim/pose-change.test.ts`): a falling stick bumps every frame; a stick at rest
       stops bumping; a nudge (impulse / press point removal) bumps again; sub-tolerance moves do not
       bump but accumulate; topology change bumps; out-of-world bodies ignored; force arrows don't
       drift while the version stands still (three-point bend held)
-- [ ] Unit (`sim-controller.test.ts`): lazy per-frame refresh, `posesMoving`, reset
-- [ ] E2E (`render-on-demand.spec.ts`): a playing scene at rest goes idle and removing a press
+- [x] Unit (`sim-controller.test.ts`): lazy per-frame refresh, `posesMoving`, reset
+- [x] E2E (`render-on-demand.spec.ts`): a playing scene at rest goes idle and removing a press
       point draws again; the slow-motion test starts from Reset (a moving stick)
-- [ ] Re-measure the e2e suite at 5 and 10 workers; revisit the cap in `playwright.config.ts`
+- [x] Re-measure the e2e suite at 5 and 10 workers; revisit the cap in `playwright.config.ts`
 
 ### 4. Independent review
 
-- [ ] Review of the full diff by a separate agent (correctness, perf, security, a11y)
-- [ ] Address significant findings (or record why not)
+- [x] Review of the full diff by a separate agent (correctness, perf, security, a11y)
+- [x] Address significant findings (or record why not)
 
 ### 5. Verification
 
-- [ ] `npm run verify`
-- [ ] `npm run test:e2e`
+- [x] `npm run verify`
+- [x] `npm run test:e2e`
+
+## Review findings (separate agent) and what was done
+
+1. Reset test did not pin `posesFrame = NaN` in `reset()`: **fixed**. The test now restores a
+   save to the frame already looked at, with a different pose, and fails without the line
+   (checked with a mutant).
+2. `touching` can flip at its 300 µm gap threshold on a sub-tolerance move, leaving an arrow
+   stale: **fixed**. `PressPoints.touchingMask` (cached per frame) is part of the render key.
+   The fitted force itself drifts under 0.05 N (0.1 mm of arrow) in the held bend (unit test).
+   The main.ts comment no longer says forces cannot change.
+3. The slow-motion e2e could outlast the fall on a slow runner: **fixed**. It counts 30 display
+   frames, not 60 (the stick falls for about 2.8 s of wall time at 0.05×).
+4. The pose read ran outside the frame's `try`/`catch`: **fixed**. The key and `posesMoving` are
+   read inside it.
+5. The "2/3 px" note was in CSS px: **fixed** (it now says 1.3 device px at DPR 2).
+6. The slow-creep test asserted exactly at the threshold: **fixed**. It skips a 1e-6 cm band
+   around the threshold, like the rotation test.
+
+Not done: no unit test of main.ts's wiring (main.ts is not unit-testable; the e2e tests cover
+it), and no NaN-path test (the world already throws on a non-finite pose, #87).
+
+## Worker cap re-measurement
+
+20 logical CPUs, other worktrees busy on the machine, so the numbers are noisy. Full suite:
+
+|                      | 5 workers      | 10 workers               |
+| -------------------- | -------------- | ------------------------ |
+| origin/main (no #58) | 66 s, 108 s    | 66 s (1 failure), 53.5 s |
+| this branch          | 43.4 s, 42.7 s | 40.3 s, 60 s             |
+
+10 workers gains nothing over 5, so the cap (one per 4 logical CPUs) stays; only the comment in
+`playwright.config.ts` was updated.

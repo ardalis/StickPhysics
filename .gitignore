@@ -6,3 +6,4 @@ playwright-report/
 .claude/settings.local.json
 .claude/worktrees/
 .env
+.e2e-dist/

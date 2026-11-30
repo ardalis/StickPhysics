@@ -46,17 +46,33 @@ The decision keeps behaviour unchanged, so no existing test changes. Added:
       twisting joint's bend frequency equals the hinge's for every preset at its tuning, and
       equals `MAX_JOINT_FREQUENCY` for the standard stick, so ADR 002's rule holds for both.
 - [x] Benchmark `src/sim/stick-joints.bench.ts` (`npm run bench`, not part of verify): hinge vs.
-      twist joint cost per substep on 40 free sticks and on the basket weave, so the cost
+      twist joint cost per frame on 40 free sticks, a 40-stick pile and the basket weave, so the cost
       numbers in ADR 005 can be reproduced.
 - [x] The default is hinges: already pinned by `stick-body.test.ts` ("maps k_t = G·J/ℓ and
       scales the long-axis inertia only when asked"); no new test needed.
 
 ## Phase 4: Independent review
 
-- [ ] Review of the full diff by a separate agent (fresh context): correctness of the ADR's
+- [x] Review of the full diff by a separate agent (fresh context): correctness of the ADR's
       claims against the code, missed requirements, test gaps, security, performance and
-      accessibility.
-- [ ] Address all significant findings; record any not addressed here.
+      accessibility. It found no significant problems and spot-checked the three-point bend and
+      edge-stick release numbers (they matched). No security, performance or accessibility
+      concerns.
+- [x] Addressed every finding:
+  - The issue's many-stick pile was missing from the cost table: added a 40-stick pile scene to
+    the bench and its numbers to ADR 005.
+  - The centre-press spin row said "passes" for hinges: now ≈ 300 rad/s (the test's record),
+    and the ADR says which spin measure each figure is.
+  - The full-suite count predated the #85 merge: re-ran on the merged branch (441 of 454; the
+    one new failure, #85's small poke, was a 5 s timeout under load and passes alone with twist
+    joints as the default).
+  - The new unit test now also checks the twist mode's own frequency against the ceiling.
+  - `stick-bounds.test.ts`'s release comment said 0.39–0.74; the measured range is 0.15–0.74.
+  - Wording: the sag asymmetry is not attributed to the twist; five branches, not three;
+    "woven and bent sticks" rather than "where sticks cross" (title, Decision, skill, ADR 001);
+    the cost table no longer mixes measures; long prose lines rewrapped.
+  - The bench tests get an explicit 600 s timeout (the pile setup takes about a minute on a
+    loaded machine, and one run hit the default limit).
 
 ## Phase 5: Verification
 

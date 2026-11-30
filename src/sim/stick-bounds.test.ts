@@ -168,7 +168,7 @@ describe.each(EDGE_STICKS)('a stick at the limits: $name', ({ def }) => {
   it('holds a bend, then releases without gaining energy', SLOW_TEST, () => {
     // stick-validation.test.ts's release, with the span at 88% of the length: press mid-span down
     // by 5% of the span over 0.4 s, hold 0.6 s, remove the +x roller. Peak kinetic energy less
-    // gravity's work must stay within ADR 001's 5% of the stored Σ½kθ². Measured 0.39–0.74 here;
+    // gravity's work must stay within ADR 001's 5% of the stored Σ½kθ². Measured 0.15–0.74 here;
     // past the ceiling (× 80 at N = 3) it reached 1.4–2.6.
     const span = lengthToSim((0.88 * def.lengthMm) / 1000);
     const depth = 0.05 * span;

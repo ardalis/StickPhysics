@@ -1,5 +1,5 @@
 ---
-title: ADR 005 - Hinges Stay the Default Joint, Twisting Joints Only Where Sticks Cross
+title: ADR 005 - Hinges Stay the Default Joint, Twisting Joints Only for Woven and Bent Sticks
 weight: 5
 ---
 
@@ -33,7 +33,10 @@ That edit also showed `MAX_JOINT_FREQUENCY` and `bendInertiaScaleFor` mapping th
 branch, which reads `MAX_JOINT_FREQUENCY` while it is being defined, so the module failed to
 load. Both now map with `torsion: false` explicitly. The bend frequency does not depend on twist.
 
-**The `src/sim` suite with twist joints as the default**: 415 of 427 tests pass, 12 fail. Five
+**The `src/sim` suite with twist joints as the default** (run on this branch after merging #85's
+explosion triggers): 441 of 454 tests pass, 13 fail. One failure is #85's small-poke test timing
+out at 5 s in the loaded full run; run alone, `explosion.test.ts` passes 9 of 9 with twist joints
+as the default, the poke taking 2.3–2.5 s on either model. Five
 of the failures only check the default or the mapping's numbers (long-axis inertia × 10, the
 default is hinges, damping set on the hinge, ½kθ² without the twist term), so they would change
 by definition. The other seven are behaviour changes:
@@ -48,7 +51,7 @@ by definition. The other seven are behaviour changes:
 | #70 off-centre bend, N = 9, u = 6 mm: sim vs. closed form | ≤ 0.11 pp             | **1.1 pp** (−3.2% vs −4.2%) | 0.3 pp     |
 | Twist in the off-centre bend                              | ≤ 0.01 mrad           | 1.2–3.7 mrad                | none       |
 | #70 control: 6 mm off centre at μ_eff = 0.008             | thrown off            | **held** (moved 0.07 mm)    | slides out |
-| Centre-press launch, peak spin (#10)                      | passes                | **49 rad/s**                | > 50       |
+| Centre-press launch, peak segment spin in 3 s (#10)       | ≈ 300 rad/s (test)    | **49 rad/s**                | > 50       |
 | Edge stick release, stiffest allowed (#41)                | 0.39 of stored        | **0.07**                    | > 0.1      |
 | Edge stick release, shortest/narrowest/thinnest (#41)     | 0.15                  | **0.09**                    | > 0.1      |
 
@@ -58,26 +61,34 @@ restitution and the contact-force readout.
 
 **Release.** The standard stick's centre-press release in the press-point scene is about the same:
 peak (KE + gravity change) / stored is 0.38 on hinges and 0.37 on twist joints, and the stick
-rises 118 cm against 115. It spins differently, though. Its peak spin about the long axis falls
-from 16 to 5 rad/s (the × 10 long-axis inertia), while its spin about the bend axis is unchanged
-at 15 rad/s. In #41's release setup (span 88% of the length, pressed 5% of the span, one
-roller removed), the presets' peak KE / stored is about the same (standard 0.58 against 0.58,
-jumbo 0.54 against 0.52, mini 0.42 against 0.38). The two N = 3 edge sticks are not: on twist joints most of their energy is gone within 2 substeps of the
-release. The standard stick forced to N = 3 does not lose it (0.227 against 0.226), so N = 3
-alone is not the cause. That defect also affects twist joints where they are used now:
+rises 118 cm against 115. It spins differently, though. In the table, peak spin is the fastest
+segment's |ω| at any time in the 3 s after release, landing included (the test's comment records
+≈ 300 rad/s on hinges). In the flight itself, without the ground (a separate probe), each
+segment's peak spin about its own long axis falls from 16 to 5 rad/s (the × 10 long-axis
+inertia), while its spin about the bend axis is unchanged at 15 rad/s.
+
+In #41's release setup (span 88% of the length, pressed 5% of the span, one roller removed),
+the presets' peak KE / stored is about the same (standard 0.58 against 0.58, jumbo 0.54 against
+0.52, mini 0.42 against 0.38). The two N = 3 edge sticks are not: on twist joints most of their
+energy is gone within 2 substeps of the release. The standard stick forced to N = 3 does not
+lose it (0.227 against 0.226), so N = 3 alone is not the cause. That defect also affects twist
+joints where they are used now:
 [#86](https://github.com/ardalis/StickPhysics/issues/86).
 
-**Cost** (`src/sim/stick-joints.bench.ts`, `npm run bench`; one frame is 1/240 s, 16 substeps). The
-machine was loaded by other worktrees (≈ 46% CPU), so the numbers are noisy:
+**Cost** (`src/sim/stick-joints.bench.ts`, `npm run bench`; one frame is 1/240 s, 16 substeps).
+The machine was loaded by other worktrees (≈ 46% CPU), so the numbers are noisy. Mean time per
+frame, range over four to six bench runs (one run hit a load spike of over 300 ms per frame and is
+left out):
 
-| Scene                                       | Hinges, mean per frame | Twist joints |
-| ------------------------------------------- | ---------------------- | ------------ |
-| 40 free sticks, no contacts (320 joints)    | 48–53 ms               | 46–49 ms     |
-| Basket weave on the ground (six sticks)     | 7.3–7.6 ms             | 7.2–7.9 ms   |
-| 40 free sticks, best of 8 runs, per substep | 1.87–2.77 ms           | 2.65–3.11 ms |
+| Scene                                                  | Hinges     | Twist joints |
+| ------------------------------------------------------ | ---------- | ------------ |
+| 40 free sticks, no contacts (320 joints)               | 48–53 ms   | 46–52 ms     |
+| A pile: 40 sticks dropped onto the ground, after 1 s   | 77–88 ms   | 74–83 ms     |
+| Basket weave on the ground (six sticks), while loading | 7.3–9.7 ms | 7.2–8.5 ms   |
 
-In three bench runs the two joints are within the noise (±5%) of each other. A best-of-8
-interleaved probe of the same scene put twist joints 11–66% slower per substep. The whole
+In every bench run the two joints are within the noise (±5%) of each other. A separate probe of
+the free-stick scene, the best of 8 interleaved runs of 30 frames each, put twist joints 11–66%
+slower per substep (hinges 1.87–2.77 ms, twist joints 2.65–3.11 ms over five probes). The whole
 `src/sim` suite took 116 s with twist joints against 109 s with hinges. So cost does not decide
 this either way. In a scene of joints only, a six-DOF joint costs up to about two thirds more
 than a hinge; in a bomb, contacts dominate. (On hinges the weave rolls apart, so its contacts
@@ -92,12 +103,14 @@ stay limited to the sticks that need them?
 
 1. **Hinges stay the default** (`StickSimOptions.torsion` defaults to false). ADR 001 §2's hinge,
    ADR 002's tuning rule and every validated test keep the model they were measured with.
-2. **Twisting joints are used only where sticks cross**: in `buildWeave` (unless the caller
-   passes `torsion: false`) and for the builder's bent sticks, which are laid to be woven
-   (`buildDescription` → `createStickOnProfile`). Straight sticks, the press-point scenes and the
-   presets use hinges. `StickSimOptions.torsion`'s comment says so.
+2. **Twisting joints are used only for woven and bent sticks**: in `buildWeave` (unless the
+   caller passes `torsion: false`) and for the builder's bent sticks, which are laid to be woven
+   (`buildDescription` → `createStickOnProfile`), whether or not they end up crossing anything.
+   A straight stick stays on hinges even where it lies across a weave. Straight sticks, the
+   press-point scenes and the presets use hinges. `StickSimOptions.torsion`'s comment says so.
 3. **Both code paths stay.** `SegmentedStick` keeps its two branches (`setDampingRatio`,
-   `setRestAngles`, `jointDampings`) and `createStick` its two constraint builders.
+   `setRestAngles`, `jointDampings`, `jointEnergies`) and `createStick` its two constraint
+   builders.
 4. **The joint-frequency ceiling is a hinge quantity.** `MAX_JOINT_FREQUENCY` and
    `bendInertiaScaleFor` map with `torsion: false` explicitly, whatever the default.
 
@@ -107,7 +120,8 @@ stay limited to the sticks that need them?
 
 **Rejected because:** the changes it makes are model artefacts, not better physics. A centred
 three-point bend is planar and should not twist at all. On twist joints it twists by up to
-0.4 mrad, which breaks its mirror symmetry (2.2% for mini) and adds 1–2% to the energy stored at
+0.4 mrad, its mirror symmetry breaks (2.2% for mini; the cause is not pinned down, see Open
+Issues), and it adds 1–2% to the energy stored at
 a given press depth. Off centre it twists by up to 3.7 mrad, which changes #70's off-centre
 energy curve so the measured mechanism no longer matches its closed form, and the stick holds
 where the model says it must slide. The × 10 long-axis inertia that ADR 004 needs for weaves
@@ -126,11 +140,12 @@ This would remove the dual code path (a `SixDOFConstraint` with RotationX fixed 
 `HingeConstraint`).
 
 **Not chosen now because:** Jolt solves a six-DOF constraint's locked rotation with different
-constraint parts from a hinge's, so it is a new model too, and it would need the same full re-validation, which #62 did not cover. The
-duplication it removes is three small branches in `stick-body.ts`. It remains possible later
+constraint parts from a hinge's, so it is a new model too, and it would need the same full
+re-validation, which #62 did not cover. The duplication it removes is five small branches in
+`stick-body.ts`. It remains possible later
 (Future Considerations).
 
-### Option 4: Hinges by default, twisting joints where sticks cross (chosen)
+### Option 4: Hinges by default, twisting joints for woven and bent sticks (chosen)
 
 As in the Decision. Every validated number stays valid, and weaves keep what they need.
 

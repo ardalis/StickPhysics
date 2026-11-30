@@ -134,8 +134,8 @@ edge contacts is geometric, so no friction value or weave layout we found fixes 
 release numbers, ADR 002's rule, #9's and #21's tests). Making it the default needs those
 re-measured: #62. (Re-measured in [ADR 005](adr-005-hinges-stay-the-default-joint.md): still
 rejected, since twist joints twist a planar bend, change #70's off-centre mechanics and slow a
-stick's roll, for no gain to sticks that do not cross. When this was written the play-damping flutter was not yet understood either;
-it is now, see the Amendment.)
+stick's roll, for no gain to sticks that do not cross. When this was written the play-damping
+flutter was not yet understood either; it is now, see the Amendment.)
 
 ### Option 3: A `SwingTwistConstraint` per joint
 

@@ -221,6 +221,9 @@ describe('simTuningFor: per-stick segment count and inertia scale (ADR 002)', ()
       const hinge = mapStickToSim(def, { segmentCount, bendInertiaScale, torsion: false });
       const twist = mapStickToSim(def, { segmentCount, bendInertiaScale, torsion: true });
       expect(jointFrequency(twist)).toBe(jointFrequency(hinge));
+      // The twist spring has its own mode; the long-axis inertia scale keeps it under the ceiling.
+      const twistFrequency = Math.sqrt(twist.twistStiffness / twist.segmentInertia.x);
+      expect(twistFrequency).toBeLessThanOrEqual(MAX_JOINT_FREQUENCY * (1 + 1e-12));
     }
     const standard = { segmentCount: 9, bendInertiaScale: 10, torsion: true };
     expect(jointFrequency(mapStickToSim(STICK_PRESETS.standard, standard))).toBe(

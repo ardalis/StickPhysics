@@ -30,6 +30,7 @@
  *
  * Headless; sim units (cm, kg, s). #14's presets build on {@link BASKET_WEAVE}.
  */
+import { MAX_BEND_SLOPE } from './bend-profile';
 import { withTemps } from './jolt-memory';
 import {
   addVec3,
@@ -312,7 +313,8 @@ export const BASKET_WEAVE: WeaveDesign = Object.freeze(
  *   crossing's centre gap raised by its corner shortfall until that converges.
  *
  * Throws a `RangeError` if a listed pair does not cross within both sticks, or a pair that
- * crosses is not listed. Needs no Jolt.
+ * crosses is not listed, or if no gentle bend weaves the sticks (see {@link steepestStick}).
+ * Needs no Jolt.
  */
 export function planWeave(
   design: WeaveDesign,
@@ -369,7 +371,60 @@ export function planWeave(
     profiles = solveProfiles(crossings, sizes, clearance, offsets);
     if (change < CORNER_TOLERANCE) break;
   }
+  const steepest = steepestStick(profiles);
+  if (steepest !== undefined) {
+    throw new RangeError(
+      `${name(steepest)} would have to bend too steeply (over ${Math.round((MAX_BEND_SLOPE * 180) / Math.PI)}° ` +
+        'from straight) to weave over and under the sticks it crosses: move the sticks so they ' +
+        'cross further apart, or at a wider angle.',
+    );
+  }
   return { crossings, profiles };
+}
+
+/** Samples along a stick when checking a planned profile's slope. */
+const SLOPE_SAMPLES = 64;
+
+/**
+ * The index of the stick whose planned profile is steepest, if any is not finite or slopes more
+ * than `MAX_BEND_SLOPE` anywhere (#119); undefined when every profile is fine.
+ *
+ * Some layouts cannot be woven by any gentle bend: sticks crossing at a shallow angle, close
+ * to where each crosses a third, in a cycle (a over b, b over c, c over a). For those the corner
+ * correction in {@link planWeave} grows tenfold a round instead of settling, and the plan comes
+ * back with heights around 1e30 cm or more (built, that was an infinite height and a dead
+ * simulation). Valid weaves need not converge to `CORNER_TOLERANCE` either, but they stay gentle:
+ * every weave in the test suite plans under 17°. The limit is the builder's for a stick's own
+ * bend (`bendErrors`), for the same reason: a planned shape is a height over the straight stick,
+ * a fair picture of a bent beam only while it stays fairly flat. The rupture-stress limit is not
+ * applied: working woven bombs plan up to about 1.1× the rupture strain in their built shape.
+ *
+ * This bounds the planned shape, not how well it fits: a plan that passes may still miss a
+ * crossing's corner clearance by a fraction of a thickness when the corner correction has not
+ * converged, as valid weaves sometimes do (the sticks then start slightly inside each other).
+ * The stick named is the steepest one, which need not be the one just moved.
+ */
+function steepestStick(profiles: readonly WeaveProfile[]): number | undefined {
+  const limit = Math.tan(MAX_BEND_SLOPE);
+  let worst: number | undefined;
+  let worstSlope = limit;
+  profiles.forEach((p, i) => {
+    for (let k = 0; k <= SLOPE_SAMPLES; k++) {
+      const s = -p.halfLength + (2 * p.halfLength * k) / SLOPE_SAMPLES;
+      const slope = Math.abs(slopeAt(p, s));
+      const height = heightAt(p, s);
+      if (!Number.isFinite(slope) || !Number.isFinite(height)) {
+        worst = i;
+        worstSlope = Infinity;
+        return;
+      }
+      if (slope > worstSlope) {
+        worst = i;
+        worstSlope = slope;
+      }
+    }
+  });
+  return worst;
 }
 
 const CORNER_ROUNDS = 50;

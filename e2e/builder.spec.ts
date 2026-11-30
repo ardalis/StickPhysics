@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { DEFAULT_SURFACE } from '../src/sim/ground';
 import { serializeSceneFile } from '../src/sim/scene-file';
 import { STICK_PRESETS } from '../src/sim/stick-definition';
+import { crowdedWeave } from '../src/sim/testing/crowded-weave';
 import { STANDARD_GRAVITY_SI } from '../src/sim/units';
 import { basketWeaveDescription } from '../src/sim/woven-scenes';
 import { waitForSim } from './support/sim';
@@ -356,4 +357,52 @@ test('drag a held stick in the view: it snaps to the 10 mm grid, as one undo ste
   await page.mouse.up();
   await expect(page.locator('#builder-status')).toHaveText('Drag cancelled.');
   expect((await builder(page)).sticks[0]!.pose).toEqual(start);
+});
+
+test('turning a woven stick into a crossing no bend can weave is refused, not a crash (#119)', async ({
+  page,
+}) => {
+  // Five woven sticks: stick 5 crosses sticks 1–4. Turning stick 4 to 25° makes it cross stick 3
+  // at a shallow angle right beside where both cross stick 5, in a cycle. Before #119 the weave
+  // planner diverged, the worker built the sticks at an infinite height, and the first step
+  // stopped the simulation for good ("Sorry, the simulation stopped after an error").
+  const file = serializeSceneFile({
+    preset: 'builder',
+    stick: STICK_PRESETS.standard,
+    settings: { surface: DEFAULT_SURFACE, gravitySI: STANDARD_GRAVITY_SI },
+    description: crowdedWeave(),
+  });
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Import file' }).click();
+  await (
+    await chooser
+  ).setFiles({ name: 'crowded.json', mimeType: 'application/json', buffer: Buffer.from(file) });
+  await expect.poll(async () => (await builder(page)).crossings.length).toBe(4);
+  await page.getByRole('radio', { name: /^Stick 4\b/ }).check();
+  const turn = page.getByRole('spinbutton', { name: 'Turn (degrees)' });
+  await turn.fill('25');
+
+  // The worker refuses to build it; the builder takes the turn back and says why.
+  await expect(page.locator('#builder-status')).toContainText(
+    'Not applied: Stick 4 would have to bend too steeply',
+  );
+  await expect.poll(async () => (await builder(page)).sticks[3]!.pose.yaw).toBe(0);
+  // The field keeps what was typed while it has focus; leaving it shows the applied turn again.
+  await turn.press('Tab');
+  await expect(turn).toHaveValue('0');
+  expect((await builder(page)).crossings).toHaveLength(4);
+  // The simulation is still alive: no error message, and it keeps playing.
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__stickPhysics!.physics)).toBe('ready');
+  const frames = () => page.evaluate(() => window.__stickPhysics!.sim!.frameCount);
+  const before = await frames();
+  await expect.poll(frames).toBeGreaterThan(before);
+  const heights = await page.evaluate(() =>
+    window.__stickPhysics!.sim!.bodies.map((b) => b.position.y),
+  );
+  expect(heights.every(Number.isFinite)).toBe(true);
+
+  // The worker logs the refused build; nothing else went wrong.
+  expect(errors.filter((e) => e.includes('the scene could not be built'))).not.toHaveLength(0);
+  errors = errors.filter((e) => !e.includes('the scene could not be built'));
 });

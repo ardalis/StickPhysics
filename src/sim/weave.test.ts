@@ -9,12 +9,13 @@
 // only worked at ζ = 0.5: Jolt skipped the rotation of slowly spinning segments, and at play
 // damping the resulting limit cycle grew into a millimetre-scale flutter (#61, ADR 004).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MAX_BEND_SLOPE } from './bend-profile';
 import { readContacts, type ContactReading } from './contact-forces';
 import { EquilibriumDetector } from './equilibrium';
 import { addGround, SURFACES, groundFrictionFor } from './ground';
 import type { SegmentPose } from './stick-body';
-import { DEFAULT_STICK, stickDefinitionToSI } from './stick-definition';
-import { STICK_SIM_TUNING, jointDampingFor } from './stick-mapping';
+import { DEFAULT_STICK, STICK_PRESETS, stickDefinitionToSI } from './stick-definition';
+import { STICK_SIM_TUNING, jointDampingFor, mapStickToSim } from './stick-mapping';
 import { GRAVITY_SIM, energyToSim, forceToSim } from './units';
 import {
   BASKET_WEAVE,
@@ -22,8 +23,11 @@ import {
   basketWeave,
   buildWeave,
   planWeave,
+  slopeAt,
+  weaveDesignFromDescription,
   type Weave,
 } from './weave';
+import { crowdedWeave, crowdedWeaveTurned } from './testing/crowded-weave';
 import { BODY_DEFAULTS, DEFAULT_PHYSICS_SETTINGS, PhysicsWorld } from './world';
 
 /** Loading ramp: the rest shapes straighten over this long, s. */
@@ -391,5 +395,49 @@ describe('basketWeave', () => {
     expect(() => planWeave(parallel, sizes)).toThrow(
       /row-1 and row-2 are listed as crossing, but they do not cross/,
     );
+  });
+});
+
+describe('planWeave refuses a weave no flat-ish bend can make (#119)', () => {
+  const standard = mapStickToSim(STICK_PRESETS.standard);
+  const sizes = Array.from({ length: 5 }, () => ({
+    length: standard.length,
+    thickness: 2 * standard.segmentHalfExtents.y,
+    width: 2 * standard.segmentHalfExtents.z,
+  }));
+  /** Steepest planned slope over every stick, rad, sampled far finer than `planWeave` checks. */
+  const steepest = (plan: ReturnType<typeof planWeave>) =>
+    Math.max(
+      ...plan.profiles.flatMap((p) =>
+        Array.from({ length: 1001 }, (_, i) =>
+          Math.atan(Math.abs(slopeAt(p, -p.halfLength + (2 * p.halfLength * i) / 1000))),
+        ),
+      ),
+    );
+
+  it('plans the layout before stick 4 is turned, gently', () => {
+    const plan = planWeave(weaveDesignFromDescription(crowdedWeave()), sizes);
+    expect(steepest(plan)).toBeLessThan(MAX_BEND_SLOPE);
+  });
+
+  it('refuses stick 4 turned 25° across sticks 3 and 5, naming a stick, instead of diverging', () => {
+    // Before #119 the corner corrections grew tenfold a round and the plan came back with heights
+    // around 1e49 cm, which built the sticks at an infinite height.
+    const design = weaveDesignFromDescription(crowdedWeaveTurned(25));
+    expect(() => planWeave(design, sizes)).toThrow(RangeError);
+    expect(() => planWeave(design, sizes)).toThrow(/stick-\d .*too steep/);
+  });
+
+  it('every plan it returns is finite and no steeper than a bent stick may be', () => {
+    for (let degrees = 0; degrees <= 60; degrees++) {
+      let plan;
+      try {
+        plan = planWeave(weaveDesignFromDescription(crowdedWeaveTurned(degrees)), sizes);
+      } catch (error) {
+        expect(error, `${degrees}°`).toBeInstanceOf(RangeError);
+        continue;
+      }
+      expect(steepest(plan), `${degrees}°`).toBeLessThanOrEqual(MAX_BEND_SLOPE);
+    }
   });
 });

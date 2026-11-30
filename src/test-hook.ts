@@ -1,6 +1,7 @@
 // `window.__stickPhysics`: simulation state exposed to the Playwright tests (see the
 // `physics-testing` skill: e2e asserts on sim state or visible UI, never on canvas pixels).
 // Values are plain data in sim units (cm, kg, s) unless the name says otherwise.
+import type { PokeRodState } from './render/scene';
 import type { Vec3 } from './sim/math';
 import type { SurfaceId } from './sim/ground';
 import type { PressSide } from './sim/press-points';
@@ -179,6 +180,8 @@ export interface RenderTestHook {
   /** Whether the canvas really has MSAA, and the shadow map size in effect (texels). */
   readonly antialias: boolean;
   readonly shadowMapSize: number;
+  /** The poke tool's rod (#125): its phase, tip (sim cm, while drawn), strikes and contacts. */
+  readonly pokeRod: PokeRodState;
 }
 
 /** Replay mode (#29). Sim units (cm, s). */

@@ -858,11 +858,15 @@ body,
 
 /* Wide screens: the debug overlay sits above the Help button, and the stick panel above both. */
 @media (min-width: 40.0625rem) {
-  #app:has(.help-button) .debug-overlay {
+  .debug-overlay {
     bottom: calc(1rem + 44px + 0.5rem);
   }
 
-  #app:has(.help-button):has(.debug-overlay:not([hidden])) .stick-panel {
+  .stick-panel {
+    max-height: calc(100% - 2rem - 44px - 0.5rem);
+  }
+
+  #app:has(.debug-overlay:not([hidden])) .stick-panel {
     max-height: calc(100% - 16rem - 44px - 0.5rem);
   }
 }
@@ -875,7 +879,7 @@ body,
     bottom: auto;
   }
 
-  #app:has(.help-button) .panel-stack {
+  .panel-stack {
     right: calc(1rem + 44px + 0.5rem);
   }
 }

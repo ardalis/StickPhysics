@@ -28,32 +28,52 @@ https://github.com/ardalis/StickPhysics/issues/112
 
 ## Phase 1: Pure logic (unit tested)
 
-- [ ] `src/ui/first-visit.ts`: storage key, `shouldShowWelcome(storage, hash)`, `markWelcomeSeen`,
+- [x] `src/ui/first-visit.ts`: storage key, `shouldShowWelcome(storage, hash)`, `markWelcomeSeen`,
       `modeHint(preset)`, starting points list; all storage errors swallowed.
-- [ ] `src/ui/first-visit.test.ts`: storage present/absent/throwing, share-link hash, hints for
+- [x] `src/ui/first-visit.test.ts`: storage present/absent/throwing, share-link hash, hints for
       every preset, starting points map to real presets.
 
 ## Phase 2: Dialog and Help button
 
-- [ ] `src/ui/help.ts`: builds the dialog (labelled title, intro, starting points, how-to sections
+- [x] `src/ui/help.ts`: builds the dialog (labelled title, intro, starting points, how-to sections
       for press points, builder, triggering, camera), close button, Escape, click outside, focus
       wrap and return, Help button, mode hint element.
-- [ ] Wire in `src/main.ts`: choose preset callback, mode hint on scene attach.
-- [ ] CSS block in `src/style.css`: phone widths fit the viewport, scroll inside, 44 px close.
+- [x] Wire in `src/main.ts`: choose preset callback, mode hint on scene attach.
+- [x] CSS block in `src/style.css`: phone widths fit the viewport, scroll inside, 44 px close.
 
 ## Phase 3: E2E
 
-- [ ] Config presets the seen flag for all existing specs.
-- [ ] `e2e/help.spec.ts`: first visit shows it; close button, Escape and click outside dismiss it;
+- [x] Config presets the seen flag for all existing specs.
+- [x] `e2e/help.spec.ts`: first visit shows it; close button, Escape and click outside dismiss it;
       reload does not show it again; Help reopens it; each starting point lands in its mode;
       focus returns to Help; phone viewport fits with a 44 px close target.
 
 ## Phase 4: Review
 
-- [ ] Independent review agent (fresh context) over the full diff: correctness, a11y, security,
+- [x] Independent review agent (fresh context) over the full diff: correctness, a11y, security,
       performance, regressions. Address significant findings.
 
 ## Phase 5: Verification
 
-- [ ] `npm run verify` passes.
-- [ ] `npm run test:e2e` passes.
+- [x] `npm run verify` passes.
+- [x] `npm run test:e2e` passes.
+
+## Review findings
+
+Fixed:
+
+- Wide screens: the Help button covered the Stick panel's bottom when it was at full height; the
+  panel now always leaves room for the button.
+- The starting-point e2e checks the exact hint for the chosen scene, not just a non-empty one.
+- The "chosen before the engine is ready" e2e holds the WASM back with `page.route`, so it always
+  exercises the not-ready path.
+- "Moving around" also explains the touch gestures (OrbitControls' defaults).
+- Dropped redundant `#app:has(.help-button)` selectors.
+
+Not changed:
+
+- The scene hint adds a few lines to the settings panel, which already scrolls. The settings and
+  simulation panels overlapping at short window heights predates this change and is part of the
+  layout work in #111.
+- The Help button shows "?" and is named "Help" (`aria-label`, plus a `title` tooltip). "?" is a
+  conventional help symbol; a visible text label would cost space on phones.

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { STARTING_POINTS } from '../src/ui/first-visit';
+import { STARTING_POINTS, modeHint } from '../src/ui/first-visit';
 import { waitForSim } from './support/sim';
 
 // First-time help (#112). playwright.config.ts presets the "welcome seen" flag for every other
@@ -102,17 +102,28 @@ for (const point of STARTING_POINTS) {
       .poll(() => page.evaluate(() => window.__stickPhysics!.sim!.preset))
       .toBe(point.preset);
     await expect(page.getByRole('combobox', { name: 'Scene' })).toHaveValue(point.preset);
-    await expect(page.locator('#scene-hint')).not.toBeEmpty();
+    await expect(page.locator('#scene-hint')).toHaveText(modeHint(point.preset));
   });
 }
 
 test('a starting point chosen before the engine is ready is the first scene built', async ({
   page,
 }) => {
+  // Hold the physics engine's WASM back until the starting point has been chosen.
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let held = false;
+  await page.route('**/*.wasm', async (route) => {
+    held = true;
+    await released;
+    await route.continue();
+  });
   await page.goto('./');
-  // Usually still loading here; either way the chosen scene must be the one running.
   await welcome(page).getByRole('button', { name: 'Explode a stick bomb', exact: true }).click();
+  expect(await page.evaluate(() => window.__stickPhysics?.physics)).not.toBe('ready');
+  release();
   await waitForSim(page);
+  expect(held, 'the WASM request was held back').toBe(true);
   await expect
     .poll(() => page.evaluate(() => window.__stickPhysics!.sim!.preset))
     .toBe('basket-weave');

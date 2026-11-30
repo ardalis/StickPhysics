@@ -66,7 +66,7 @@ const HOW_TOS: readonly HowTo[] = [
   {
     title: 'Moving around',
     paragraphs: [
-      'Drag the view to rotate it, right-drag to pan and scroll to zoom; Reset view brings it back. Pause, Step and Reset simulation are at the bottom, with keyboard shortcuts listed there.',
+      'Drag the view to rotate it, right-drag to pan and scroll to zoom; on a touch screen, drag one finger to rotate, and pinch or drag two fingers to zoom and pan. Reset view brings it back. Pause, Step and Reset simulation are at the bottom, with keyboard shortcuts listed there.',
     ],
   },
 ];

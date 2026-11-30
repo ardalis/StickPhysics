@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { bendCurvatureAt, bendProfileFor, type BendPoint } from './bend-profile';
 import { DemoScene } from './demo-scene';
-import { EquilibriumDetector } from './equilibrium';
+import { DEFAULT_SETTLE_TIME } from './equilibrium';
 import { rotateVec3, vec3 } from './math';
 import {
   EMPTY_SCENE,
@@ -15,7 +15,12 @@ import {
   type SceneDescription,
   type StickPose,
 } from './scene-description';
-import { BENT_SETTLE_SECONDS, SETTLE_SECONDS, SceneSettler } from './scene-settler';
+import {
+  BEND_RAMP_SECONDS,
+  MAX_SETTLE_SECONDS,
+  SceneSettler,
+  settleUntilEquilibrium,
+} from './scene-settler';
 import { SimController } from './sim-controller';
 import type { SegmentPose } from './stick-body';
 import { STICK_PRESETS, stickDefinitionToSI } from './stick-definition';
@@ -179,22 +184,20 @@ function builderBasketWeave(): SceneDescription {
 }
 
 describe('Settle with a stick held bent', () => {
-  it('straightens it gently over the ramp, then settles for longer', SLOW_TEST, () => {
+  it('straightens it gently over the ramp, and only counts rest after the ramp', SLOW_TEST, () => {
     const scene = build(oneStick(arc(0.4), true));
     const stick = scene.sticks[0]!.stick;
     const settler = new SceneSettler(scene.world, [stick]);
-    expect(settler.settleDuration).toBe(BENT_SETTLE_SECONDS);
     const built = stick.elasticEnergy();
     settler.startSettle();
     // A tenth of the way into the ramp the rest shape is still 97% the bend (smoothstep), so the
     // stick is still mostly bent; released at once it would have sprung straight in milliseconds.
     stepFor(scene.world, 0.05);
     expect(stick.elasticEnergy()).toBeGreaterThan(0.5 * built);
-    while (settler.phase === 'settling') {
-      scene.world.step();
-      settler.update();
-    }
-    expect(scene.world.time).toBeCloseTo(BENT_SETTLE_SECONDS, 1);
+    const outcome = settleUntilEquilibrium(settler);
+    expect(outcome.settled).toBe(true);
+    expect(outcome.seconds).toBeGreaterThanOrEqual(BEND_RAMP_SECONDS + DEFAULT_SETTLE_TIME);
+    expect(outcome.seconds).toBeLessThan(MAX_SETTLE_SECONDS);
     expect(stick.elasticEnergy()).toBeLessThan(0.02 * built);
   });
 
@@ -243,13 +246,6 @@ describe('Settle with a stick held bent', () => {
     frames(0.05);
     expect(stick.elasticEnergy()).toBeGreaterThan(0.5 * built);
   });
-
-  it('keeps the plain settle time for straight sticks', () => {
-    const scene = build(addStick(EMPTY_SCENE, standard).scene);
-    expect(new SceneSettler(scene.world, [scene.sticks[0]!.stick]).settleDuration).toBe(
-      SETTLE_SECONDS,
-    );
-  });
 });
 
 /** Largest change in stored energy over the 5 s hold, as a fraction (see the test). */
@@ -262,21 +258,12 @@ describe('a basket weave built in the builder', () => {
     expect(sticks).toHaveLength(6);
     expect(sticks.every((s) => s.held && s.params.torsion)).toBe(true);
     const settler = new SceneSettler(scene.world, sticks);
-    expect(settler.startSettle()).toBe(true);
-    const segments = sticks.flatMap((s) => s.segments);
-    const detector = new EquilibriumDetector(segments);
-    let settledAt = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < Math.round(4 / scene.world.frameDt); i++) {
-      scene.world.step();
-      settler.update();
-      if (settler.phase === 'settled' && detector.update(scene.world.time).settled) {
-        settledAt = scene.world.time;
-        break;
-      }
-    }
-    expect(settledAt).toBeLessThan(4);
-    // Hold at the settling damping ratio, as ADR 004's headline hold does (play damping: #61).
-    for (const s of sticks) s.setDampingRatio(STICK_SIM_TUNING.settlingDampingRatio);
+    // Settle ends when the weave is at rest (#67): the bend ramp, loading, then 0.5 s of rest.
+    const outcome = settleUntilEquilibrium(settler);
+    expect(outcome.settled).toBe(true);
+    expect(outcome.seconds).toBeLessThan(4);
+    // Hold at the play damping Settle leaves behind (ζ = 0.05; #61 fixed by #74, ADR 004).
+    expect(sticks.every((s) => s.dampingRatio === standard.dampingRatio)).toBe(true);
     const stored = sticks.reduce((sum, s) => sum + s.elasticEnergy(), 0);
     const start = sticks.map((s) => s.segmentPoses());
     let maxKe = 0;

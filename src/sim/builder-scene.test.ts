@@ -11,11 +11,20 @@ import {
   updateStick,
   type SceneDescription,
 } from './scene-description';
-import { SETTLE_SECONDS, SceneSettler } from './scene-settler';
+import { DEFAULT_REST_SPEED, DEFAULT_SETTLE_TIME } from './equilibrium';
+import {
+  MAX_SETTLE_SECONDS,
+  MIN_SETTLE_SECONDS,
+  SceneSettler,
+  settleUntilEquilibrium,
+  type SettleOutcome,
+} from './scene-settler';
 import { SimController } from './sim-controller';
 import { STICK_PRESETS } from './stick-definition';
 import { STICK_SIM_TUNING } from './stick-mapping';
 import { stepFor } from './testing/helpers';
+import { applyForce } from './testing/stick-fixtures';
+import { GRAVITY_SIM } from './units';
 import { DEFAULT_PHYSICS_SETTINGS } from './world';
 
 // Held sticks are kinematic at rest: nothing may move them (float noise only).
@@ -121,7 +130,7 @@ describe('SceneSettler', () => {
       const sticks = scene.sticks.map((s) => s.stick);
       const settler = new SceneSettler(scene.world, sticks);
       expect(settler.phase).toBe('building');
-      expect(settler.update()).toBe(false);
+      expect(settler.update()).toBeUndefined();
 
       stepFor(scene.world, 0.1);
       expect(centreY(scene, 1)).toBeCloseTo(2, 6); // still held 2 cm up
@@ -133,15 +142,28 @@ describe('SceneSettler', () => {
         true,
       );
 
-      let finished = 0;
-      const frames = Math.round(SETTLE_SECONDS / scene.world.frameDt);
-      for (let i = 0; i < frames; i++) {
+      // Runs until the detector reports rest (#67), not for a fixed time.
+      const outcomes: SettleOutcome[] = [];
+      const start = scene.world.time;
+      while (settler.phase === 'settling') {
         scene.world.step();
-        if (settler.update()) finished++;
+        const outcome = settler.update();
+        if (outcome) outcomes.push(outcome);
       }
-      expect(finished).toBe(1);
+      expect(outcomes).toHaveLength(1);
+      const outcome = outcomes[0]!;
+      expect(outcome.settled).toBe(true);
       expect(settler.phase).toBe('settled');
-      expect(settler.progress).toBe(1);
+      expect(settler.outcome).toEqual(outcome);
+      expect(settler.update()).toBeUndefined();
+      expect(outcome.seconds).toBeCloseTo(scene.world.time - start, 9);
+      // The drop takes 0.06 s, then everything must rest for DEFAULT_SETTLE_TIME (0.5 s).
+      expect(outcome.seconds).toBeGreaterThanOrEqual(
+        Math.max(MIN_SETTLE_SECONDS, DEFAULT_SETTLE_TIME),
+      );
+      expect(outcome.seconds).toBeLessThan(MAX_SETTLE_SECONDS / 2);
+      expect(outcome.maxSpeed).toBeLessThan(DEFAULT_REST_SPEED);
+      expect(settler.elapsed).toBe(outcome.seconds);
       expect(sticks.every((s) => s.dampingRatio === standard.dampingRatio)).toBe(true);
 
       // The upper stick fell onto the lower one, which now rests on the ground; both at rest.
@@ -152,13 +174,76 @@ describe('SceneSettler', () => {
     },
   );
 
-  it('reports progress while settling', () => {
+  it('reports how long it has been settling', () => {
     const scene = build(crossed(true));
-    const settler = new SceneSettler(scene.world, [scene.sticks[0]!.stick], 0.5);
-    expect(settler.progress).toBe(0);
+    const settler = new SceneSettler(scene.world, [scene.sticks[0]!.stick]);
+    expect(settler.elapsed).toBe(0);
     settler.startSettle();
     stepFor(scene.world, 0.25);
-    expect(settler.progress).toBeCloseTo(0.5, 2);
+    expect(settler.elapsed).toBeCloseTo(0.25, 9);
+  });
+
+  it('does not end before the minimum time, even when nothing moves', () => {
+    // One stick already resting on the ground: at rest from the first frame.
+    const scene = build(addStick(EMPTY_SCENE, standard).scene);
+    const settler = new SceneSettler(scene.world, [scene.sticks[0]!.stick], { minSeconds: 1 });
+    const outcome = settleUntilEquilibrium(settler);
+    expect(outcome.settled).toBe(true);
+    expect(outcome.seconds).toBeGreaterThanOrEqual(1);
+    expect(outcome.seconds).toBeLessThan(1 + 2 * scene.world.frameDt);
+  });
+
+  it(
+    'gives up after the maximum time when a stick never comes to rest, and saves nothing',
+    SLOW_TEST,
+    () => {
+      // The lower stick is shaken along x at 2 Hz by a force of twice its weight, well past
+      // friction (μs ≤ 0.4): it slides to and fro for ever, as an unstable layout keeps moving.
+      const scene = build(crossed(true));
+      const sticks = scene.sticks.map((s) => s.stick);
+      const stops = sticks[0]!.segments.map((body) => {
+        const amplitude = (2 * GRAVITY_SIM) / body.jolt.GetMotionProperties().GetInverseMass();
+        return applyForce(scene.world, body, (t) =>
+          vec3(amplitude * Math.sin(4 * Math.PI * t), 0, 0),
+        );
+      });
+      const controller = new SimController(scene.world, { paused: true, countContacts: false });
+      controllers.push(controller);
+      const settler = new SceneSettler(scene.world, sticks);
+      settler.bind(controller);
+      let saves = 0;
+      controller.onSave(() => saves++);
+
+      const outcome = settleUntilEquilibrium(settler);
+      for (const stop of stops) stop();
+      expect(outcome.settled).toBe(false);
+      expect(outcome.seconds).toBeCloseTo(MAX_SETTLE_SECONDS, 6);
+      expect(settler.phase).toBe('unsettled');
+      expect(settler.outcome).toEqual(outcome);
+      // It names a moving stick (the shaken one, or the one riding on it), well over rest speed.
+      expect(outcome.fastestStick).toBeDefined();
+      expect(outcome.maxSpeed).toBeGreaterThan(10 * DEFAULT_REST_SPEED);
+      // Left released at play damping, nothing saved: Reset goes back to the held build.
+      expect(sticks.every((s) => !s.held && s.dampingRatio === standard.dampingRatio)).toBe(true);
+      expect(saves).toBe(0);
+      expect(controller.hasSavedState).toBe(false);
+      expect(controller.reset()).toBe('initial');
+      expect(settler.phase).toBe('building');
+      expect(sticks[1]!.held).toBe(true);
+    },
+  );
+
+  it('the helper settles a built scene, and refuses one already settled', SLOW_TEST, () => {
+    const scene = build(crossed(true));
+    const settler = new SceneSettler(
+      scene.world,
+      scene.sticks.map((s) => s.stick),
+    );
+    const outcome = settleUntilEquilibrium(settler);
+    expect(outcome.settled).toBe(true);
+    expect(settler.phase).toBe('settled');
+    expect(centreY(scene, 1)).toBeCloseTo(0.3, 1);
+    expect(() => settleUntilEquilibrium(settler)).toThrow(/already settled/);
   });
 
   it('after Reset, re-applies the holds and damping of the state it returned to', () => {
@@ -191,10 +276,20 @@ describe('SceneSettler', () => {
     expect(sticks.every((s) => s.dampingRatio === STICK_SIM_TUNING.settlingDampingRatio)).toBe(
       true,
     );
+    // Restored mid-settle, it carries on to rest, timed from the original start.
+    let outcome: SettleOutcome | undefined;
+    while (!(outcome = settler.update())) controller.stepOnce();
+    expect(outcome.settled).toBe(true);
+    expect(outcome.seconds).toBeCloseTo(scene.world.time - start, 9);
   });
 
-  it('rejects a non-positive settle time', () => {
+  it('rejects invalid settle times', () => {
     const scene = build(EMPTY_SCENE);
-    expect(() => new SceneSettler(scene.world, [], 0)).toThrow(RangeError);
+    const make = (options: { minSeconds?: number; maxSeconds?: number }) => () =>
+      new SceneSettler(scene.world, [], options);
+    expect(make({ minSeconds: 0 })).toThrow(RangeError);
+    expect(make({ minSeconds: Number.NaN })).toThrow(RangeError);
+    expect(make({ minSeconds: 2, maxSeconds: 1 })).toThrow(RangeError);
+    expect(make({ maxSeconds: Infinity })).toThrow(RangeError);
   });
 });

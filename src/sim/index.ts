@@ -134,4 +134,14 @@ export { SCENE_PRESETS, DEFAULT_PRESET, isScenePreset, type ScenePreset } from '
 export * from './scene-description';
 export * from './scene-file';
 export { History, DEFAULT_HISTORY_DEPTH } from './scene-history';
-export { SceneSettler, SETTLE_SECONDS, type BuildPhase, type SettlerState } from './scene-settler';
+export {
+  BEND_RAMP_SECONDS,
+  MAX_SETTLE_SECONDS,
+  MIN_SETTLE_SECONDS,
+  SceneSettler,
+  settleUntilEquilibrium,
+  type BuildPhase,
+  type SettleOptions,
+  type SettleOutcome,
+  type SettlerState,
+} from './scene-settler';

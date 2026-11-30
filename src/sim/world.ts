@@ -5,9 +5,10 @@
  * call {@link PhysicsWorld.dispose} when done, or the WASM memory leaks.
  *
  * Seams for later issues:
- * - #9 (segmented stick) builds its own `BodyCreationSettings` (inertia override, collision
- *   group), runs {@link applyBodyDefaults} on them and calls {@link PhysicsWorld.addBodyFromSettings};
- *   constraints go through {@link PhysicsWorld.system}.
+ * - The segmented stick (`stick-body.ts`, #9) builds its own `BodyCreationSettings` (inertia
+ *   override, collision group from {@link PhysicsWorld.chainGroupFilter}), runs
+ *   {@link applyBodyDefaults} on them, calls {@link PhysicsWorld.addBodyFromSettings}, and adds its
+ *   hinges with {@link PhysicsWorld.addConstraint} so the world can remove them before their bodies.
  * - #7 (physics loop) calls {@link PhysicsWorld.step} once per fixed frame and renders from
  *   {@link SimBody} reads. Per-substep forces go in {@link PhysicsWorld.onBeforeSubstep}, since Jolt
  *   clears applied forces after every `Step`.
@@ -22,6 +23,14 @@ type JoltPhysicsSystem = InstanceType<JoltModule['PhysicsSystem']>;
 type JoltBodyInterface = InstanceType<JoltModule['BodyInterface']>;
 type JoltBody = InstanceType<JoltModule['Body']>;
 type JoltBodyCreationSettings = InstanceType<JoltModule['BodyCreationSettings']>;
+type JoltConstraint = InstanceType<JoltModule['Constraint']>;
+type JoltGroupFilterTable = InstanceType<JoltModule['GroupFilterTable']>;
+
+/**
+ * Subgroups in {@link PhysicsWorld.chainGroupFilter}: a chain (e.g. a segmented stick) may have
+ * at most this many links. Matches `MAX_SEGMENT_COUNT` in `stick-mapping.ts`.
+ */
+export const MAX_CHAIN_LINKS = 64;
 
 /** Fixed frame length, s. */
 export const FRAME_DT = 1 / 240;
@@ -162,6 +171,33 @@ export class SimBody {
 
 type SubstepListener = (substepDt: number) => void;
 
+/** A constraint owned by a {@link PhysicsWorld}. Remove it with {@link PhysicsWorld.removeConstraint}. */
+export class SimConstraint {
+  private removed = false;
+
+  /** @internal Created by {@link PhysicsWorld.addConstraint}. */
+  constructor(
+    private readonly joltConstraint: JoltConstraint,
+    /** The bodies the constraint connects. */
+    readonly bodies: readonly SimBody[],
+  ) {}
+
+  /** The underlying Jolt constraint (cast it with `jolt.castObject` for subtype methods). */
+  get jolt(): JoltConstraint {
+    if (this.removed) throw new Error('SimConstraint: constraint was removed from its world.');
+    return this.joltConstraint;
+  }
+
+  get isRemoved(): boolean {
+    return this.removed;
+  }
+
+  /** @internal */
+  markRemoved(): void {
+    this.removed = true;
+  }
+}
+
 export class PhysicsWorld {
   readonly jolt: JoltModule;
   /** Jolt's physics system, for constraints and settings this wrapper does not cover. */
@@ -173,6 +209,9 @@ export class PhysicsWorld {
 
   private readonly joltInterface: JoltInterface;
   private readonly bodies = new Set<SimBody>();
+  private readonly constraints = new Set<SimConstraint>();
+  private groupFilter: JoltGroupFilterTable | undefined;
+  private nextGroupId = 1;
   private readonly substepListeners = new Set<SubstepListener>();
   private frames = 0;
   private disposed = false;
@@ -239,6 +278,63 @@ export class PhysicsWorld {
 
   get bodyCount(): number {
     return this.bodies.size;
+  }
+
+  get constraintCount(): number {
+    return this.constraints.size;
+  }
+
+  /**
+   * A group filter shared by every chain in this world: subgroups `i` and `i + 1` never collide
+   * (neighbouring links of a chain overlap at their joint), any other pair does. Give each chain
+   * its own group ID from {@link allocateCollisionGroup} and each link its index as subgroup.
+   * Bodies in different groups always collide. The world holds a reference until `dispose()`.
+   */
+  get chainGroupFilter(): JoltGroupFilterTable {
+    this.assertAlive();
+    if (!this.groupFilter) {
+      const filter = new this.jolt.GroupFilterTable(MAX_CHAIN_LINKS);
+      for (let i = 0; i + 1 < MAX_CHAIN_LINKS; i++) filter.DisableCollision(i, i + 1);
+      filter.AddRef(); // keep it alive while no body references it
+      this.groupFilter = filter;
+    }
+    return this.groupFilter;
+  }
+
+  /** A collision group ID not used by any other chain in this world. */
+  allocateCollisionGroup(): number {
+    this.assertAlive();
+    return this.nextGroupId++;
+  }
+
+  /**
+   * Adds a constraint the caller created (e.g. `settings.Create(a, b)`) to the physics system and
+   * takes ownership of it (also when it throws: the constraint is then destroyed). `bodies` are
+   * the bodies it connects: removing one of them removes the
+   * constraint first, as Jolt requires.
+   */
+  addConstraint(constraint: JoltConstraint, bodies: readonly SimBody[]): SimConstraint {
+    if (this.disposed || bodies.some((body) => !this.bodies.has(body))) {
+      // Nothing references a freshly created constraint yet, so free it rather than leak it.
+      this.jolt.destroy(constraint);
+      this.assertAlive();
+      throw new Error('addConstraint: body is not in this world.');
+    }
+    this.system.AddConstraint(constraint);
+    const handle = new SimConstraint(constraint, [...bodies]);
+    this.constraints.add(handle);
+    return handle;
+  }
+
+  /** Removes a constraint from the system; Jolt frees it once nothing references it. */
+  removeConstraint(constraint: SimConstraint): void {
+    this.assertAlive();
+    if (!this.constraints.has(constraint)) {
+      throw new Error('removeConstraint: constraint is not in this world.');
+    }
+    this.system.RemoveConstraint(constraint.jolt);
+    this.constraints.delete(constraint);
+    constraint.markRemoved();
   }
 
   /**
@@ -315,6 +411,9 @@ export class PhysicsWorld {
   removeBody(body: SimBody): void {
     this.assertAlive();
     if (!this.bodies.has(body)) throw new Error('removeBody: body is not in this world.');
+    for (const constraint of [...this.constraints]) {
+      if (constraint.bodies.includes(body)) this.removeConstraint(constraint);
+    }
     const id = body.jolt.GetID();
     this.bodyInterface.RemoveBody(id);
     this.bodyInterface.DestroyBody(id);
@@ -325,11 +424,20 @@ export class PhysicsWorld {
   /** Frees every Jolt object the world owns, including its bodies. Safe to call twice. */
   dispose(): void {
     if (this.disposed) return;
+    // Constraints go before their bodies (Jolt requirement); the interface then frees the bodies.
+    for (const constraint of this.constraints) {
+      this.system.RemoveConstraint(constraint.jolt);
+      constraint.markRemoved();
+    }
+    this.constraints.clear();
     this.disposed = true;
     for (const body of this.bodies) body.markRemoved();
     this.bodies.clear();
     this.substepListeners.clear();
     this.jolt.destroy(this.joltInterface);
+    // Bodies released their references with the interface; this frees the filter.
+    this.groupFilter?.Release();
+    this.groupFilter = undefined;
   }
 
   private assertAlive(): void {

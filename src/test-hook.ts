@@ -108,12 +108,20 @@ export interface CameraTestHook {
   readonly target: Vec3;
 }
 
+/** Render on demand (#44): e2e checks that a change is drawn, and that an idle page stops drawing. */
+export interface RenderTestHook {
+  /** Frames drawn so far. Stays put while nothing visible changes. */
+  readonly frames: number;
+}
+
 export interface StickPhysicsTestHook {
   physics: PhysicsStatus;
   /** Present once the physics engine has loaded and the scene is running. */
   sim?: SimTestHook;
   /** Present when 3D rendering started. Render units (m), not sim units. */
   camera?: CameraTestHook;
+  /** Present when 3D rendering started. */
+  render?: RenderTestHook;
   /** The builder's description and Settle phase (always present; empty until used). */
   builder?: BuilderTestHook;
 }

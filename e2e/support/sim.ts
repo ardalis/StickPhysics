@@ -46,9 +46,9 @@ export async function waitForEngine(page: Page, timeout = ENGINE_READY_TIMEOUT_M
     // Still loading is the CPU starvation of #39; anything else is a different failure.
     const hint =
       seen === 'loading'
-        ? ' Each Playwright worker renders WebGL in software, which uses about 2 CPU cores, so ' +
-          'too many workers or other CPU load starve the Jolt WASM compile. Try fewer workers ' +
-          '(--workers=N; see playwright.config.ts).'
+        ? ' Each Playwright worker renders WebGL in software, which uses about 2 CPU cores while ' +
+          'its scene plays, so too many workers or other CPU load starve the Jolt WASM compile. ' +
+          'Try fewer workers (--workers=N; see playwright.config.ts).'
         : '';
     throw new Error(
       `The physics engine was not ready within ${timeout / 1000} s ` +

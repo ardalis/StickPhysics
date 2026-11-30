@@ -123,11 +123,15 @@ if (view) {
       return v.cameraPose().target;
     },
   };
+  hook.render = {
+    get frames() {
+      return v.renderedFrames;
+    },
+  };
 }
 
 let sincePanelRefresh = 0;
 startFrameDriver((dt) => {
-  fps.record(dt);
   if (sim) {
     try {
       sim.advance(dt);
@@ -142,7 +146,13 @@ startFrameDriver((dt) => {
   } else {
     overlay.update(dt, () => ({ stats: undefined, fps: fps.fps }));
   }
-  view?.render();
+  // Render on demand (#44): the views read the simulated frame and the press points, so a new
+  // frame (play, Step, Settle) or press point change redraws. Everything else visible asks for
+  // its own redraw (see `SceneHandle`); a reset asks in `loadScene`.
+  const drew =
+    view?.render(scene ? `${scene.world.frameCount}:${scene.pressPoints?.version ?? 0}` : '') ??
+    false;
+  fps.record(dt, drew);
 });
 
 loadPhysics(hook)
@@ -191,6 +201,8 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
     // A restored snapshot says where the press points are; their JS-side state follows it.
     const press = d.pressPoints;
     if (press) controller.onReset(() => press.syncFromWorld());
+    // A restore can return to the frame number already drawn, with different poses.
+    controller.onReset(() => view?.requestRender());
   } catch (error) {
     controller?.dispose();
     demo?.dispose();

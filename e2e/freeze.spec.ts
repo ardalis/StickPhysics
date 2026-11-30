@@ -41,6 +41,7 @@ const bomb = (page: Page) =>
       frameCount: s.frameCount,
       elastic: s.sticks.reduce((sum, x) => sum + x.elasticEnergy, 0),
       positions: s.bodies.map((b) => [b.position.x, b.position.y, b.position.z]),
+      status: document.querySelector('#trigger-status')?.textContent ?? '',
     };
   });
 
@@ -103,6 +104,7 @@ test('outside debug mode a bomb that has to settle never moves on screen; debug 
   // While it prepares, the poses shown stay those it was built in.
   let first: number[][] | undefined;
   let sawPreparing = false;
+  let sawStatus = false;
   await expect
     .poll(
       async () => {
@@ -110,6 +112,7 @@ test('outside debug mode a bomb that has to settle never moves on screen; debug 
         if (b.preset !== 'basket-weave') return 'not built';
         if (b.preparing) {
           sawPreparing = true;
+          if (b.status === 'Preparing the bomb…') sawStatus = true;
           first ??= b.positions;
           expect(b.positions).toEqual(first);
         }
@@ -119,7 +122,8 @@ test('outside debug mode a bomb that has to settle never moves on screen; debug 
     )
     .toBe('armed');
   expect(sawPreparing).toBe(true);
-  await expect(page.locator('#trigger-status')).not.toHaveText('Preparing the bomb…');
+  expect(sawStatus).toBe(true);
+  await expect(page.locator('#trigger-status')).toHaveText(/^The bomb is armed/);
 
   // Debug mode: Settle runs where it can be seen. Another gravity, so nothing is remembered.
   await page.getByRole('checkbox', { name: 'Show debug overlay' }).check();

@@ -92,6 +92,17 @@ const SETTINGS_ONLY: ReadonlySet<Command['type']> = new Set([
 /** Commands after which the pace (`Snapshot.keepingUp`) is judged afresh. */
 const PACE_RESETS: ReadonlySet<Command['type']> = new Set(['load', 'reset', 'play', 'timeScale']);
 
+/** Settings the host keeps for every scene. */
+interface HostSettings {
+  readonly friction: {
+    readonly global: number | undefined;
+    readonly overrides: readonly (readonly [string, number])[];
+  };
+}
+
+/** No friction settings: each stick's own μ, as a woven bomb loads (and settles) at. */
+const LOADING_FRICTION: HostSettings['friction'] = { global: undefined, overrides: [] };
+
 export interface SimHostOptions {
   /** Monotonic wall clock, s. */
   readonly now: () => number;
@@ -117,8 +128,11 @@ interface HostedScene {
   hidden: { readonly poses: Float64Array; readonly poseVersion: number } | undefined;
   /** Whether the scene has been frozen since it was built: a thawed one may freeze again at rest. */
   freezable: boolean;
-  /** Whether the saved state Reset returns to was taken at rest (frozen): Reset freezes it again. */
-  savedAtRest: boolean;
+  /**
+   * The settings (`settingsKey`) under which the saved state Reset returns to was at rest, or
+   * undefined if it was not taken at rest. Reset freezes it again only under the same settings.
+   */
+  savedAtRest: string | undefined;
   /** Stops the watch that freezes a thawed scene once it is back at rest. */
   stopRestWatch: (() => void) | undefined;
   /** Floats of each stick's poses start here in `poses`. */
@@ -144,10 +158,7 @@ export class SimHost {
   private readonly settledStates = new SettledStateCache(BAKED_SETTLED_STATES);
   private readonly detector = new ExplosionDetector();
   private explosionFrame = Number.NaN;
-  private friction: {
-    global: number | undefined;
-    overrides: readonly (readonly [string, number])[];
-  } = { global: undefined, overrides: [] };
+  private friction: HostSettings['friction'] = LOADING_FRICTION;
   /** The last full stats (contact count and stability), and when they were read. */
   private fullStats: { at: number; frame: number; stats: SnapshotStats } | undefined;
   private sentFrame = Number.NaN;
@@ -214,7 +225,7 @@ export class SimHost {
         // Only a structure at rest is worth returning to; an unsettled one keeps running.
         if (outcome.settled) {
           h.controller.saveState();
-          h.savedAtRest = true;
+          h.savedAtRest = this.settingsKey(h);
         }
         this.emit(h.id, {
           type: 'settled',
@@ -343,13 +354,13 @@ export class SimHost {
         break;
       case 'save':
         controller.saveState();
-        h.savedAtRest = controller.frozen;
+        h.savedAtRest = controller.frozen ? this.settingsKey(h) : undefined;
         break;
       case 'reset':
         controller.reset();
         break;
       case 'clearSaved':
-        h.savedAtRest = false;
+        h.savedAtRest = undefined;
         controller.clearSavedState();
         break;
       case 'timeScale':
@@ -465,7 +476,7 @@ export class SimHost {
         segments: floats / SEGMENT_POSE_STRIDE,
         hidden: undefined,
         freezable: false,
-        savedAtRest: false,
+        savedAtRest: undefined,
         stopRestWatch: undefined,
       };
       this.applyFriction(next);
@@ -498,10 +509,13 @@ export class SimHost {
     controller.onReset((target) => {
       // The weave loader (bound before this) has re-applied its phase: loading means own μ.
       this.applyFriction(h);
-      // Back to the settled state: frozen again (the reset thawed it). Anything else runs.
+      // Back to the settled state: frozen again (the reset thawed it), if the settings are those
+      // it rested under; otherwise it runs until it is at rest again. Anything else runs.
       h.stopRestWatch?.();
       h.stopRestWatch = undefined;
-      if (target === 'saved' && h.savedAtRest && this.atRestPhase(h)) this.freeze(h);
+      if (target === 'saved' && h.savedAtRest !== undefined && this.atRestPhase(h)) {
+        this.settleAt(h, h.savedAtRest);
+      }
       this.fullStats = undefined;
       // The restored state is quiet again: sample it now, so a poke right after the reset (in the
       // same batch, before any tick) finds the detector armed (#108).
@@ -513,15 +527,15 @@ export class SimHost {
       this.applyFriction(h);
       if (outcome.settled) {
         // On the frame it armed (the loader has saved it): remember the state for the next load
-        // of this bomb, and freeze.
-        h.savedAtRest = true;
+        // of this bomb, and freeze it if the user's friction is the μ it loaded at.
         const key = settledStateKey(demo);
         if (key) {
           this.settledStates.set(
             encodeSettledState(key, demo.world.serializeState(), demo.weave!.capture()),
           );
         }
-        this.freeze(h);
+        h.savedAtRest = this.settingsKey(h, LOADING_FRICTION);
+        this.settleAt(h, h.savedAtRest);
       }
       this.emit(h.id, { type: 'weaveFinished', outcome });
     });
@@ -540,11 +554,13 @@ export class SimHost {
   /**
    * A woven bomb whose options have a settled state (shipped, or armed earlier this session)
    * starts from it, armed, saved and frozen, as if it had just armed (#131). A state Jolt refuses
-   * (another build) is dropped, and the bomb loads by settling.
+   * (another build) is dropped, and the bomb loads by settling. In debug mode (the overlay shown)
+   * it always loads by settling, so Settle can be watched.
    */
   private startSettled(h: HostedScene): void {
     const { demo, controller } = h;
     const loader = demo.weave;
+    if (this.overlay) return;
     const key = settledStateKey(demo);
     const stored = key === undefined ? undefined : this.settledStates.get(key);
     if (!loader || !stored || loader.phase !== 'loading') return;
@@ -556,9 +572,9 @@ export class SimHost {
     loader.restore(settler);
     // As arming does (`WeaveLoader.bind`): Reset returns here.
     controller.saveState();
-    h.savedAtRest = true;
     this.applyFriction(h);
-    this.freeze(h);
+    h.savedAtRest = this.settingsKey(h, LOADING_FRICTION);
+    this.settleAt(h, h.savedAtRest);
     this.forgetExplosion();
     this.sampleExplosion(h);
     if (loader.outcome) this.emit(h.id, { type: 'weaveFinished', outcome: loader.outcome });
@@ -620,6 +636,21 @@ export class SimHost {
   }
 
   /**
+   * `h` is in a state known to be at rest under the settings `restingUnder` (`settingsKey`): it
+   * freezes if those are the settings now. Otherwise (the user's friction is lower than the μ a
+   * woven bomb loaded at, say) it runs, and freezes once it is at rest, if it ever is.
+   */
+  private settleAt(h: HostedScene, restingUnder: string): void {
+    if (restingUnder === this.settingsKey(h)) {
+      this.freeze(h);
+      return;
+    }
+    h.freezable = true;
+    h.controller.thaw();
+    this.watchRest(h);
+  }
+
+  /**
    * Thaws a frozen `h` before a change (#131), and watches it: once every body is back at rest
    * (the equilibrium detector's rest speed, held for its settle time) it freezes again, so a
    * change that leaves the scene standing, or an explosion that has run its course, does not
@@ -629,7 +660,12 @@ export class SimHost {
     if (!h.controller.frozen) return;
     h.controller.thaw();
     this.dirty = true;
-    if (!h.freezable || h.stopRestWatch) return;
+    if (h.freezable) this.watchRest(h);
+  }
+
+  /** Freezes `h` once every body has been at rest for the detector's settle time. */
+  private watchRest(h: HostedScene): void {
+    if (h.stopRestWatch) return;
     const world = h.demo.world;
     const detector = new EquilibriumDetector(() => world.allBodies());
     const stop = world.onAfterStep(() => {
@@ -649,6 +685,14 @@ export class SimHost {
   }
 
   /**
+   * The settings that decide whether a state stays at rest, as a comparable string: friction
+   * (the user's, or `friction`), gravity and surface.
+   */
+  private settingsKey(h: HostedScene, friction: HostSettings['friction'] = this.friction): string {
+    return JSON.stringify({ friction, gravity: h.demo.gravitySI, surface: h.demo.surface });
+  }
+
+  /**
    * The user's friction settings on `h`'s sticks: a woven bomb still loading tensions at its own
    * μ; the settings apply once loading has ended (armed, or given up as unsettled, #84).
    */
@@ -664,6 +708,8 @@ export class SimHost {
   private poke(h: HostedScene, c: Extract<Command, { type: 'poke' }>): void {
     const entry = h.demo.sticks[c.stick];
     if (!entry || entry.stick.isRemoved || entry.stick.held) return;
+    // During a hidden Settle the page shows (and picks on) poses the sticks have left (#131).
+    if (h.hidden) return;
     const impulse = scaleVec3(
       normalizeVec3(c.direction, { x: 0, y: -1, z: 0 }),
       impulseToSim(c.milliNewtonSeconds / 1000),

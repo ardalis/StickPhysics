@@ -66,5 +66,8 @@ export function wovenBombOutcomeMessage(outcome: SettleOutcome, label?: string):
  */
 export const WOVEN_BOMB_PREPARING = 'Preparing the bomb…';
 
+/** The Explosion panel's status line once a bomb prepared out of sight is armed (#131). */
+export const WOVEN_BOMB_ARMED = 'The bomb is armed: poke it or lower the friction to set it off.';
+
 /** The Explosion panel's status line while the woven bomb loads again after a Reset. */
 export const WOVEN_BOMB_RELOADING = 'Loading the bomb again…';

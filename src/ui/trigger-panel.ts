@@ -23,6 +23,7 @@ import { MAX_STICK_FRICTION } from '../sim/friction-control';
 import type { Vec3 } from '../sim/math';
 import type { TriggersTestHook } from '../test-hook';
 import {
+  WOVEN_BOMB_ARMED,
   WOVEN_BOMB_PREPARING,
   WOVEN_BOMB_RELOADING,
   wovenBombOutcomeMessage,
@@ -296,11 +297,14 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
       // The bomb settling out of sight (#131): say so while it does, and clear it after.
       const showPreparing = (state: Snapshot) => {
         if (!scene.weave) return;
+        const shown = status.textContent;
+        // "Loading the bomb again…" after a Reset already says it: one announcement, not two.
+        const saysLoading = shown === WOVEN_BOMB_PREPARING || shown === WOVEN_BOMB_RELOADING;
         if (state.preparing) {
-          if (status.textContent !== WOVEN_BOMB_PREPARING)
-            status.textContent = WOVEN_BOMB_PREPARING;
-        } else if (status.textContent === WOVEN_BOMB_PREPARING) {
-          status.textContent = '';
+          if (!saysLoading) status.textContent = WOVEN_BOMB_PREPARING;
+        } else if (saysLoading && state.weavePhase === 'armed') {
+          // Say it is ready, rather than going silent (an unsettled outcome says its own).
+          status.textContent = WOVEN_BOMB_ARMED;
         }
       };
       // The worker switched to slow motion; Reset brings the time scale before it back.

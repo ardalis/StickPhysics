@@ -64,54 +64,86 @@ in debug mode (the debug overlay toggle).
 
 - [x] `PhysicsWorld.serializeState()` / `restoreSerializedState()` with the global part; failed
       restore leaves the world unchanged.
-- [ ] Tests: bit-exact continuation in a fresh world; refused on another scene, world unchanged;
+- [x] Tests: bit-exact continuation in a fresh world; refused on another scene, world unchanged;
       gravity kept.
 
 ## Phase 2: freeze in `SimController` (sim)
 
-- [ ] `freeze()`, `thaw()`, `frozen`; `advance` no-op while frozen; `stepOnce` and `reset` thaw.
-- [ ] `fastForward(until, budgetSeconds, now)` steps whole frames regardless of play state.
-- [ ] Tests: no steps and bit-identical poses across many advances while frozen; stored elastic
+- [x] `freeze()`, `thaw()`, `frozen`; `advance` no-op while frozen; `stepOnce` and `reset` thaw.
+- [x] `fastForward(until, budgetSeconds, now)` steps whole frames regardless of play state.
+- [x] Tests: no steps and bit-identical poses across many advances while frozen; stored elastic
       energy at thaw equals energy at freeze; Step / Reset thaw; α undefined and sim speed 0.
 
 ## Phase 3: baked and cached settled states (sim + script)
 
-- [ ] `settled-states.ts`: key from the load options, base64 codec, lookup.
-- [ ] `scripts/bake-settled-states.mjs` + `npm run bake:settled`; data module generated.
-- [ ] Tests: each baked state matches `settleUntilEquilibrium` of a fresh bomb (positions,
+- [x] `settled-states.ts`: key from the load options, base64 codec, lookup.
+- [x] `scripts/bake-settled-states.mjs` + `npm run bake:settled`; data module generated.
+- [x] Tests: each baked state matches `settleUntilEquilibrium` of a fresh bomb (positions,
       outcome, energy); a poke on the restored bomb explodes with peak KE ≤ stored energy,
       matching the naturally armed bomb.
 
 ## Phase 4: host (worker)
 
-- [ ] Freeze on settle/arm; thaw on changing commands; re-freeze at rest; Reset re-freezes a
+- [x] Freeze on settle/arm; thaw on changing commands; re-freeze at rest; Reset re-freezes a
       restored settled state.
-- [ ] Hidden Settle when the overlay is off; `preparing` + `frozen` in the snapshot.
-- [ ] Load the woven bomb from the baked/session cache; emit `weaveFinished` and save.
-- [ ] Tests (`sim-host.test.ts`): load → armed + frozen with no steps over many ticks; poke thaws
+- [x] Hidden Settle when the overlay is off; `preparing` + `frozen` in the snapshot.
+- [x] Load the woven bomb from the baked/session cache; emit `weaveFinished` and save.
+- [x] Tests (`sim-host.test.ts`): load → armed + frozen with no steps over many ticks; poke thaws
       and explodes; friction change thaws then re-freezes; Reset after explosion → armed +
       frozen; hidden settle keeps poses constant and records nothing; overlay on → visible.
 
 ## Phase 5: main thread
 
-- [ ] `SimClient` mirrors `frozen` / `preparing`; hook gets `sim.frozen`, `sim.preparing`.
-- [ ] Explosion panel status: "Preparing the bomb…" while preparing.
-- [ ] E2E `e2e/freeze.spec.ts`: woven bomb loads frozen; poses bit-identical and frame count
+- [x] `SimClient` mirrors `frozen` / `preparing`; hook gets `sim.frozen`, `sim.preparing`.
+- [x] Explosion panel status: "Preparing the bomb…" while preparing.
+- [x] E2E `e2e/freeze.spec.ts`: woven bomb loads frozen; poses bit-identical and frame count
       unchanged over rendered frames; poke explodes. Non-baked bomb (other gravity): poses never
       change while preparing.
 
 ## Phase 6: ADR, measurement, follow-ups
 
-- [ ] ADR 007 (freeze, hidden Settle, settled-state bake); ADR index; ADR 006 cross-reference.
-- [ ] Measure after (same script and machine) and record in the PR.
-- [ ] File follow-up issues for anything out of scope.
+- [x] ADR 007 (freeze, hidden Settle, settled-state bake); ADR index; ADR 006 cross-reference.
+- [x] Measure after (same script and machine) and record in the PR.
+- [x] File follow-up issues for anything out of scope.
 
 ## Phase 7: independent review
 
-- [ ] Fresh-context review agent over the full diff (correctness, missed requirements, tests,
+- [x] Fresh-context review agent over the full diff (correctness, missed requirements, tests,
       security, performance, accessibility); address significant findings or record why not.
 
 ## Phase 8: verification
 
-- [ ] `npm run verify` clean; `npm run test:e2e` passes.
+- [x] `npm run verify` clean; `npm run test:e2e` passes.
 - [ ] PR opened (Closes #131), CI green.
+
+## Results
+
+Measured on the built app (headless Chromium, software WebGL), selecting **Woven bomb (3 × 3)**
+until armed (and, after, frozen); before and after interleaved, 3 runs each, same machine:
+
+| Case                                        | Before                    | After                         |
+| ------------------------------------------- | ------------------------- | ----------------------------- |
+| Shipped bomb (standard sticks, defaults)    | 8.8 / 9.8 / 9.5 s (9.5 s) | 0.09 / 0.04 / 0.16 s (0.09 s) |
+| No shipped state (gravity 9.5 m/s²): hidden | 5.9 / 6.2 / 6.1 s (6.1 s) | 4.2 / 4.1 / 4.3 s (4.2 s)     |
+
+An earlier quiet run of the "before" shipped case gave 10.3 / 10.1 / 10.0 s.
+
+## Review (independent agent) and what was done
+
+1. Freezing at arm ignored a user friction too low to hold the bomb (it would sit frozen instead
+   of going off). **Fixed:** a state counts as at rest only under the settings it rested under
+   (`settingsKey`); otherwise it runs and freezes once at rest. Test added.
+2. Reset froze the saved state even after friction/gravity/surface changed. **Fixed** the same
+   way (`savedAtRest` holds the settings key). Test added.
+3. Debug mode skipped the visible Settle for shipped/cached bombs. **Fixed:** with the overlay
+   shown, the woven bomb always settles. Test added.
+4. A poke during a hidden Settle hit the stale shown poses. **Fixed:** ignored while preparing.
+   Test added.
+5. The live region went silent when the bomb armed, and announced twice after a Reset.
+   **Fixed:** "The bomb is armed: …" once armed; "Loading the bomb again…" is kept instead of
+   being replaced. E2E asserts both texts.
+6. Coverage gaps: overlay toggled mid-Settle and recording resuming are now tested. Not added:
+   a dedicated test that the rest watcher is disposed on a new load (it is stopped in
+   `disposeScene`; the world is disposed with it, so a leak cannot outlive the scene).
+7. `settled-states.test.ts` adds ≈ 20 s of CPU to `verify` (two full settles): accepted; it is
+   the guard that keeps the shipped states honest.

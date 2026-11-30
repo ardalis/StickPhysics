@@ -57,7 +57,12 @@ saved snapshot as before.
 `SimHost` (`src/worker/sim-host.ts`):
 
 - **Freezes** on the frame the woven bomb arms or the builder's Settle ends at rest (after the
-  existing save), and after a Reset that restores a state saved at rest (`savedAtRest`).
+  existing save), and after a Reset that restores a state saved at rest. A state is at rest only
+  under the settings it came to rest under (friction, gravity, surface: `settingsKey`). A woven
+  bomb settles at its own μ and gets the user's friction only once armed, so a bomb armed under
+  a user friction too low to hold it is not frozen: it runs, goes off as it did before, and
+  freezes once its sticks have stopped (below). Reset works the same way: it freezes the saved
+  state only if the settings still match the ones it rested under (`savedAtRest`).
 - **Thaws** before a command that changes the scene: poke, a friction setting that differs from
   the current one, a surface or gravity change, releasing a press point, Step. A new scene starts
   unfrozen. Play/Pause, time scale, recording, the overlay and replay do not thaw: a replay shows
@@ -73,6 +78,7 @@ saved snapshot as before.
 command, so `src/ui/debug-overlay.ts` is unchanged. While the woven bomb loads or the builder
 settles and the overlay is hidden, the host:
 
+- ignores pokes, which the page aims at the poses it shows, not where the sticks are now;
 - calls `SimController.fastForward` instead of `advance`: whole frames for up to
   `HIDDEN_SETTLE_BUDGET_SECONDS` (50 ms) of wall time per tick, playing or paused, ignoring the
   time scale;
@@ -82,8 +88,10 @@ settles and the overlay is hidden, the host:
   ends.
 
 Progress shows in the builder's existing Settle progress, and for the woven bomb in the Explosion
-panel's status line ("Preparing the bomb…", one live-region announcement). With the overlay shown,
-Settle runs visibly at the time scale, exactly as before.
+panel's status line: "Preparing the bomb…" while it settles, then "The bomb is armed: …" (one
+live-region announcement each). With the overlay shown, Settle runs visibly at the time scale,
+exactly as before, and a woven bomb always loads by settling, even with a shipped or cached
+state, so it can be watched.
 
 ### 3. Settled woven bombs as data: shipped, and cached for the session
 
@@ -100,7 +108,8 @@ without the name, surface, gravity, a format number) and stores it as base64 plu
   `src/sim/settled-states.test.ts` settles each bomb afresh and fails, naming the script, when a
   shipped state no longer matches (same frame count, settler state, positions and bytes).
 - **Session cache:** `SettledStateCache` in the host starts with the shipped states and adds every
-  bomb that arms during the session (newest 8). A woven bomb whose key is known loads armed:
+  bomb that arms during the session (newest 8). Outside debug mode, a woven bomb whose key is known
+  loads armed:
   restore, `WeaveLoader.restore`, save, freeze, and a `weaveFinished` event, as if it had just
   armed. Reset after an explosion returns to it, frozen.
 

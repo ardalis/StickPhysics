@@ -204,6 +204,71 @@ describe('SimHost freezing a settled scene', () => {
   });
 
   it(
+    'a bomb armed under friction too low to hold it is not frozen: it goes off, then freezes',
+    { timeout: 300_000 },
+    () => {
+      create();
+      send({ type: 'friction', global: 0.05, overrides: [] });
+      load({ preset: 'basket-weave' });
+      const armed = take();
+      expect(armed.snapshot).toMatchObject({ weavePhase: 'armed', frozen: false });
+      const stored = armed.snapshot!.stats.elasticEnergy!;
+      const after = tickUntil((m) => m.snapshot!.frozen, 2000);
+      expect(after.snapshot!.stats.elasticEnergy!).toBeLessThan(0.05 * stored);
+    },
+  );
+
+  it(
+    'Reset under other settings than the saved state rested under runs it instead of freezing',
+    { timeout: 120_000 },
+    () => {
+      create();
+      load({ preset: 'basket-weave' });
+      take();
+      send({ type: 'surface', surface: 'carpet' });
+      expect(take().snapshot!.frozen).toBe(false);
+      send({ type: 'reset' });
+      expect(take().snapshot).toMatchObject({ weavePhase: 'armed', frozen: false });
+      // Back to the settings it armed under: Reset freezes it again.
+      send({ type: 'surface', surface: 'table' }, { type: 'reset' });
+      expect(take().snapshot!.frozen).toBe(true);
+    },
+  );
+
+  it('in debug mode even a bomb with a shipped state settles where it can be seen', () => {
+    create();
+    send({ type: 'overlay', on: true });
+    load({ preset: 'basket-weave' });
+    expect(take().snapshot).toMatchObject({ weavePhase: 'loading', frozen: false });
+  });
+
+  it(
+    'showing the overlay mid-Settle shows it from there, recording again; pokes wait for it',
+    { timeout: 120_000 },
+    () => {
+      let t = 0;
+      create(() => (t += 0.002));
+      load({ preset: 'basket-weave', gravitySI: UNBAKED_GRAVITY });
+      const built = take();
+      host.tick(1 / 60);
+      const hidden = take();
+      expect(hidden.snapshot!.preparing).toBe(true);
+      // A poke picked on the poses shown would land where the sticks no longer are: ignored.
+      pokeRow2(built);
+      expect(events(take(), 'poked')).toEqual([]);
+
+      send({ type: 'overlay', on: true });
+      take();
+      host.tick(1 / 60);
+      const shownNow = take();
+      expect(shownNow.snapshot).toMatchObject({ preparing: false, weavePhase: 'loading' });
+      expect(shown(shownNow)).not.toEqual(shown(built));
+      host.tick(1 / 60);
+      expect(take().snapshot!.replay.samples).toBeGreaterThan(0);
+    },
+  );
+
+  it(
     "freezes the builder's Settle on the frame it ends, and saves that state",
     { timeout: 120_000 },
     () => {

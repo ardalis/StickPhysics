@@ -61,6 +61,7 @@ export function formatOverlayRows(
     },
     { id: 'settled', label: 'Settled', value: formatSettled(stats?.stability) },
     { id: 'friction', label: 'Friction use', value: formatFriction(stats?.stability) },
+    { id: 'holding', label: 'Holds down to', value: formatHolding(stats?.stability) },
   ];
 }
 
@@ -89,6 +90,16 @@ export function formatFriction(stability: StabilityReport | undefined): string {
   if (f.loadedContacts === 0) return 'no contacts';
   const near = f.nearSlipping > 0 ? ` · ${f.nearSlipping} near slip` : '';
   return `max ${f.maxUtilization.toFixed(2)}${near}`;
+}
+
+/**
+ * The predicted holding threshold (#15): "μ 0.15", the lowest stick friction at which every
+ * loaded contact would still hold; "—" when nothing needs friction.
+ */
+export function formatHolding(stability: StabilityReport | undefined): string {
+  const h = stability?.friction.holdingFriction;
+  if (h === undefined || !(h > 0)) return '—';
+  return Number.isFinite(h) ? `μ ${h.toFixed(2)}` : 'no friction holds it';
 }
 
 /** Sim speed (cm/s) → "1.2 mm/s" (two significant figures) or "0.310 m/s" (three). */

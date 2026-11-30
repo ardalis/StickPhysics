@@ -1,7 +1,8 @@
 /**
  * The app's scenes: a ground slab, gravity, and either one flexible stick, dropped onto the
  * ground (`'drop'`, the default) or held bent between three press points
- * (`'three-point-bend'`, #10), or the sticks of a {@link SceneDescription} (`'builder'`, #12).
+ * (`'three-point-bend'`, #10), or a woven stick bomb loaded live (`'basket-weave'`, #15), or the
+ * sticks of a {@link SceneDescription} (`'builder'`, #12).
  *
  * Headless: Vitest builds the same scene the browser shows. Inputs from the UI arrive in SI
  * (m/s²) and are converted here with `units.ts`.
@@ -23,6 +24,10 @@ import {
   type SceneDescription,
 } from './scene-description';
 import { DEFAULT_PRESET, isScenePreset, type ScenePreset } from './scene-presets';
+import { mapStickToSim, STICK_SIM_TUNING } from './stick-mapping';
+import { basketWeave, buildWeave } from './weave';
+import { WeaveLoader } from './weave-loader';
+import { StickFriction } from './friction-control';
 import { createStick, type SegmentedStick } from './stick-body';
 import {
   DEFAULT_STICK,
@@ -176,6 +181,14 @@ export class DemoScene {
   readonly stickDefinition: StickDefinition;
   /** The press points holding the stick (three-point bend only). */
   readonly pressPoints: PressPoints | undefined;
+  /** Loads and arms the woven bomb (`basket-weave` only); see {@link WeaveLoader}. */
+  readonly weave: WeaveLoader | undefined;
+  /**
+   * The sticks' friction (#15): the global value and per-stick overrides of the friction trigger.
+   * Setting the global value re-solves the ground's coefficient for it, so stick–ground pairs
+   * keep the surface's value and only the friction between sticks changes.
+   */
+  readonly friction: StickFriction;
   private currentSurface: SurfaceId;
   /** The stick's Jolt coefficient (its static μ, as `mapStickToSim` maps it). */
   private readonly stickFriction: number;
@@ -202,7 +215,14 @@ export class DemoScene {
       if (this.preset === 'builder') {
         this.sticks = buildDescription(this.world, options.description ?? EMPTY_SCENE);
         this.pressPoints = undefined;
+        this.weave = undefined;
+      } else if (this.preset === 'basket-weave') {
+        const bomb = buildWovenBomb(this.world, this.stickDefinition);
+        this.sticks = bomb.sticks;
+        this.weave = bomb.loader;
+        this.pressPoints = undefined;
       } else {
+        this.weave = undefined;
         const bend = this.preset === 'three-point-bend';
         const spawnPosition = vec3(0, bend ? THREE_POINT_BEND.height : DEMO_STICK.dropHeight, 0);
         // The bend starts straight and level; the drop is tilted so it does not land flat.
@@ -221,6 +241,8 @@ export class DemoScene {
           : undefined;
         this.sticks = [{ name: DEMO_STICK.name, stick, spawnPosition }];
       }
+      this.friction = new StickFriction(this.sticks);
+      this.friction.onChange(() => this.applySurface());
       this.bodies = this.sticks.flatMap(({ name, stick }) =>
         stick.segments.map((body, i) => ({
           name: `${name}/segment-${i}`,
@@ -256,6 +278,7 @@ export class DemoScene {
   }
 
   dispose(): void {
+    this.weave?.dispose();
     // Press points first: they free their own Jolt temporaries (the world frees the bodies).
     this.pressPoints?.dispose();
     this.world.dispose();
@@ -265,9 +288,33 @@ export class DemoScene {
     // The ground's coefficient is solved against the stick's own μ (Jolt's √(μ₁μ₂) rule). A
     // frictionless stick sees μ = 0 on any ground, so any ground value will do there.
     const pair = SURFACES[this.currentSurface].stickPairFriction;
-    this.ground.friction =
-      this.stickFriction > 0 ? groundFrictionFor(pair, this.stickFriction) : pair;
+    const stick = this.friction?.global ?? this.stickFriction; // unset while building
+    this.ground.friction = stick > 0 ? groundFrictionFor(pair, stick) : pair;
   }
+}
+
+/**
+ * `BASKET_WEAVE`'s layout for `definition` (crossings three segment lengths apart, so each lands
+ * on a segment centre), built bent and stress-free at the settling damping ratio, with a
+ * {@link WeaveLoader} that tensions it and arms it at the definition's play damping. Proven to hold
+ * for the standard stick (`weave.test.ts`); other sticks get the same layout scaled to them.
+ */
+function buildWovenBomb(
+  world: PhysicsWorld,
+  definition: StickDefinition,
+): { sticks: SceneStick[]; loader: WeaveLoader } {
+  const segmentLength = mapStickToSim(definition).segmentLength;
+  const design = { ...basketWeave('basket-3x3', 3, 3 * segmentLength), definition };
+  const weave = buildWeave(world, design, {
+    sim: { dampingRatio: STICK_SIM_TUNING.settlingDampingRatio },
+  });
+  const loader = new WeaveLoader(world, weave, { playDampingRatio: definition.dampingRatio });
+  const sticks = weave.sticks.map((stick, i) => ({
+    name: design.sticks[i]!.name,
+    stick,
+    spawnPosition: stick.centerOfMass(),
+  }));
+  return { sticks, loader };
 }
 
 /**

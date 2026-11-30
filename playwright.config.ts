@@ -43,13 +43,16 @@ function freePort(): number {
   return Number(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }));
 }
 
-// Headless Chromium draws WebGL in software (SwiftShader), and the scene redraws every frame, so
-// each worker's GPU process keeps about 2 logical CPUs busy. Playwright's default (half the
-// logical CPUs) therefore saturates the machine, and the Jolt WASM compile starves: on 20 threads,
-// engine start took about 12 s at 10 workers but 1.5 s at 5 (#39). Physics and the WASM download
-// are not the bottleneck. Locally, allow one worker per 4 logical CPUs. CI keeps the default (2 on
-// GitHub's 4-vCPU runners). That is at the edge by this estimate, but CI has passed without
-// retries; rendering on demand (#44) is the real fix. `--workers=N` overrides either.
+// Headless Chromium draws WebGL in software (SwiftShader), in each browser's GPU process. A page
+// that draws every frame keeps about 2 logical CPUs busy, so Playwright's default (half the
+// logical CPUs) saturates the machine and the Jolt WASM compile starves: on 20 threads, engine
+// start took about 12 s at 10 workers but 1.5 s at 5 (#39). Since #44 the scene renders on demand:
+// it draws nothing while the engine loads (10-worker engine start: 2.0–2.3 s mean, was 10–11 s)
+// or while paused. But the demo scenes start playing and draw every simulated frame, so most of a
+// test still renders: the full suite took 26.6 s at 10 workers and 28.3 s at 5. That gain is too
+// small to give up the headroom for other work on the machine, so locally the cap stays at one
+// worker per 4 logical CPUs. CI keeps the default (2 on GitHub's 4-vCPU runners), which has
+// passed without retries. `--workers=N` overrides either.
 const LOCAL_WORKERS = Math.max(1, Math.floor(availableParallelism() / 4));
 
 // E2E tests run against the production build (`vite preview`) so they exercise the same

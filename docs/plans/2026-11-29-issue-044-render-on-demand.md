@@ -30,7 +30,7 @@ GPU acceleration) one page's idle redraws keep about 2 CPU cores busy (#39).
   `src/render/render-gate.ts` with no Three.js, so Vitest covers it.
 - The `requestAnimationFrame` loop keeps running: the sim, overlay and damping need it, and a
   frame that draws nothing costs microseconds.
-- **Debug overlay**: the FPS row becomes the *render* rate: frames actually drawn per second of
+- **Debug overlay**: the FPS row becomes the _render_ rate: frames actually drawn per second of
   wall time, averaged over the meter window. It shows `idle` when nothing was drawn in the last
   window. `FpsMeter.record(dt, rendered)` counts all wall time but only drawn frames.
 - **Test hook**: `window.__stickPhysics.render.frames` counts drawn frames, so e2e can check that
@@ -38,45 +38,79 @@ GPU acceleration) one page's idle redraws keep about 2 CPU cores busy (#39).
 
 ## Assumptions / scope
 
-- The optional task (smaller shadow map and no MSAA on software WebGL) is **deferred** to a new
-  issue: render on demand removes the idle cost; the software-renderer quality trade-off is a
+- The optional task (smaller shadow map and no MSAA on software WebGL) is **deferred** to #57: render on demand removes the idle cost; the software-renderer quality trade-off is a
   separate decision and needs its own measurement while playing.
 - While playing, every simulated frame still draws (the guidance lists "the sim stepped" as a
-  reason to draw). Skipping draws when every body is asleep would need a pose comparison; filed
-  as a follow-up if measurements show it matters.
+  reason to draw). Skipping draws when every body is asleep needs a sim-side "something moved"
+  signal; filed as #58.
 - The local Playwright worker cap is revisited with a measurement; e2e pages start **playing**,
   so they still draw every frame and the cap probably stays. Recorded below either way.
 
 ## Phase 1: Render gate and scene API
 
-- [ ] `src/render/render-gate.ts`: `RenderGate` (`request()`, `noteSimState(key)`, `consume()`)
-- [ ] `src/render/scene.ts`: `requestRender()`, dirty on every mutation listed above, `render()`
+- [x] `src/render/render-gate.ts`: `RenderGate` (`request()`, `noteSimState(key)`, `consume()`)
+- [x] `src/render/scene.ts`: `requestRender()`, dirty on every mutation listed above, `render()`
       returns whether it drew; `renderCount` for the test hook
-- [ ] Doc comments that make the API obvious for #13 (tension colours via `setColor` redraw
+- [x] Doc comments that make the API obvious for #13 (tension colours via `setColor` redraw
       automatically; anything else visible calls `requestRender()`)
 
 ## Phase 2: App wiring
 
-- [ ] `src/main.ts`: note the sim state key each frame, `onReset` → `requestRender()`,
+- [x] `src/main.ts`: note the sim state key each frame, `onReset` → `requestRender()`,
       record drawn frames in the meter
-- [ ] `src/app/fps-meter.ts`: `record(dt, rendered = true)`; rate counts drawn frames only
-- [ ] `src/ui/debug-overlay.ts`: FPS row shows `idle` at 0
-- [ ] `src/test-hook.ts`: `render: { frames }`
+- [x] `src/app/fps-meter.ts`: `record(dt, rendered = true)`; rate counts drawn frames only
+- [x] `src/ui/debug-overlay.ts`: FPS row shows `idle` at 0
+- [x] `src/test-hook.ts`: `render: { frames }`
 
 ## Phase 3: Tests
 
-- [ ] Unit (`src/render/render-gate.test.ts`): first frame draws, idle does not, request draws
+- [x] Unit (`src/render/render-gate.test.ts`): first frame draws, idle does not, request draws
       once, changed sim key draws, same key does not
-- [ ] Unit (`src/app/fps-meter.test.ts`): undrawn frames count time but not frames; all idle → 0
-- [ ] Unit (`src/ui/debug-overlay.test.ts`): 0 → `idle`
-- [ ] E2E (`e2e/render-on-demand.spec.ts`): paused page goes idle (no draws over ~1 s); camera
+- [x] Unit (`src/app/fps-meter.test.ts`): undrawn frames count time but not frames; all idle → 0
+- [x] Unit (`src/ui/debug-overlay.test.ts`): 0 → `idle`
+- [x] E2E (`e2e/render-on-demand.spec.ts`): paused page goes idle (no draws over ~1 s); camera
       reset, surface change, builder selection and Step each draw while paused, then go idle
       again; existing overlay test accepts `idle` or a number
 
 ## Phase 4: Measurement
 
-- [ ] CPU of an idle paused page, before and after (method and numbers below)
-- [ ] E2E engine-ready time at 10 workers; revisit `playwright.config.ts` worker cap
+- [x] CPU of an idle paused page, before and after (method and numbers below)
+- [x] E2E engine-ready time at 10 workers; revisit `playwright.config.ts` worker cap
+
+## Measurements
+
+Machine: 10 cores / 20 threads, Windows 11, headless Chromium from Playwright 1.65.1
+(SwiftShader WebGL), production build served by `vite preview`, default 1280 × 720 viewport.
+
+**CPU of an idle paused page.** A throwaway script (not committed) launched one browser with
+`chromium.launchServer()`, opened the page, waited for the sim, clicked Pause, waited 3 s, then
+summed kernel + user CPU time of the browser's whole process tree (`Win32_Process`) over ~11 s.
+
+| Build               | Mode    |               CPU-seconds / wall-seconds | Cores used |
+| ------------------- | ------- | ---------------------------------------: | ---------: |
+| main (before)       | paused  | 106.8 / 12.0, 103.7 / 11.7, 117.0 / 11.6 |   8.9–10.1 |
+| this branch (after) | paused  |    0.52 / 11.1, 0.31 / 11.0, 0.45 / 10.9 |  0.03–0.05 |
+| this branch         | playing |                 63.5 / 15.0, 76.3 / 11.3 |    4.2–6.8 |
+
+After pausing, the page drew no further frames (the hook's frame count stayed at 14–15, all
+drawn while loading and before the pause). Playing is unchanged by design: every simulated frame
+draws.
+
+**E2E engine-ready time at 10 workers** (method from the #39 plan: a throwaway spec of 30 tests,
+each timing `page.goto` until `physics === 'ready'`, `--workers=10`, two runs each):
+
+| Build         |   Mean ready |    Max ready |
+| ------------- | -----------: | -----------: |
+| main (before) | 11.1, 10.1 s | 14.5, 17.6 s |
+| this branch   |   2.0, 2.3 s |   4.2, 4.3 s |
+
+The gain comes from the page no longer drawing while the engine loads (nothing changes then), so
+SwiftShader no longer starves the WASM compile.
+
+**Worker cap.** Full e2e suite on this branch: 26 passed in 28.3 s at 5 workers, 26.6 s at 10.
+The demo scenes start playing, so tests still render most of the time and more workers barely
+help. The local cap stays at one worker per 4 logical CPUs; the comment in `playwright.config.ts`
+now records these numbers.
 
 ## Phase 5: Independent review
 

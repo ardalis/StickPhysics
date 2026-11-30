@@ -337,7 +337,8 @@ reused or `Jolt.destroy`ed, so `src/sim` should wrap it (see Consequences).
   of the step cost with many resting bodies
   ([#34](https://github.com/ardalis/StickPhysics/issues/34),
   [plan](../plans/2026-11-29-issue-034-cantilever-jitter.md)). Re-check the cutoff when upgrading
-  `jolt-physics` (`world.test.ts` fails if it changes).
+  `jolt-physics` (`world.test.ts` fails if it changes), and if sleeping is enabled (#13): the
+  workaround touches every resting body every substep.
 
 ## Open Issues
 

@@ -178,8 +178,19 @@ Cantilever, default settings (jumbo unless named), with the fix:
 | standard (was 4.2e-10)  | 7.3e-12       | 1.6e-11 | 0.02 µm     |
 | mini (was 3.3e-10)      | 1.9e-12       | 4.8e-12 | 0.01 µm     |
 
-Applying the rotation twice (the harness's own copy on top of the world's) made the mini stick
-blow up, which is why the margin below the cutoff matters.
+Doubling the rotation of every slow body (the harness's own copy on top of the world's) made
+the mini stick blow up; the 1e-6 relative margin below the cutoff makes sure the boundary can
+never double it.
+
+Jolt's position solve drops rotation corrections under 1e-6 rad the same way
+(`SubRotationStep`). The fix leaves that alone, and the results above show it does not matter
+here.
+
+**The weave flutter (#61) has the same cause.** The 3 × 3 basket weave (#13, ADR 004), settled at
+ζ = 0.5 and then held 5 s at ζ = 0.05: without the fix the largest stick KE jumps to 3e-6 J and
+segments move 1.4 mm; with it the KE stays under 1.3e-12 J and nothing moves more than 0.3 µm (the
+same at ζ = 0.15). Switching `weave.test.ts` to play damping and checking releases (#15) are #61's
+own tasks, so this PR only reports it there.
 
 Cost: with 10 standard sticks stacked on a slab, one simulated second took 5.4–5.6 s wall with
 the fix and 5.1–5.4 s without (Node, single thread), about 5%, mostly the `SetRotation` call for
@@ -259,11 +270,20 @@ steps stop the motion in every case tried but cost far more than the fix above.
       explained every measurement better than the float-precision story. Its other findings (the
       16-position-step wording, the pixel claims, the weak failure example for the motion check)
       applied to text this version replaces.
-- [ ] A second review of the fix.
-- [ ] Address all significant findings, or record here why not.
+- [x] A second review of the fix: no blocking problems; it confirmed the quaternion order, the
+      #61 result, the cost (≈ 4%: 49 µs on a 1168 µs substep with 10 sticks, 44 µs of it
+      `SetRotation`) and that the new tests fail without the fix.
+- [x] Addressed: a tilted-start case in the slow-rotation test (an upright start cannot tell
+      Δq·q from q·Δq); the #61 measurement above and a comment on #61; the margin cut to 1e-6
+      relative and the band inside it documented; the position-solve cutoff noted.
+- [x] Recorded, not changed: `SetRotation` turns a body about its origin, not its centre of mass.
+      Every body is a centred box or capsule, so the doc comment states the assumption instead of
+      adding a `SetPositionAndRotation` call. `SetRotation` may also reset Jolt's sleep timer;
+      sleeping is off, so this goes to #13 in the comment there. No cheaper approach: skipping
+      inactive bodies saves nothing with sleeping off.
 
 ### Phase 4: Verify and ship
 
-- [ ] `npm run verify` passes.
-- [ ] Merge `origin/main`, push `fix/34-cantilever-jitter`, open a PR with `Closes #34`.
-- [ ] Comment on #13 with the finding.
+- [x] `npm run verify` passes.
+- [x] Merge `origin/main`, push `fix/34-cantilever-jitter`, open a PR with `Closes #34`.
+- [ ] Comment on #13 and #61 with the finding.

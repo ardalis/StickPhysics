@@ -45,7 +45,8 @@ export const SUBSTEPS = 16;
  * linear velocity still integrates. At 3840 Hz that drops every spin under 3.84 mrad/s, which is
  * how fast a resting stick's segments turn relative to each other: their joints then open a
  * little every substep, the position solve closes them, and long sticks never come to rest
- * (#34). {@link PhysicsWorld.step} applies the skipped rotation itself.
+ * (#34). {@link PhysicsWorld.step} applies the skipped rotation itself. (Jolt's position solve
+ * drops rotation corrections under 1e-6 rad the same way; that one is left alone.)
  */
 export const JOLT_MIN_ROTATION_STEP = 1e-6;
 
@@ -484,10 +485,16 @@ export class PhysicsWorld {
    * {@link JOLT_MIN_ROTATION_STEP}) by ω·h, as Jolt would have: q ← Δq(ω·h)·q. It runs after
    * that substep's position solve rather than before it, which at under a µrad per substep makes
    * no measurable difference (#34). Faster bodies are left alone, so Jolt's own integration is
-   * never doubled; the small margin keeps float rounding of |ω| from doing it at the boundary.
+   * never doubled: the 1e-6 relative margin covers Jolt computing |ω·h| in float32 (≈ 3e-7
+   * relative). A body inside that margin is rotated by neither, for at most 1e-6 rad a substep.
+   *
+   * `SetRotation` turns a body about its origin, while Jolt turns it about its centre of mass.
+   * Every body here has a centred shape (boxes, capsules), so the two coincide; a body with an
+   * offset centre of mass would need `SetPositionAndRotation` instead. It also touches every
+   * resting body every substep, which matters if sleeping is ever enabled (#13).
    */
   private integrateSkippedRotations(h: number): void {
-    const limit = JOLT_MIN_ROTATION_STEP * (1 - 1e-5);
+    const limit = JOLT_MIN_ROTATION_STEP * (1 - 1e-6);
     for (const body of this.bodies) {
       const b = body.jolt;
       if (!b.IsDynamic()) continue;

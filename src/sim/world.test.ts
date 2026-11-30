@@ -3,7 +3,7 @@ import { getJolt } from './jolt';
 import { readVec3, withTemps } from './jolt-memory';
 import { createStick } from './stick-body';
 import { DEFAULT_STICK } from './stick-definition';
-import { vec3 } from './math';
+import { conjugateQuat, multiplyQuat, quatFromAxisAngle, vec3 } from './math';
 import { relativeError, stepFor, stepUntil } from './testing/helpers';
 import { GRAVITY_SIM, lengthToSim } from './units';
 import {
@@ -125,13 +125,21 @@ describe('slow rotation (#34)', () => {
   // Jolt alone leaves a body spinning at |ω|·h ≤ 1e-6 rad per substep unrotated; the world
   // applies that rotation itself. A free box in zero gravity must turn by ω·t either side of the
   // cutoff (3.84 mrad/s at 3840 Hz). 1e-4 relative covers float32 quaternion rounding over 3840
-  // substeps; a skipped rotation misses by 100%, a doubled one by 100% too.
+  // substeps; a skipped rotation misses by 100%, a doubled one by 100% too. The tilted start
+  // pins the multiplication order (world-space spin: Δq·q; q·Δq would turn about the box's own
+  // z, which is tilted away from world z). A cube, so the spin stays about world z.
   const ROTATION_TOLERANCE = 1e-4;
+  const START = { upright: 0, tilted: Math.PI / 2 };
 
-  it.each([1e-3, 3e-3, 5e-3, 0.1])('turns a box spinning at %f rad/s by ω·t in 1 s', (omega) => {
+  it.each(
+    [1e-3, 3e-3, 5e-3, 0.1].flatMap((omega) =>
+      Object.entries(START).map(([start, tilt]) => ({ omega, start, tilt })),
+    ),
+  )('turns a $start box spinning at $omega rad/s by ω·t in 1 s', ({ omega, tilt }) => {
     const world = createWorld({ gravity: vec3(0, 0, 0) });
     expect(JOLT_MIN_ROTATION_STEP / world.substepDt).toBeCloseTo(3.84e-3, 5);
-    const box = world.addBox({ ...smallBox(0), mass: 1 });
+    const q0 = quatFromAxisAngle(vec3(1, 0, 0), tilt);
+    const box = world.addBox({ ...smallBox(0), mass: 1, rotation: q0 });
     withTemps(world.jolt, (t) =>
       world.bodyInterface.SetLinearAndAngularVelocity(
         box.jolt.GetID(),
@@ -142,8 +150,10 @@ describe('slow rotation (#34)', () => {
 
     stepFor(world, 1);
 
-    const q = box.rotation();
-    expect(relativeError(2 * Math.atan2(q.z, q.w), omega)).toBeLessThan(ROTATION_TOLERANCE);
+    // The turn since the start, in world space; a turn about world z has only z and w.
+    const turn = multiplyQuat(box.rotation(), conjugateQuat(q0));
+    expect(Math.hypot(turn.x, turn.y)).toBeLessThan(ROTATION_TOLERANCE * omega);
+    expect(relativeError(2 * Math.atan2(turn.z, turn.w), omega)).toBeLessThan(ROTATION_TOLERANCE);
   });
 });
 

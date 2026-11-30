@@ -224,15 +224,31 @@ describe('default orders', () => {
   });
 
   it('works for a diagonal (non-grid) layout', () => {
-    // Three sticks at 0°, 60° and 120° through nearby centres: a triangle of crossings.
-    let scene = addStick(
-      unweaveScene({ ...BASKET, sticks: [] }),
-      STANDARD,
-      restingPose(STANDARD),
-    ).scene;
-    scene = addStick(scene, STANDARD, restingPose(STANDARD, 0.5, 0.3, Math.PI / 3)).scene;
-    scene = addStick(scene, STANDARD, restingPose(STANDARD, -0.5, 0.3, (2 * Math.PI) / 3)).scene;
-    const woven = weaveScene(scene);
+    // Three sticks at 0°, 60° and 120° through nearby centres: a triangle of crossings. Its sides
+    // are about 2 cm: a third of that (centres ±0.5, 0.3 cm) planned heights of ~1e6 cm, which
+    // `planWeave` now refuses (#119).
+    const triangle = (spread: number) => {
+      let scene = addStick(
+        unweaveScene({ ...BASKET, sticks: [] }),
+        STANDARD,
+        restingPose(STANDARD),
+      ).scene;
+      scene = addStick(
+        scene,
+        STANDARD,
+        restingPose(STANDARD, 0.5 * spread, 0.3 * spread, Math.PI / 3),
+      ).scene;
+      scene = addStick(
+        scene,
+        STANDARD,
+        restingPose(STANDARD, -0.5 * spread, 0.3 * spread, (2 * Math.PI) / 3),
+      ).scene;
+      return weaveScene(scene);
+    };
+    const tight = triangle(1);
+    expect(tight.crossings).toHaveLength(3);
+    expect(() => plan(tight)).toThrow(/too steeply/);
+    const woven = triangle(3);
     expect(woven.crossings).toHaveLength(3);
     expect(() => plan(woven)).not.toThrow();
     // Each stick goes over at one of its two crossings and under at the other, where it can.

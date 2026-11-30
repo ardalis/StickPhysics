@@ -22,6 +22,7 @@ import {
 import { SimController } from './sim-controller';
 import { STICK_PRESETS } from './stick-definition';
 import { STICK_SIM_TUNING } from './stick-mapping';
+import { crowdedWeaveTurned } from './testing/crowded-weave';
 import { stepFor } from './testing/helpers';
 import { applyForce } from './testing/stick-fixtures';
 import { GRAVITY_SIM } from './units';
@@ -121,6 +122,39 @@ describe("DemoScene 'builder' preset", () => {
     // Resting across the held stick: one thickness (0.2 cm) above its centre.
     expect(centreY(scene, 1)).toBeCloseTo(lowStart + 0.2, 1);
   });
+  it(
+    'turning a woven stick across two others never builds a world that blows up (#119)',
+    SLOW_TEST,
+    () => {
+      // Before #119, stick 4 at 24–29° planned the weave at ~1e49 cm and the first step threw a
+      // NonFiniteBodyStateError, which ended the page. Now each turn either builds and steps or is
+      // refused at build time (the builder then takes the edit back).
+      let refused = 0;
+      for (let degrees = 0; degrees <= 60; degrees += 3) {
+        const description = crowdedWeaveTurned(degrees);
+        let scene: DemoScene;
+        try {
+          scene = new DemoScene({ preset: 'builder', description });
+        } catch (error) {
+          expect(error, `${degrees}°`).toBeInstanceOf(RangeError);
+          refused++;
+          continue;
+        }
+        // One world at a time: twenty live ones exhaust Jolt's heap.
+        try {
+          for (let i = 0; i < 3; i++) scene.world.step();
+          for (const { stick } of scene.sticks) {
+            const c = stick.centerOfMass();
+            expect([c.x, c.y, c.z].every(Number.isFinite), `${degrees}°`).toBe(true);
+            expect(Math.abs(c.y), `${degrees}°`).toBeLessThan(10);
+          }
+        } finally {
+          scene.dispose();
+        }
+      }
+      expect(refused).toBeGreaterThan(0);
+    },
+  );
 });
 
 describe('SceneSettler', () => {

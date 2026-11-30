@@ -23,7 +23,15 @@
  * Headless; sim units (cm, kg, s). #14's presets build on {@link BASKET_WEAVE}.
  */
 import { withTemps } from './jolt-memory';
-import { addVec3, multiplyQuat, quatFromAxisAngle, rotateVec3, vec3, type Quat } from './math';
+import {
+  addVec3,
+  multiplyQuat,
+  quatFromAxisAngle,
+  rotateVec3,
+  toUnitQuat,
+  vec3,
+  type Quat,
+} from './math';
 import { crossesWithin, planCrossing } from './scene-crossings';
 import type { SceneDescription } from './scene-description';
 import {
@@ -591,7 +599,8 @@ export function createStickOnProfile(
 ): SegmentedStick {
   const stick = createStick(world, def, options);
   try {
-    const rotation = options.rotation ?? headingRotation(0);
+    // createStick checked this rotation; normalize it here too, for the poses placed below.
+    const rotation = toUnitQuat(options.rotation ?? headingRotation(0), 'createStickOnProfile');
     const local = posesOnProfile(
       stick,
       { name: '', center: { x: 0, z: 0 }, heading: 0 },

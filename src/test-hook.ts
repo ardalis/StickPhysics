@@ -114,8 +114,8 @@ export interface StabilitySnapshot {
 /** The stick bomb builder (#12). Poses in sim units (cm, rad). */
 export interface BuilderTestHook {
   readonly phase: BuildPhase;
-  /** 0–1 while settling. */
-  readonly settleProgress: number;
+  /** How long Settle has run (or ran), s of sim time; 0 while building. */
+  readonly settleSeconds: number;
   readonly selectedId: string | undefined;
   readonly canUndo: boolean;
   readonly canRedo: boolean;

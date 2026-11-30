@@ -15,6 +15,7 @@
  */
 import type { SceneCrossing, SceneStickDescription } from '../sim/scene-description';
 import type { BuildPhase } from '../sim/scene-settler';
+import { formatSettling } from './settle-format';
 import { MAX_BEND_POINTS, MIN_BEND_POINT_SPACING } from '../sim/bend-profile';
 import {
   BEND_FIELDS,
@@ -84,8 +85,8 @@ export interface BuilderPanelCallbacks {
 export interface BuilderPanelHandle {
   show(visible: boolean): void;
   render(view: BuilderPanelView): void;
-  /** Cheap: only the progress bar. Call every frame while settling. */
-  showProgress(progress: number): void;
+  /** Cheap: only the "Settling… 1.2 s" text. Call every frame while settling. */
+  showProgress(seconds: number): void;
 }
 
 /** "Stick 3" for `stick-3`. */
@@ -132,6 +133,7 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
   const redoButton = requireElement('#builder-redo', HTMLButtonElement);
   const settleButton = requireElement('#builder-settle', HTMLButtonElement);
   const progress = requireElement('#builder-progress', HTMLProgressElement);
+  const settleTime = requireElement('#builder-settle-time', HTMLElement);
   const status = requireElement('#builder-status', HTMLParagraphElement);
   const crossingsFieldset = requireElement('#builder-crossings', HTMLFieldSetElement);
   const wovenBox = requireElement('#builder-woven', HTMLInputElement);
@@ -618,6 +620,8 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
       settleButton.textContent = v.phase === 'building' ? 'Settle' : 'Back to building';
       setApplicable(settleButton, v.phase !== 'building' || hasSticks);
       progress.hidden = v.phase !== 'settling';
+      settleTime.hidden = v.phase !== 'settling';
+      if (v.phase !== 'settling') settleTime.textContent = '';
       if (status.textContent !== v.status) status.textContent = v.status;
       // A delete can remove or hide the focused control: keep focus in the panel.
       const focused = document.activeElement;
@@ -630,8 +634,9 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
         (radio ?? addButton).focus();
       }
     },
-    showProgress(value) {
-      progress.value = value;
+    showProgress(seconds) {
+      const text = formatSettling(seconds);
+      if (settleTime.textContent !== text) settleTime.textContent = text;
     },
   };
 }

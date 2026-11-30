@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { basketWeaveDescription } from './woven-scenes';
 import { DemoScene } from './demo-scene';
-import { DEFAULT_REST_SPEED, EquilibriumDetector } from './equilibrium';
+import { DEFAULT_REST_SPEED, DEFAULT_SETTLE_TIME, EquilibriumDetector } from './equilibrium';
 import {
   addStick,
   isWoven,
@@ -15,11 +15,12 @@ import {
   type SceneDescription,
 } from './scene-description';
 import { flipCrossing, syncCrossings } from './scene-crossings';
-import { SceneSettler, WEAVE_SETTLE_SECONDS } from './scene-settler';
+import { SceneSettler, settleUntilEquilibrium, type SettleOptions } from './scene-settler';
 import { SimController } from './sim-controller';
 import { STICK_PRESETS } from './stick-definition';
 import { STICK_SIM_TUNING } from './stick-mapping';
 import { energyToSim } from './units';
+import { WEAVE_TENSION_SECONDS } from './weave-loader';
 
 const BASKET = basketWeaveDescription(STICK_PRESETS.standard);
 /** The tensioned basket weave stores ≈ 118 mJ (`weave.test.ts`). */
@@ -144,17 +145,13 @@ describe('SceneSettler with a weave', () => {
     (_label, spacing, jitter) => {
       const scene = build(perturbed(BASKET, spacing, jitter));
       const sticks = scene.sticks.map((s) => s.stick);
-      const settler = new SceneSettler(scene.world, sticks, undefined, scene.builderWeave);
+      const settler = new SceneSettler(scene.world, sticks, { weave: scene.builderWeave });
       expect(settler.startSettle()).toBe(true);
       expect(sticks.every((s) => !s.held)).toBe(true);
-      let finished = 0;
-      for (let i = 0; i < Math.round(MAX_SETTLE / scene.world.frameDt); i++) {
-        scene.world.step();
-        if (settler.update()) finished++;
-        if (settler.phase === 'settled') break;
-      }
-      expect(finished).toBe(1); // measured 1.8–4.5 s on this set
-      expect(settler.progress).toBe(1);
+      const outcome = settleUntilEquilibrium(settler);
+      expect(outcome.settled).toBe(true);
+      expect(outcome.seconds).toBeLessThan(MAX_SETTLE);
+      expect(settler.phase).toBe('settled');
       expect(scene.builderWeave!.tensioned).toBe(true);
       expect(sticks.every((s) => s.dampingRatio === STICK_SIM_TUNING.playDampingRatio)).toBe(true);
 
@@ -173,19 +170,29 @@ describe('SceneSettler with a weave', () => {
     120_000,
   );
 
-  it('keeps the progress bar short of done while a weave is still settling', () => {
+  it('does not count rest until the weave is fully loaded', () => {
+    // With a rest speed nothing exceeds, only the loading gate holds settling back: it ends one
+    // settle time (0.5 s) after the 0.5 s tension ramp, not at the 0.5 s minimum.
     const scene = build(BASKET);
     const settler = new SceneSettler(
       scene.world,
       scene.sticks.map((s) => s.stick),
-      0.1,
-      scene.builderWeave,
+      { weave: scene.builderWeave, minSeconds: 0.1, equilibrium: { restSpeed: 1e9 } },
     );
-    settler.startSettle();
-    for (let i = 0; i < 48; i++) scene.world.step(); // 0.2 s: past the time scale, not at rest
-    expect(settler.update()).toBe(false);
-    expect(settler.phase).toBe('settling');
-    expect(settler.progress).toBe(0.99);
+    const outcome = settleUntilEquilibrium(settler);
+    expect(outcome.settled).toBe(true);
+    expect(outcome.seconds).toBeGreaterThanOrEqual(WEAVE_TENSION_SECONDS + DEFAULT_SETTLE_TIME);
+    expect(outcome.seconds).toBeLessThan(
+      WEAVE_TENSION_SECONDS + DEFAULT_SETTLE_TIME + 2 * scene.world.frameDt,
+    );
+  });
+
+  it('rejects a time limit too short to load the weave and rest', () => {
+    const scene = build(BASKET);
+    const sticks = scene.sticks.map((s) => s.stick);
+    expect(
+      () => new SceneSettler(scene.world, sticks, { weave: scene.builderWeave, maxSeconds: 0.9 }),
+    ).toThrow(RangeError);
   });
 
   it(
@@ -196,7 +203,7 @@ describe('SceneSettler with a weave', () => {
       const sticks = scene.sticks.map((s) => s.stick);
       const controller = new SimController(scene.world, { paused: true, countContacts: false });
       controllers.push(controller);
-      const settler = new SceneSettler(scene.world, sticks, undefined, scene.builderWeave);
+      const settler = new SceneSettler(scene.world, sticks, { weave: scene.builderWeave });
       settler.bind(controller);
       const step = (seconds: number) => {
         for (let i = 0; i < Math.round(seconds / scene.world.frameDt); i++) {
@@ -217,7 +224,8 @@ describe('SceneSettler with a weave', () => {
       step(0.25);
       expect(energy(scene)).toBe(loadedAt);
 
-      step(WEAVE_SETTLE_SECONDS);
+      while (settler.phase === 'settling') step(0.25); // ends by MAX_SETTLE_SECONDS at the latest
+      expect(settler.outcome?.settled).toBe(true);
       expect(settler.phase).toBe('settled');
       const settledEnergy = energy(scene);
       expect(settledEnergy).toBeGreaterThan(TENSIONED);
@@ -239,30 +247,6 @@ describe('SceneSettler with a weave', () => {
   );
 });
 
-/**
- * How a woven scene's Settle ended within `cap` s of sim time: `'settled'` (at rest, at play
- * damping) or `'did not settle'` (still settling at the cap; the builder's Settle has no time
- * limit, #84, so the cap is the test's). Never runs past the cap.
- */
-function settleWithin(
-  scene: DemoScene,
-  cap: number,
-): { outcome: 'settled' | 'did not settle'; seconds: number } {
-  const sticks = scene.sticks.map((s) => s.stick);
-  const settler = new SceneSettler(scene.world, sticks, undefined, scene.builderWeave);
-  expect(settler.startSettle()).toBe(true);
-  const frames = Math.round(cap / scene.world.frameDt);
-  for (let i = 1; i <= frames; i++) {
-    scene.world.step();
-    settler.update();
-    if (settler.phase === 'settled')
-      return { outcome: 'settled', seconds: i * scene.world.frameDt };
-  }
-  expect(settler.phase).toBe('settling');
-  expect(settler.progress).toBeLessThan(1);
-  return { outcome: 'did not settle', seconds: cap };
-}
-
 /** Largest point speed over `seconds` of play, cm/s. */
 function holdSpeed(scene: DemoScene, seconds: number): number {
   const detector = new EquilibriumDetector(scene.bodies.map((b) => b.body));
@@ -274,17 +258,18 @@ function holdSpeed(scene: DemoScene, seconds: number): number {
   return maxSpeed;
 }
 
-describe('edited crossings (#78) settle or say they did not', () => {
-  /** Longest these get to come to rest, s (measured 1.1–1.3 s). */
-  const CAP = 8;
+/** Settles a built woven scene the way the builder does (#67): it ends settled or unsettled. */
+function settleWoven(scene: DemoScene, options: Omit<SettleOptions, 'weave'> = {}) {
+  const sticks = scene.sticks.map((s) => s.stick);
+  const settler = new SceneSettler(scene.world, sticks, { ...options, weave: scene.builderWeave });
+  const outcome = settleUntilEquilibrium(settler);
+  // Either way it is reported: the phase says which, and the builder shows the outcome.
+  expect(settler.phase).toBe(outcome.settled ? 'settled' : 'unsettled');
+  expect(outcome.seconds).toBeLessThanOrEqual(settler.maxSeconds + scene.world.frameDt);
+  return outcome;
+}
 
-  it('reports a weave still settling at the cap as "did not settle", without running on', () => {
-    // 0.25 s: still inside the 0.5 s loading ramp, so certainly not at rest.
-    const scene = build(flipCrossing(BASKET, 'stick-2', 'stick-5'));
-    expect(settleWithin(scene, 0.25)).toEqual({ outcome: 'did not settle', seconds: 0.25 });
-    expect(scene.world.time).toBeCloseTo(0.25, 6);
-  });
-
+describe('edited crossings (#78) settle and hold, or are reported unsettled', () => {
   it(
     'a basket weave with its centre crossing flipped settles and holds, or is reported',
     SLOW_TEST,
@@ -292,15 +277,14 @@ describe('edited crossings (#78) settle or say they did not', () => {
       const flipped = flipCrossing(BASKET, 'stick-2', 'stick-5');
       expect(sceneDescriptionErrors(flipped)).toEqual([]);
       const scene = build(flipped);
-      const result = settleWithin(scene, CAP);
-      expect(['settled', 'did not settle']).toContain(result.outcome);
-      if (result.outcome === 'settled') {
-        // Settled at rest, it stays at rest at play damping (5 s, the physics-testing rule).
+      const outcome = settleWoven(scene);
+      if (outcome.settled) {
+        // At rest when it ended, so it stays at rest at play damping (5 s, the physics-testing rule).
         expect(holdSpeed(scene, 5)).toBeLessThan(DEFAULT_REST_SPEED);
       }
-      // Measured: settles after 1.07 s, but row 2 now goes under all three columns and the
-      // weave lets go of its tension (stored energy under 0.1 mJ, from 118 mJ): a checkerboard
-      // with one crossing flipped has a relaxed solution. Recorded, not required.
+      // Measured: settles (about 1.1 s), but row 2 now goes under all three columns and the weave
+      // lets go of its tension (under 0.1 mJ stored, from 118 mJ): a checkerboard with one
+      // crossing flipped has a relaxed solution. Recorded in the plan, not required.
     },
   );
 
@@ -311,12 +295,19 @@ describe('edited crossings (#78) settle or say they did not', () => {
       const added = syncCrossings(addStick(BASKET, STICK_PRESETS.standard).scene);
       expect(added.crossings).toHaveLength(12);
       const scene = build(added);
-      const result = settleWithin(scene, CAP);
-      expect(['settled', 'did not settle']).toContain(result.outcome);
-      if (result.outcome === 'settled') {
-        expect(energy(scene)).toBeGreaterThan(TENSIONED); // measured 185 mJ, at 1.27 s
+      const outcome = settleWoven(scene);
+      if (outcome.settled) {
+        expect(energy(scene)).toBeGreaterThan(TENSIONED); // measured 185 mJ, at about 1.3 s
         expect(holdSpeed(scene, 5)).toBeLessThan(DEFAULT_REST_SPEED);
       }
     },
   );
+
+  it('a flipped weave that cannot come to rest in time is reported unsettled, not left running', () => {
+    // A rest speed nothing reaches, and the shortest time limit a weave allows.
+    const scene = build(flipCrossing(BASKET, 'stick-2', 'stick-5'));
+    const outcome = settleWoven(scene, { maxSeconds: 1, equilibrium: { restSpeed: 1e-12 } });
+    expect(outcome.settled).toBe(false);
+    expect(outcome.seconds).toBeCloseTo(1, 1);
+  });
 });

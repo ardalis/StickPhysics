@@ -12,7 +12,12 @@ import {
   probeRenderer,
   type QualityTier,
 } from './render-quality';
-import { StickMeshDeformer, buildStickMeshTemplate, type PoseLike } from './stick-curve';
+import {
+  SEGMENT_POSE_STRIDE,
+  StickMeshDeformer,
+  buildStickMeshTemplate,
+  type PoseLike,
+} from './stick-curve';
 import { TensionColorizer, type Rgb } from './tension-colors';
 
 /**
@@ -33,6 +38,15 @@ export interface PoseSource {
 
 /** Anything that reports its segments' sim-space poses (a `SegmentedStick` fits). */
 export interface StickPoseSource {
+  /** Number of segments; fixed for the life of the view. */
+  readonly segmentCount: number;
+  /**
+   * Writes every segment's pose into `out` ({@link SEGMENT_POSE_STRIDE} numbers each: position,
+   * then rotation x, y, z, w) and returns the segment count. Called every frame, so it must not
+   * allocate (#36).
+   */
+  readSegmentPoses(out: Float64Array): number;
+  /** The same poses as objects, for occasional reads (the poke tool's pointer events). */
   segmentPoses(): readonly PoseLike[];
 }
 
@@ -312,6 +326,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   const views: { source: PoseSource; mesh: THREE.Mesh }[] = [];
   const stickViews: {
     source: StickPoseSource;
+    /** The source's poses, read into the same buffer every frame (#36). */
+    poses: Float64Array;
     deformer: StickMeshDeformer;
     colorizer: TensionColorizer;
     geometry: THREE.BufferGeometry;
@@ -356,18 +372,24 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       mesh.position.set(simToRender(p.x), simToRender(p.y), simToRender(p.z));
       mesh.quaternion.set(q.x, q.y, q.z, q.w);
     }
-    // Deformed in place, straight into the attribute arrays, with no per-frame objects (#31).
-    for (const { source, deformer, colorizer, geometry, material, glowing } of stickViews) {
+    // Poses read into a reused buffer (#36) and the mesh deformed in place, straight into the
+    // attribute arrays (#31): no per-frame objects.
+    for (const view of stickViews) {
+      const { source, poses, deformer, colorizer, geometry, material, glowing } = view;
       const position = geometry.getAttribute('position') as THREE.BufferAttribute;
       const normal = geometry.getAttribute('normal') as THREE.BufferAttribute;
       const colors = geometry.getAttribute('color') as THREE.BufferAttribute;
-      const poses = source.segmentPoses();
-      deformer.setPoses(poses);
+      const count = source.readSegmentPoses(poses);
+      deformer.setPoseBuffer(poses, count);
       deformer.deform(simToRender(1), position.array as Float32Array, normal.array as Float32Array);
-      if (colorizer.colorize(poses, colors.array as Float32Array)) colors.needsUpdate = true;
+      if (colorizer.colorizeBuffer(poses, count, colors.array as Float32Array)) {
+        colors.needsUpdate = true;
+      }
       position.needsUpdate = true;
       normal.needsUpdate = true;
-      geometry.computeBoundingSphere();
+      // A conservative sphere from the ring centreline points, updated in place, instead of
+      // computeBoundingSphere() over every vertex (#36). Culling and picking read it.
+      deformer.boundingSphere(simToRender(1), geometry.boundingSphere!);
       material.emissiveIntensity = glowing ? SLIP_GLOW_INTENSITY : 0;
     }
     for (const { read, radius, group, arrow } of pressViews) {
@@ -656,6 +678,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       geometry.setAttribute('normal', normal);
       geometry.setAttribute('color', colors);
       geometry.setIndex(new THREE.BufferAttribute(template.indices, 1));
+      // Filled every frame by the deformer (`syncViews`); set here so three.js never computes it.
+      geometry.boundingSphere = new THREE.Sphere();
       // The vertex colours carry the stick colour (tension-mapped); the material stays white.
       const material = new THREE.MeshStandardMaterial({
         color: 0xffffff,
@@ -683,6 +707,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       );
       stickViews.push({
         source,
+        poses: new Float64Array(source.segmentCount * SEGMENT_POSE_STRIDE),
         deformer,
         colorizer,
         geometry,

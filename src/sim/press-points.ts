@@ -35,6 +35,7 @@ import {
   rotateVec3,
   scaleVec3,
   subVec3,
+  toUnitQuat,
   vec3,
   type Quat,
   type Vec3,
@@ -151,7 +152,7 @@ export class PressPoints {
   ) {
     this.placement = {
       position: placement.position,
-      rotation: placement.rotation ?? IDENTITY_QUAT,
+      rotation: toUnitQuat(placement.rotation ?? IDENTITY_QUAT, 'PressPoints'),
     };
     this.rotation = multiplyQuat(this.placement.rotation, CAPSULE_TO_WIDTH);
     this.startFrame = world.frameCount;
@@ -350,7 +351,10 @@ export class PressPoints {
       applyBodyDefaults(settings);
       settings.mFriction = PRESS_POINT_FRICTION;
       settings.mRestitution = 0;
-      return this.world.addBodyFromSettings(settings);
+      return this.world.addBodyFromSettings(
+        settings,
+        `press point ${spec.name} on stick ${this.stick.collisionGroup}`,
+      );
     });
     let guide: SimConstraint | undefined;
     try {

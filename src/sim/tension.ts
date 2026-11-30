@@ -27,7 +27,8 @@ export function bendAngle(a: Quat, b: Quat): number {
   const sign = rw < 0 ? -1 : 1;
   const tx = sign * rx;
   const tw = sign * rw;
-  const n = Math.hypot(tx, tw);
+  // Not Math.hypot: V8 allocates for its variadic call, and this runs every frame (#36).
+  const n = Math.sqrt(tx * tx + tw * tw);
   if (n < 1e-12) return Math.PI; // a half turn of swing; never in practice
   // swing = rel · twist⁻¹ with twist = (tx, 0, 0, tw)/n; only its z and w parts are needed.
   const qx = tx / n;

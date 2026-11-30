@@ -10,7 +10,8 @@ import { waitForSim } from './support/sim';
 // simulation through `window.__stickPhysics` (sim units: cm, rad), never canvas pixels. The
 // editing test pauses the simulation: rebuilding is enough, nothing needs to step.
 
-// Settle runs 1 s of sim time; two sticks run near real time on a fast core, CI may be slower.
+// Settle runs until the sticks rest (about 0.6 s of sim time here, #67); two sticks run near real
+// time on a fast core, CI may be slower.
 const SETTLE_TIMEOUT_MS = 45_000;
 
 const builder = (page: Page) => page.evaluate(() => window.__stickPhysics!.builder!);
@@ -112,12 +113,20 @@ test('Settle releases the sticks, then saves the settled state for Reset', async
   await page.getByRole('button', { name: 'Pause' }).click();
 
   await page.getByRole('button', { name: 'Settle' }).click();
-  // Settle plays a paused simulation.
+  // Settle plays a paused simulation, and shows how long it has been running.
   await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+  await expect(page.getByText(/^Settling… \d+\.\d s$/)).toBeVisible();
   await expect
     .poll(async () => (await builder(page)).phase, { timeout: SETTLE_TIMEOUT_MS })
     .toBe('settled');
-  await expect(page.getByRole('status').filter({ hasText: 'Settled.' })).toBeVisible();
+  await expect(
+    page.getByRole('status').filter({ hasText: /^Settled after \d+\.\d s\./ }),
+  ).toBeVisible();
+  await expect(page.getByText(/^Settling…/)).toBeHidden();
+  // It ended at rest, after the minimum and well before the 20 s cap.
+  const seconds = (await builder(page)).settleSeconds;
+  expect(seconds).toBeGreaterThanOrEqual(0.5);
+  expect(seconds).toBeLessThan(10);
   const savedTime = await page.evaluate(() => window.__stickPhysics!.sim!.savedTime);
   expect(savedTime).toBeGreaterThan(0);
   // Stick 2 fell onto stick 1: its centre is one thickness (0.2 cm) above stick 1's.

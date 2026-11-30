@@ -44,8 +44,9 @@ dropped "Edit in builder"). No schema change is needed: version 3 already stores
   crossing flips it (the top view stays `aria-hidden`, the list is the accessible route). In a
   woven scene the Lift and Tilt fields are read-only (with a hint) and Add bend point is
   unavailable; the top view draws woven sticks at full length (tilt ignored).
-- **Settle is unchanged.** A flipped basket weave may not come to rest; the headless test
-  classifies the outcome within a time cap and never hangs.
+- **Settle is unchanged here.** #67 (merged while this was in progress) ends Settle at
+  equilibrium or reports it `unsettled` after `MAX_SETTLE_SECONDS`; the #78 tests use that
+  outcome, so a flipped weave either settles and holds or is reported unsettled.
 
 ## Phase 1: Crossing model (Vitest first)
 
@@ -85,9 +86,9 @@ dropped "Edit in builder"). No schema change is needed: version 3 already stores
 
 ## Phase 6: Verification
 
-- [ ] Merge `origin/main`
-- [ ] `npm run verify`
-- [ ] `npm run test:e2e`
+- [x] Merge `origin/main`
+- [x] `npm run verify`
+- [x] `npm run test:e2e`
 
 ## Measurements
 

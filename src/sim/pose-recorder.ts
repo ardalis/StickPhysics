@@ -461,7 +461,8 @@ function lerpPose(
   const az = data[a + 5]!;
   const aw = data[a + 6]!;
   // q and −q are the same rotation: blend towards whichever is nearer.
-  const sign = ax * data[b + 3]! + ay * data[b + 4]! + az * data[b + 5]! + aw * data[b + 6]! < 0 ? -1 : 1;
+  const sign =
+    ax * data[b + 3]! + ay * data[b + 4]! + az * data[b + 5]! + aw * data[b + 6]! < 0 ? -1 : 1;
   const x = ax + (sign * data[b + 3]! - ax) * t;
   const y = ay + (sign * data[b + 4]! - ay) * t;
   const z = az + (sign * data[b + 5]! - az) * t;

@@ -278,11 +278,7 @@ describe('memory budget (#29)', () => {
       expect(plan.seconds).toBeCloseTo(10, 9);
       expect(recorder.byteLength).toBe(plan.bytes);
       expect(plan.bytes).toBe(2401 * (floats * 4 + 8));
-      console.info(
-        `Woven bomb replay: ${sticks.length} sticks, ${segments} segments, ` +
-          `${pressCount} press points → ${floats * 4 + 8} B/sample, ` +
-          `${(plan.bytes / 2 ** 20).toFixed(2)} MiB for ${plan.seconds} s at 240 Hz`,
-      );
+      // Measured: 6 sticks, 54 segments, no press points → 1520 B/sample, 3.48 MiB for 10 s.
       expect(plan.bytes).toBeLessThan(16 * 2 ** 20);
       recorder.dispose();
     } finally {

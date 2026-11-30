@@ -96,7 +96,6 @@ export function bindReplayControls(options: ReplayControlsOptions): ReplayContro
     }
   };
 
-
   toggle.addEventListener('click', () =>
     run((s) => {
       if (s.active) {

@@ -243,7 +243,10 @@ export class ReplaySession {
    * Where the replay draws segment `segment` of stick `index` now, sim cm; undefined while live.
    * Allocates: for tests and occasional reads only.
    */
-  replayedPosition(index: number, segment: number): { x: number; y: number; z: number } | undefined {
+  replayedPosition(
+    index: number,
+    segment: number,
+  ): { x: number; y: number; z: number } | undefined {
     if (!this.replaying) return undefined;
     const out = new Float64Array(this.recorder.segmentCount(index) * SEGMENT_POSE_STRIDE);
     const n = this.recorder.readStick(index, this.cursor, out);

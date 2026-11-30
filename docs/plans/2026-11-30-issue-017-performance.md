@@ -125,8 +125,8 @@ difference in Node.
 
 ### 3. Docs and issue
 
-- [ ] Update the issue's target with measured numbers (comment + body task list)
-- [ ] PR description: Web Worker and N = 7 deferral reasoning, observations
+- [x] Update the issue's target with measured numbers (comment + body task list)
+- [x] PR description: Web Worker and N = 7 deferral reasoning, observations
 
 ### 4. Independent review
 
@@ -148,9 +148,11 @@ difference in Node.
 
 ### 5. Verification
 
-- [ ] `npm run verify`
-- [ ] `npm run test:e2e`
-- [ ] Merge `origin/main`, push, open PR with `Closes #17`
+- [x] `npm run verify` (after merging `origin/main`). Two earlier full runs failed on
+      `explosion.test.ts` trial tests timing out at Vitest's 5 s default under machine load;
+      they pass alone and are untouched here. Filed as #103.
+- [x] `npm run test:e2e` (45 passed)
+- [x] Merge `origin/main`, push, open PR with `Closes #17`
 
 ## Automated tests
 

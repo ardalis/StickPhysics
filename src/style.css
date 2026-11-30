@@ -453,11 +453,11 @@ body,
 }
 
 /* The settings panel grows with the builder; keep it clear of the simulation controls below
-   (#115). src/ui/panel-layout.ts keeps the simulation panel's measured height in
-   --sim-panel-height; the rest is the 1rem margins above and below, the 0.5rem gap between the
-   panels and this panel's own 0.75rem padding (max-height is the content height). The fallback
-   is an estimate for before the first measurement. (Phones: the panel drawer scrolls instead;
-   mobile.css.) */
+   (#115). src/ui/panel-layout.ts sets --sim-panel-height on this panel to the simulation
+   panel's measured height; the rest is the 1rem margins above and below, the 0.5rem gap between
+   the panels and this panel's own 0.75rem padding (max-height is the content height). The
+   fallback is an estimate for before the first measurement. (Phones: the panel drawer scrolls
+   instead; mobile.css.) */
 .settings-panel {
   max-height: calc(100% - 1rem - 1rem - 0.5rem - 1.5rem - var(--sim-panel-height, 19rem));
   overflow-y: auto;

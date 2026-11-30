@@ -3,17 +3,26 @@
  * controls (bottom left) share the left edge of the view. The simulation panel's height changes
  * with the window width (its buttons wrap) and with replay mode, so the settings panel cannot
  * reserve a fixed amount of room for it. This keeps the measured height in the
- * `--sim-panel-height` custom property on `#app`, which style.css subtracts from the settings
- * panel's max-height. Phones (#111) show one panel at a time in a drawer, and mobile.css ignores
- * the property.
+ * `--sim-panel-height` custom property on the settings panel, whose max-height (style.css)
+ * subtracts it. Phones (#111) show one panel at a time in a drawer, and mobile.css ignores the
+ * property.
  */
-export function bindPanelLayout(
-  app: HTMLElement = document.getElementById('app') as HTMLElement,
-  simPanel: HTMLElement = document.getElementById('sim-panel') as HTMLElement,
-): void {
-  if (typeof ResizeObserver === 'undefined') return; // style.css falls back to an estimate
-  const update = () =>
-    app.style.setProperty('--sim-panel-height', `${simPanel.getBoundingClientRect().height}px`);
-  new ResizeObserver(update).observe(simPanel, { box: 'border-box' });
-  update();
+export function bindPanelLayout(): void {
+  const settingsPanel = requireElement('#settings-panel', HTMLElement);
+  const simPanel = requireElement('#sim-panel', HTMLElement);
+  // Without ResizeObserver, style.css falls back to an estimate. Its first notification arrives
+  // once the panel is laid out, so there is no need to measure here as well.
+  if (typeof ResizeObserver === 'undefined') return;
+  new ResizeObserver(() => {
+    const height = simPanel.getBoundingClientRect().height;
+    settingsPanel.style.setProperty('--sim-panel-height', `${height}px`);
+  }).observe(simPanel);
+}
+
+function requireElement<T extends Element>(selector: string, type: new () => T): T {
+  const element = document.querySelector(selector);
+  if (!(element instanceof type)) {
+    throw new Error(`StickPhysics: ${selector} not found`);
+  }
+  return element;
 }

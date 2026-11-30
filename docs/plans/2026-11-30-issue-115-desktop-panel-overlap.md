@@ -13,10 +13,11 @@ Surface, Gravity). The height also changes when the replay controls show or butt
 
 Measure the sim panel instead of guessing. A small layout binder (`src/ui/panel-layout.ts`)
 watches `#sim-panel` with a `ResizeObserver` and writes its border-box height to the
-`--sim-panel-height` custom property on `#app`. The settings panel's max-height becomes
+`--sim-panel-height` custom property on the settings panel. The settings panel's max-height becomes
 `100% − top gap − bottom gap − gap between the panels − its own padding − --sim-panel-height`,
 so the two always keep a 0.5rem gap and the settings panel scrolls internally when short.
-The fallback for the property stays the old 17.5rem estimate (before the observer's first call).
+The fallback for the property is a 19rem estimate (the panel is 18.75rem without replay), used
+only before the observer's first call or without `ResizeObserver`.
 
 Rejected: moving the sim panel into a shared flex column with the settings panel — it changes the
 DOM order (tab and screen-reader order: settings → stick → sim) or requires restructuring
@@ -31,7 +32,7 @@ is ignored there.
 ### 1. Implement
 
 - [x] Baseline screenshots at 1280×720, 1366×768, 1024×600, 1920×1080
-- [x] `src/ui/panel-layout.ts`: ResizeObserver → `--sim-panel-height` on `#app`; wired in `main.ts`
+- [x] `src/ui/panel-layout.ts`: ResizeObserver → `--sim-panel-height` on the settings panel; wired in `main.ts`
 - [x] `style.css`: settings panel max-height from the variable
 
 ### 2. Tests
@@ -47,9 +48,17 @@ is ignored there.
 
 ### 4. Independent review
 
-- [ ] Separate agent reviews the diff (correctness, regressions incl. phones, a11y, perf)
-- [ ] Address significant findings
+- [x] Separate agent reviews the diff (correctness, regressions incl. phones, a11y, perf)
+- [x] Address findings. No significant ones. Fixed: the e2e test now asserts the settings panel
+      really overflows and checks its true last control (Copy share link); a misleading timeout
+      was replaced by `test.setTimeout`; `requireElement` instead of casts; the property is set on
+      the settings panel, not `#app`; no redundant synchronous measurement. Deferred to a new
+      issue: on very short desktop windows (under ~364 px tall, e.g. docked devtools or high
+      zoom) the sim panel alone fills the height and still covers the settings panel, as it did
+      before (below ~304 px) — the sim panel needs its own max-height/scroll, which is a
+      separate design decision.
 
 ### 5. Verification
 
-- [ ] `npm run verify` and `npm run test:e2e` pass; CI green
+- [x] `npm run verify` passes; `npm run test:e2e` 89/89 on the first full run (incl. mobile projects). Two later full runs, with other worktrees running e2e at the same time, failed 3–4 woven-bomb `explosion.spec` tests on the 90 s arm timeout; they pass when rerun on their own. CPU starvation, tracked in #138.
+- [ ] CI green

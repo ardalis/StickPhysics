@@ -146,6 +146,9 @@ export class SimHost {
   private ack = 0;
   private dirty = false;
   private failed = false;
+  /** Test only (`testFail`): the next tick throws; the next load fails. */
+  private failNextTick = false;
+  private failNextLoad = false;
   private pendingInfo: SceneInfo | undefined;
   private events: SceneEvent[] = [];
   private replies: QueryReply[] = [];
@@ -207,6 +210,10 @@ export class SimHost {
     const h = this.hosted;
     if (!h || this.failed) return;
     try {
+      if (this.failNextTick) {
+        this.failNextTick = false;
+        throw new Error('StickPhysics test failure: a step failed (forced by the test hook)');
+      }
       if (this.preparing(h)) {
         this.settleHidden(h);
         this.resetPace();
@@ -321,6 +328,12 @@ export class SimHost {
       if (this.hosted && !this.hosted.hidden) this.hosted.recorder.enabled = command.on;
       return;
     }
+    if (command.type === 'testFail') {
+      // `worker` is thrown by the worker entry, outside the host (see `physics.worker.ts`).
+      if (command.mode === 'step') this.failNextTick = true;
+      if (command.mode === 'load') this.failNextLoad = true;
+      return;
+    }
     if (command.type === 'friction') {
       const before = this.effectiveFriction();
       this.friction = { global: command.global, overrides: command.overrides };
@@ -409,6 +422,10 @@ export class SimHost {
     const old = this.hosted;
     let next: HostedScene;
     try {
+      if (this.failNextLoad) {
+        this.failNextLoad = false;
+        throw new Error('StickPhysics test failure: the scene could not be built (forced)');
+      }
       demo = new DemoScene(options);
       const d = demo;
       controller = new SimController(d.world, {

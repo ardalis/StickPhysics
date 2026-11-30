@@ -18,6 +18,8 @@ export interface ControlsHandle {
   enablePhysics(): void;
   /** Shows a physics failure in the status line and disables the physics settings. */
   showError(message: string): void;
+  /** Shows a message in the status line, leaving the settings as they are. */
+  showNotice(message: string): void;
   readonly surface: SurfaceId;
   readonly gravitySI: number;
   /**
@@ -80,6 +82,10 @@ export function bindControls(callbacks: ControlsCallbacks): ControlsHandle {
     showError(message) {
       surfaceSelect.disabled = true;
       gravityInput.disabled = true;
+      status.hidden = false;
+      status.textContent = message;
+    },
+    showNotice(message) {
       status.hidden = false;
       status.textContent = message;
     },

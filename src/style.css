@@ -999,3 +999,49 @@ body,
 .scene-hint:empty {
   display: none;
 }
+
+/*
+ * Recovery (#126): over the middle of the view when the simulation stopped after an error, above
+ * the panels and the phone drawer (z-index 10–11), with the error colour as its edge.
+ */
+.recovery {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 20;
+  box-sizing: border-box;
+  width: min(22rem, calc(100% - 2rem));
+  padding: 1rem 1.25rem;
+  border-left: 4px solid #c62828;
+  border-radius: 0.5rem;
+  background: Canvas;
+  color: CanvasText;
+  box-shadow: 0 2px 12px rgb(0 0 0 / 25%);
+  font-size: 0.875rem;
+  transform: translate(-50%, -50%);
+}
+
+.recovery[hidden] {
+  display: none;
+}
+
+.recovery h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+}
+
+.recovery p {
+  margin: 0 0 0.5rem;
+}
+
+.recovery button {
+  min-height: 44px;
+  padding: 0 1rem;
+  font: inherit;
+  font-weight: 600;
+}
+
+.recovery button[aria-disabled='true'] {
+  cursor: progress;
+  opacity: 0.7;
+}

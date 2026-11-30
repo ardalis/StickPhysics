@@ -215,6 +215,18 @@ export interface StickPhysicsTestHook {
   triggers?: TriggersTestHook;
   /** Replay mode (#29; always present). */
   replay?: ReplayTestHook;
+  /** Test-only controls (always present). */
+  debug?: DebugTestHook;
+}
+
+/** Test-only controls (#126). */
+export interface DebugTestHook {
+  /**
+   * Makes the physics fail as a real error would: `step` on the next tick (a non-finite body),
+   * `worker` by throwing in the worker itself, `load` by refusing the next scene load. Logs
+   * errors to the console, as real ones do.
+   */
+  failPhysics(mode: 'step' | 'worker' | 'load'): void;
 }
 
 declare global {

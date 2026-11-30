@@ -125,6 +125,12 @@ export interface BuilderHandle {
    * keeps running): takes the edit back and says why, as a refused edit does.
    */
   rebuildFailed(error: string): void;
+  /**
+   * The simulation stopped while the last edit's scene was still settling (#126): takes that edit
+   * back and says why, without rebuilding (the restarted simulation builds what is left).
+   * Returns whether there was an edit to take back.
+   */
+  takeBackEdit(error: string): boolean;
   /** Call once per frame after stepping: advances Settle. */
   update(): void;
   disable(): void;
@@ -218,17 +224,22 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     return false;
   };
 
-  /** The description `revert` takes back could not be built: show the one before it again. */
-  const notBuilt = (revert: () => void, error: string) => {
+  /** Takes back the description `revert` restores, and says why. */
+  const takeBack = (revert: () => void, error: string) => {
     lastRevert = undefined;
     revert();
     if (!history.present.sticks.some((s) => s.id === selectedId)) {
       selectedId = history.present.sticks.at(-1)?.id;
     }
+    status = `Not applied: ${readable(error)}`;
+  };
+
+  /** The description `revert` takes back could not be built: show the one before it again. */
+  const notBuilt = (revert: () => void, error: string) => {
+    takeBack(revert, error);
     // The running world may be from part-way through a run of field edits: build the restored
     // description again (best effort; it was built before).
     options.rebuild();
-    status = `Not applied: ${readable(error)}`;
     render();
   };
 
@@ -706,6 +717,16 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     rebuildFailed(error) {
       const revert = lastRevert;
       if (revert) run(() => notBuilt(revert, error));
+    },
+    takeBackEdit(error) {
+      const revert = lastRevert;
+      if (!revert) return false;
+      fieldRun = undefined;
+      gizmoDrag = undefined;
+      rebuildPending = false;
+      takeBack(revert, error);
+      render();
+      return true;
     },
     load(description) {
       fieldRun = undefined;

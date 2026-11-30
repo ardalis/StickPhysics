@@ -65,6 +65,8 @@ export interface TriggerPanelHandle {
   readonly pokeToolOn: boolean;
   /** The set impulse as a share of the slider's range, 0–1 (the rod's follow-through, #125). */
   readonly pokeStrength: number;
+  /** "Slow motion on explosion" (a restarted physics worker is told it again, #126). */
+  readonly autoSlowMotion: boolean;
   disable(): void;
   readonly hook: TriggersTestHook;
 }
@@ -366,6 +368,9 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
     },
     get pokeToolOn() {
       return pokeToggle.checked;
+    },
+    get autoSlowMotion() {
+      return slowToggle.checked;
     },
     get pokeStrength() {
       const min = Number(pokeInput.min);

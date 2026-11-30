@@ -107,7 +107,7 @@ export class SimClient {
   private readonly sceneListeners = new Set<Listener<RemoteScene>>();
   private readonly statusListeners = new Set<Listener<EngineStatus>>();
   private readonly loadFailListeners = new Set<(message: string, loadId: number) => void>();
-  private readonly errorListeners = new Set<Listener<string>>();
+  private readonly errorListeners = new Set<(message: string, sceneId?: number) => void>();
   private overlayOn = false;
   private recordingOn = true;
   private visible = true;
@@ -176,8 +176,11 @@ export class SimClient {
     return () => this.loadFailListeners.delete(listener);
   }
 
-  /** The simulation stopped after an error in the worker. */
-  onError(listener: Listener<string>): () => void {
+  /**
+   * The simulation stopped after an error in the worker, while scene `sceneId` ran (undefined: no
+   * scene, or an error on this side).
+   */
+  onError(listener: (message: string, sceneId?: number) => void): () => void {
     this.errorListeners.add(listener);
     return () => this.errorListeners.delete(listener);
   }
@@ -348,7 +351,7 @@ export class SimClient {
   private dispatch(event: SceneEvent): void {
     if (event.type === 'error') {
       this.answerQueries();
-      for (const listener of this.errorListeners) listener(event.message);
+      for (const listener of this.errorListeners) listener(event.message, event.sceneId);
       return;
     }
     if (event.type === 'loadFailed') {

@@ -55,6 +55,16 @@ export const DEMO_STICK = Object.freeze({
  * The stick is held 10 cm above the ground. Lower, a released end hits the ground within a few
  * milliseconds and jams the stick against the remaining supports instead of flipping it.
  *
+ * The centre press is also a **guide** (#55, `PressPointSpec.guide`): a notched tip that keeps the
+ * stick's centre from sliding along or across it, or turning, until any press point is removed. A
+ * frictionless stick needs it. Turned by ψ across the rollers, the stick spans span/cos ψ between
+ * them, so at a fixed press depth it stores E₀·cos³ψ: turning releases energy, and without
+ * friction to resist it the stick twists off within 0.2 s. (The segmented stick is also mildly
+ * unstable along its length: its stored energy falls 4% for a 6 mm offset, where a continuous
+ * beam is neutral.) In the symmetric held bend the guided point neither slides nor turns, so the
+ * guide does no work and changes nothing for a stick with friction; once any press point is
+ * removed it lets go, so every release is as free as before.
+ *
  * Other sticks (#24) get the same layout scaled to them by {@link threePointBendFor}, with the
  * press depth capped for long, thin ones (#50).
  */
@@ -64,7 +74,7 @@ export const THREE_POINT_BEND = Object.freeze({
   pressPoints: Object.freeze([
     { name: 'Left support', x: -5, side: 'below', depth: 0 },
     { name: 'Right support', x: 5, side: 'below', depth: 0 },
-    { name: 'Centre press', x: 0, side: 'above', depth: 0.5 },
+    { name: 'Centre press', x: 0, side: 'above', depth: 0.5, guide: true },
   ] as const satisfies readonly PressPointSpec[]),
 });
 

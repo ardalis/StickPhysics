@@ -12,9 +12,15 @@
  * The force each one exerts is **estimated from the stick's own bending moments**
  * ({@link estimatePressForces}), so no contact listener is needed.
  *
- * Removing a press point **parks** its body far below the ground rather than deleting it, so the
- * world keeps the same bodies and #11's saved snapshots stay usable. All JS-side state follows
- * the world: the ramp clock is the world's frame count, and {@link PressPoints.syncFromWorld}
+ * A press point can also be a **guide** ({@link PressPointSpec.guide}, #55): a notched tip that
+ * keeps the stick from sliding along or across it, or turning about it, while leaving the press
+ * direction, bending and roll free (a six-DOF constraint between the press body and the segment
+ * under it). A stick without friction needs one: see `THREE_POINT_BEND` in `demo-scene.ts`. The
+ * fixture lets go as soon as any press point is removed, so a released stick flies free.
+ *
+ * Removing a press point **parks** its body far below the ground rather than deleting it (and
+ * disables every guide), so the world keeps the same bodies and #11's saved snapshots stay usable.
+ * All JS-side state follows the world: the ramp clock is the world's frame count, and {@link PressPoints.syncFromWorld}
  * re-reads which press points are parked after a snapshot is restored.
  *
  * Headless; sim units (cm, kg, s). Forces are reported in newtons for the UI.
@@ -35,7 +41,13 @@ import {
 } from './math';
 import type { SegmentedStick, StickPlacement } from './stick-body';
 import { forceFromSim } from './units';
-import { OBJECT_LAYER_MOVING, applyBodyDefaults, type PhysicsWorld, type SimBody } from './world';
+import {
+  OBJECT_LAYER_MOVING,
+  applyBodyDefaults,
+  type PhysicsWorld,
+  type SimBody,
+  type SimConstraint,
+} from './world';
 
 /** Radius of a press point's rounded contact, cm (3 mm, the spike's rollers). */
 export const PRESS_POINT_RADIUS = 0.3;
@@ -73,6 +85,12 @@ export interface PressPointSpec {
   readonly depth: number;
   /** Ramp-in time, s. Default {@link DEFAULT_PRESS_RAMP_TIME}. */
   readonly rampTime?: number;
+  /**
+   * Also hold the stick where this press point touches it: no sliding along the stick (x) or
+   * across it (z), and no turning about the press direction (y), until any press point is
+   * removed (the bend is released). Default false.
+   */
+  readonly guide?: boolean;
 }
 
 /** A press point's state, plain data (sim units unless the name says otherwise). */
@@ -105,6 +123,8 @@ interface PressPoint {
   readonly rampTime: number;
   /** Force direction in the stick frame (±y). */
   readonly localDirection: Vec3;
+  /** Its guide constraint, if {@link PressPointSpec.guide}; enabled until any point is removed. */
+  readonly guide: SimConstraint | undefined;
   removed: boolean;
 }
 
@@ -144,6 +164,7 @@ export class PressPoints {
         this.points.push(this.createPoint(spec, i + 1));
       });
     } catch (error) {
+      // Removing a body removes its guide constraint first.
       for (const p of this.points) world.removeBody(p.body);
       throw error;
     }
@@ -204,6 +225,10 @@ export class PressPoints {
     if (!point || this.disposed) return false;
     const J = this.world.jolt;
     const id = point.body.jolt.GetID();
+    // Every guide lets go of the stick: the bend is being released. (Before the body is parked,
+    // or its own guide would drag the stick along; and a guide left on after a support is
+    // removed would hold the falling stick on a vertical line through the press.)
+    for (const p of this.points) p.guide?.jolt.SetEnabled(false);
     withTemps(J, (t) => {
       const parked = vec3(point.end.x, point.end.y - PARK_DROP, point.end.z);
       this.world.bodyInterface.SetPositionAndRotation(
@@ -236,6 +261,10 @@ export class PressPoints {
     for (const p of this.points) {
       p.removed = p.body.position().y < p.end.y - PARK_DROP / 2;
     }
+    // A snapshot already restores the guides' enabled state with the constraints; this keeps
+    // them consistent with the parked state regardless.
+    const released = this.points.some((p) => p.removed);
+    for (const p of this.points) p.guide?.jolt.SetEnabled(!released);
     this.changed();
   }
 
@@ -323,6 +352,13 @@ export class PressPoints {
       settings.mRestitution = 0;
       return this.world.addBodyFromSettings(settings);
     });
+    let guide: SimConstraint | undefined;
+    try {
+      guide = spec.guide ? this.createGuide(body, spec.x) : undefined;
+    } catch (error) {
+      this.world.removeBody(body);
+      throw error;
+    }
     return {
       spec,
       index,
@@ -331,8 +367,50 @@ export class PressPoints {
       end,
       rampTime: spec.rampTime ?? DEFAULT_PRESS_RAMP_TIME,
       localDirection: vec3(0, -sign, 0),
+      guide,
       removed: false,
     };
+  }
+
+  /**
+   * A six-DOF constraint between a press body and the segment under it, at the stick's axis at
+   * `x` (stick frame), with its axes along the stick frame's: translation along the stick (x) and
+   * across it (z) and rotation about the press direction (y) are fixed; the press direction,
+   * bending (about z) and roll (about x) are free. Pyramid swing limits, so the two swing axes
+   * are independent.
+   */
+  private createGuide(body: SimBody, x: number): SimConstraint {
+    const J = this.world.jolt;
+    const segment = this.segmentAt(x);
+    const toWorld = (v: Vec3) => rotateVec3(this.placement.rotation, v);
+    const constraint = withTemps(J, (t) => {
+      const s = t.keep(new J.SixDOFConstraintSettings());
+      s.mSpace = J.EConstraintSpace_WorldSpace;
+      const pin = t.rvec3(addVec3(this.placement.position, toWorld(vec3(x, 0, 0))));
+      s.mPosition1 = pin;
+      s.mPosition2 = pin;
+      s.mAxisX1 = t.vec3(toWorld(vec3(1, 0, 0)));
+      s.mAxisY1 = t.vec3(toWorld(vec3(0, 1, 0)));
+      s.mAxisX2 = t.vec3(toWorld(vec3(1, 0, 0)));
+      s.mAxisY2 = t.vec3(toWorld(vec3(0, 1, 0)));
+      s.mSwingType = J.ESwingType_Pyramid;
+      s.MakeFreeAxis(J.SixDOFConstraintSettings_EAxis_TranslationY);
+      s.MakeFreeAxis(J.SixDOFConstraintSettings_EAxis_RotationX);
+      s.MakeFreeAxis(J.SixDOFConstraintSettings_EAxis_RotationZ);
+      s.MakeFixedAxis(J.SixDOFConstraintSettings_EAxis_TranslationX);
+      s.MakeFixedAxis(J.SixDOFConstraintSettings_EAxis_TranslationZ);
+      s.MakeFixedAxis(J.SixDOFConstraintSettings_EAxis_RotationY);
+      return s.Create(body.jolt, segment.jolt);
+    });
+    return this.world.addConstraint(constraint, [body, segment]);
+  }
+
+  /** The segment of the (straight) stick that contains `x` (at a joint, the +x one), stick frame. */
+  private segmentAt(x: number): SimBody {
+    const { length, segmentLength } = this.stick.params;
+    const n = this.stick.segments.length;
+    const i = Math.min(n - 1, Math.max(0, Math.floor((x + length / 2) / segmentLength)));
+    return this.stick.segments[i]!;
   }
 
   /** Moves every press point along its ramp before each substep. */

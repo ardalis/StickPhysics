@@ -174,7 +174,13 @@ test('a drag aims the rod the way it will push, and the release pokes', async ({
   const target = await aimAt(page, 'row-2', 8);
   await page.mouse.move(target.screen.x, target.screen.y, { steps: 2 });
   await page.mouse.down();
-  await expect.poll(async () => (await rod(page)).phase).toBe('pressed');
+  // Pressed, and drawn (the tip is known once a frame has placed it).
+  await expect
+    .poll(async () => {
+      const r = await rod(page);
+      return r.phase === 'pressed' && !!r.tip;
+    })
+    .toBe(true);
   const pressedTip = (await rod(page)).tip!;
   // Drag to the right: the push points right, so the rod comes from the left.
   await page.mouse.move(target.screen.x + 80, target.screen.y, { steps: 4 });
@@ -226,4 +232,30 @@ test.describe('with reduced motion', () => {
     expect((await rod(page)).lastThrustMs).toBe(0);
     expect((await rod(page)).contacts).toBe(1);
   });
+});
+
+test('after a strike the page stops drawing again (render on demand)', async ({ page }) => {
+  test.setTimeout(ARM_TIMEOUT_MS + 2 * STRIKE_TIMEOUT_MS);
+  await frozenBombWithPokeTool(page);
+  // Paused, the poke only sets velocities: nothing steps, so only the rod moves on screen.
+  await page.getByRole('button', { name: 'Pause' }).click();
+  const target = await aimAt(page, 'row-2', 8);
+  await page.mouse.move(target.screen.x, target.screen.y, { steps: 2 });
+  await page.mouse.click(target.screen.x, target.screen.y);
+  await expect.poll(async () => (await rod(page)).lastPoke?.stick).toBe('row-2');
+  // The rod lands, pulls back and returns to aim where the mouse still is.
+  await expect
+    .poll(async () => (await rod(page)).phase, { timeout: STRIKE_TIMEOUT_MS })
+    .toBe('aiming');
+  const frames = () => page.evaluate(() => window.__stickPhysics!.render!.frames);
+  await expect
+    .poll(
+      async () => {
+        const before = await frames();
+        await page.waitForTimeout(400);
+        return (await frames()) - before;
+      },
+      { timeout: STRIKE_TIMEOUT_MS },
+    )
+    .toBe(0);
 });

@@ -160,7 +160,6 @@ export function createPokeRod(): PokeRodView {
   const axis = new THREE.Vector3();
   const tip = new THREE.Vector3();
   let placed = false;
-  let drawnSolid: boolean | undefined;
 
   return {
     object,
@@ -175,16 +174,13 @@ export function createPokeRod(): PokeRodView {
       rod.position.copy(tip);
       rod.quaternion.setFromUnitVectors(zAxis, axis);
       rod.visible = frame.opacity > 0;
+      // The materials stay transparent (switching would recompile their shaders, a hitch on the
+      // first press); solid, the rod writes depth, so its parts and the sticks sort properly.
       const solid = frame.opacity >= 0.999;
       for (const material of rodMaterials) {
         material.opacity = frame.opacity;
-        if (solid === drawnSolid) continue;
-        // Solid: drawn with the opaque objects and writing depth, so it sorts properly.
-        material.transparent = !solid;
         material.depthWrite = solid;
-        material.needsUpdate = true;
       }
-      drawnSolid = solid;
       for (const mesh of meshes) mesh.castShadow = solid;
       ring.visible = frame.ringOpacity > 0;
       ringMaterial.opacity = 0.9 * frame.ringOpacity;

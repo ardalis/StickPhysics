@@ -234,7 +234,13 @@ test('@mobile the poke rod shows on a press, aims along the drag, and pokes on r
   expect((await rod()).phase).toBe('hidden');
   const touch = await multiTouch(page);
   await touch('touchStart', [{ x: target.x, y: target.y, id: 1 }]);
-  await expect.poll(async () => (await rod()).phase).toBe('pressed');
+  // Pressed, and drawn (the tip is known once a frame has placed it).
+  await expect
+    .poll(async () => {
+      const r = await rod();
+      return r.phase === 'pressed' && !!r.tip;
+    })
+    .toBe(true);
   const pressedTip = (await rod()).tip!;
   await touch('touchMove', [{ x: target.x + 60, y: target.y, id: 1 }]);
   await expect

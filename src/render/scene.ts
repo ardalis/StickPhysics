@@ -550,8 +550,10 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     // A touch poke left OrbitControls tracking its finger (#116): keep that finger's capture, so
     // the controls see both fingers and pinch (dolly/pan) instead of rotating with the second.
     if (poke) {
+      const withRod = poke.rod;
       endPoke({ keepCapture: poke.touch });
-      strike.cancel(performance.now()); // a pinch, not a poke: the rod goes without striking
+      // A pinch, not a poke: the rod goes without striking.
+      if (withRod) cancelPointerStrike();
     }
     gizmo.endDrag();
   };
@@ -654,9 +656,21 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   };
   // The rod (#125): what it aims at (a point on a drawn stick, in its nearest segment's frame, sim
   // cm, and the push direction), and the timeline that says where along that direction it is.
-  const strike = new PokeStrike({
-    reducedMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
-  });
+  const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const strike = new PokeStrike({ reducedMotion: motionQuery?.matches ?? false });
+  const onMotionPreference = (event: MediaQueryListEvent) => (strike.reducedMotion = event.matches);
+  motionQuery?.addEventListener?.('change', onMotionPreference);
+  /**
+   * The strike under way came from the "Poke selected stick" button, not a pointer: pointer events
+   * (a pinch, a lost capture) and the tool going off must not take its poke away.
+   */
+  let buttonStrike = false;
+  /** A pointer press or the tool going off: the rod goes; a button's strike still lands. */
+  const cancelPointerStrike = () => {
+    const now = performance.now();
+    if (buttonStrike && strike.busy) strike.hide(now);
+    else strike.cancel(now);
+  };
   const rod = createPokeRod();
   scene.add(rod.object);
   disposables.push(rod);
@@ -666,9 +680,16 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   /** The mouse's last position over the canvas with the tool on: the rod aims there again. */
   let hoverAt: ClientPoint | undefined;
   const rodContact = new THREE.Vector3();
+  /**
+   * Where the rod landed, render m. From contact on it stays there: following a stick the push
+   * sends flying would carry the rod along, or (paused) push it through the stick.
+   */
+  const rodLanded = new THREE.Vector3();
+  let landed = false;
   const aimRod = (view: StickView, renderPoint: THREE.Vector3, direction: THREE.Vector3) => {
     const sim = renderPoint.clone().multiplyScalar(lengthToSim(1));
     rodAim = { view, ...toSegmentFrame(view, sim), direction: direction.clone().normalize() };
+    landed = false;
     requestRender();
   };
   /** Where the aimed point is on the stick as drawn (interpolated, #30), render m. */
@@ -689,7 +710,10 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       rod.hide();
       return;
     }
-    rod.place(f, rodContactPoint(aim), aim.direction, camera);
+    const afterContact = f.phase === 'pushing' || f.phase === 'retracting';
+    if (afterContact && !landed) rodLanded.copy(rodContactPoint(aim));
+    landed = afterContact;
+    rod.place(f, afterContact ? rodLanded : rodContactPoint(aim), aim.direction, camera);
   };
   /** The mouse moved to `at`: aim the rod at the stick there, or let it go. */
   const hoverRod = (at: ClientPoint, hit: ReturnType<typeof stickUnder>) => {
@@ -813,10 +837,11 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     // No rod (it could not poke at the press, or one was still landing), or none can strike now:
     // poke on release, as before #125.
     if (!start.rod || !rodAim || !tool.canPoke() || !strike.release(now, tool.strength(), send)) {
-      if (start.rod) strike.cancel(now);
+      if (start.rod) cancelPointerStrike();
       send();
       return;
     }
+    buttonStrike = false;
     rodAim.direction.copy(direction);
     requestRender();
     // A mouse is still over the view: the rod comes back to it after the strike.
@@ -828,8 +853,9 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   /** Capture lost without a pointerup reaching us (e.g. the window lost focus): no poke. */
   const cancelPoke = () => {
     if (!poke) return;
+    const withRod = poke.rod;
     endPoke();
-    strike.cancel(performance.now());
+    if (withRod) cancelPointerStrike();
   };
   const onPokeCancel = () => cancelPoke();
   const onLostCapture = (event: PointerEvent) => {
@@ -1088,6 +1114,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       // The rod's stick is gone: so is the rod, and a strike on its way never pokes.
       strike.reset();
       rodAim = undefined;
+      landed = false;
       rod.hide();
       canvas.style.cursor = '';
       requestRender();
@@ -1097,22 +1124,28 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       if (!tool) {
         // A finger may stay down after the tool goes off: OrbitControls still tracks it (#116).
         endPoke({ keepCapture: poke?.touch ?? false });
-        strike.cancel(performance.now());
+        cancelPointerStrike();
         hoverAt = undefined;
         canvas.style.cursor = '';
       }
     },
     strike(source, point, direction, strength, onContact) {
       const view = stickViews.find((v) => v.source === source);
-      if (!view || strike.striking) return false;
+      // Not over a pointer's press (its release strikes), nor a strike still landing: the caller
+      // pokes at once then.
+      if (!view || poke || strike.striking) return false;
       const d = new THREE.Vector3(direction.x, direction.y, direction.z);
       if (!(d.lengthSq() > 0)) return false;
       const renderPoint = new THREE.Vector3(point.x, point.y, point.z).multiplyScalar(
         simToRender(1),
       );
       aimRod(view, renderPoint, d);
-      hoverAt = undefined; // not the mouse: the rod does not aim again after
-      return strike.release(performance.now(), strength, onContact);
+      const now = performance.now();
+      if (!strike.release(now, strength, onContact)) return false;
+      buttonStrike = true;
+      // The mouse is still over the view with the tool on: the rod goes back to it after.
+      if (hoverAt && pokeTool) strike.aim(now);
+      return true;
     },
     get pokeRod() {
       const tip = rod.tip;
@@ -1192,6 +1225,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       canvas.removeEventListener('pointermove', onPokeHover);
       canvas.removeEventListener('pointermove', onPokeDrag);
       canvas.removeEventListener('pointerleave', onPokeLeave);
+      motionQuery?.removeEventListener?.('change', onMotionPreference);
       gizmo.dispose();
       controls.dispose();
       for (const d of [...viewDisposables, ...disposables]) d.dispose();

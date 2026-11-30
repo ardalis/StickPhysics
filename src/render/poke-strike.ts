@@ -3,10 +3,13 @@
  * opaque it is, as the user aims, presses, releases and the rod strikes. Pure bookkeeping driven
  * by a clock (ms), no Three.js, so Vitest covers it; `render/poke-rod.ts` draws what it says.
  *
- * The strike is in sync with the real impulse: `onContact` (which sends the poke to the physics
- * worker) fires on the frame the tip reaches the stick, never earlier and exactly once. The
- * worker applies the poke within a tick of receiving it, so the stick cannot start moving before
- * the rod touches it.
+ * The strike is in step with the real impulse in this sense: `onContact` (which sends the poke to
+ * the physics worker) fires on the frame the tip reaches the stick, never earlier and exactly once,
+ * so the stick never moves before the rod touches it. The worker applies the poke on its next tick
+ * and the moved poses arrive a message later, so the stick starts moving a physics frame or two
+ * (tens of ms) after the contact. The tip therefore rests on the surface for
+ * {@link STRIKE_TIMING.contactHoldMs} before its follow-through, which eases in, so it does not
+ * sink into a stick that has not moved yet.
  *
  * Distances are render metres (the scene's units), measured from the stick's surface along the
  * push direction: positive is in front of the surface (not touching yet), negative is the
@@ -46,7 +49,9 @@ export const STRIKE_TIMING = {
   windUpMs: 120,
   /** Released: from wherever it was to contact. */
   thrustMs: 70,
-  /** Contact: the follow-through. */
+  /** Contact: resting on the surface while the poke reaches the worker and comes back. */
+  contactHoldMs: 40,
+  /** Then the follow-through. */
   pushMs: 90,
   /** Holding at the end of the follow-through. */
   holdMs: 70,
@@ -68,10 +73,14 @@ export const STRIKE_STANDOFF = {
 /** Rod opacity while aiming (translucent: a suggestion, not yet a press). */
 export const AIM_OPACITY = 0.55;
 
-/** Follow-through depth, m, for an impulse `strength` (0–1 of the slider's range), clamped. */
+/**
+ * Follow-through depth, m, for an impulse `strength` (0–1 of the slider's range), clamped. Shallow
+ * (a stick is 2 mm thick): a pushed stick moves away, a paused one stays, and the tip must not come
+ * out the other side.
+ */
 export function followThrough(strength: number): number {
   const s = Number.isFinite(strength) ? Math.min(1, Math.max(0, strength)) : 0;
-  return 0.002 + 0.006 * s;
+  return 0.0005 + 0.001 * s;
 }
 
 const easeOut = (t: number) => 1 - (1 - t) * (1 - t);
@@ -101,7 +110,8 @@ export class PokeStrike {
     opacity: 0,
     ringOpacity: 0,
   };
-  private readonly reduced: boolean;
+  /** `prefers-reduced-motion`; may change while the page is open. */
+  reducedMotion: boolean;
   /** Strikes started and contacts made, for the e2e hook. */
   strikes = 0;
   contacts = 0;
@@ -110,7 +120,7 @@ export class PokeStrike {
   private releasedAt = 0;
 
   constructor(options: PokeStrikeOptions = {}) {
-    this.reduced = options.reducedMotion ?? false;
+    this.reducedMotion = options.reducedMotion ?? false;
   }
 
   /** The current phase. */
@@ -166,7 +176,7 @@ export class PokeStrike {
     this.onContact = onContact;
     this.strikes++;
     this.releasedAt = now;
-    if (this.reduced) {
+    if (this.reducedMotion) {
       this.enterAt('pushing', now, 0, 1, 0);
       this.contact(now);
       return true;
@@ -218,6 +228,8 @@ export class PokeStrike {
    */
   update(now: number): boolean {
     const before = this.last;
+    // Idle and hidden: nothing to do (this runs every display frame).
+    if (this.phase === 'hidden' && before.phase === 'hidden') return false;
     while (this.advance(now)) {
       // Each call moves on one phase; a late frame may cross several (contact fires on the way).
     }
@@ -242,13 +254,13 @@ export class PokeStrike {
         this.contact(now);
         return true;
       case 'pushing': {
-        const length = this.reduced ? T.reducedHoldMs : T.pushMs + T.holdMs;
+        const length = this.reducedMotion ? T.reducedHoldMs : T.contactHoldMs + T.pushMs + T.holdMs;
         if (t < length) return false;
-        this.enterAt('retracting', this.t0 + length, this.reduced ? 0 : -this.depth, 1, 0);
+        this.enterAt('retracting', this.t0 + length, this.reducedMotion ? 0 : -this.depth, 1, 0);
         return true;
       }
       case 'retracting': {
-        const length = this.reduced ? T.fadeMs : T.retractMs;
+        const length = this.reducedMotion ? T.fadeMs : T.retractMs;
         if (t < length) return false;
         const end = this.t0 + length;
         if (this.resumeAim) {
@@ -271,7 +283,7 @@ export class PokeStrike {
   private compute(now: number): StrikeFrame {
     const T = STRIKE_TIMING;
     const t = Math.max(0, now - this.t0);
-    const ease = (ms: number) => (this.reduced ? 1 : easeOut(clamp01(t / ms)));
+    const ease = (ms: number) => (this.reducedMotion ? 1 : easeOut(clamp01(t / ms)));
     const phase = this.phase;
     switch (phase) {
       case 'hidden':
@@ -305,12 +317,14 @@ export class PokeStrike {
         };
       }
       case 'pushing': {
-        if (this.reduced) return { phase, standoff: 0, opacity: 1, ringOpacity: 0 };
-        const k = easeOut(clamp01(t / T.pushMs));
+        if (this.reducedMotion) return { phase, standoff: 0, opacity: 1, ringOpacity: 0 };
+        // On the surface first, then an eased push (slow start, slow end).
+        const u = clamp01((t - T.contactHoldMs) / T.pushMs);
+        const k = u * u * (3 - 2 * u);
         return { phase, standoff: -this.depth * k, opacity: 1, ringOpacity: 0 };
       }
       case 'retracting': {
-        if (this.reduced) {
+        if (this.reducedMotion) {
           return { phase, standoff: 0, opacity: 1 - clamp01(t / T.fadeMs), ringOpacity: 0 };
         }
         const k = clamp01(t / T.retractMs);
@@ -322,7 +336,7 @@ export class PokeStrike {
         };
       }
       case 'fading': {
-        const k = this.reduced ? 1 : clamp01(t / T.fadeMs);
+        const k = this.reducedMotion ? 1 : clamp01(t / T.fadeMs);
         return {
           phase,
           standoff: this.fromStandoff,
@@ -340,7 +354,12 @@ export class PokeStrike {
     if (!fire) return;
     this.contacts++;
     this.lastThrustMs = now - this.releasedAt;
-    fire();
+    try {
+      fire();
+    } catch (error) {
+      // From a display frame now, not a pointer handler: report it without losing the frame.
+      console.error('StickPhysics: the poke failed', error);
+    }
   }
 
   /** Enters `phase` at `now`, easing from where the current phase is at `now`. */

@@ -185,10 +185,48 @@ describe('PokeStrike', () => {
   });
 });
 
+describe('PokeStrike after contact', () => {
+  it('rests on the surface while the poke travels, then eases in', () => {
+    const strike = new PokeStrike();
+    strike.release(0, 1, () => {});
+    strike.update(T.thrustMs);
+    expect(strike.current).toBe('pushing');
+    strike.update(T.thrustMs + T.contactHoldMs - 1);
+    expect(strike.frame.standoff).toBe(-0);
+    // Just after the hold it has barely moved (an eased start, not the fastest part).
+    strike.update(T.thrustMs + T.contactHoldMs + 10);
+    expect(-strike.frame.standoff).toBeLessThan(0.1 * followThrough(1));
+    strike.update(T.thrustMs + T.contactHoldMs + T.pushMs);
+    expect(strike.frame.standoff).toBeCloseTo(-followThrough(1), 9);
+  });
+
+  it('reports a failing poke without throwing out of the frame', () => {
+    const strike = new PokeStrike();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    strike.release(0, 0, () => {
+      throw new Error('boom');
+    });
+    expect(() => strike.update(T.thrustMs)).not.toThrow();
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(strike.contacts).toBe(1);
+    error.mockRestore();
+  });
+
+  it('follows a change of the reduced motion preference', () => {
+    const strike = new PokeStrike();
+    strike.reducedMotion = true;
+    const onContact = vi.fn();
+    strike.release(0, 0, onContact);
+    expect(onContact).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('followThrough', () => {
   it('grows with the impulse and is clamped to the slider range', () => {
-    expect(followThrough(0)).toBeCloseTo(0.002, 9);
-    expect(followThrough(1)).toBeCloseTo(0.008, 9);
+    expect(followThrough(0)).toBeCloseTo(0.0005, 9);
+    expect(followThrough(1)).toBeCloseTo(0.0015, 9);
+    // Never through a 2 mm stick.
+    expect(followThrough(1)).toBeLessThan(0.002);
     expect(followThrough(0.5)).toBeGreaterThan(followThrough(0.25));
     expect(followThrough(-3)).toBe(followThrough(0));
     expect(followThrough(9)).toBe(followThrough(1));

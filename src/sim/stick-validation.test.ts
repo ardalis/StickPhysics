@@ -33,9 +33,16 @@ import { PhysicsWorld } from './world';
 // stiffness: a k off by 2× would miss by 50%.
 const BEAM_THEORY_TOLERANCE = 0.1;
 // After settling under a constant load, the leftover kinetic energy relative to the load's work
-// F·δ/2. Measured ≤ 1e-10 for every preset; 1e-8 still means "at rest" by eight orders of
-// magnitude. An unstable configuration fails this with a ratio far above 1.
+// F·δ/2. Measured ≤ 1e-10 in the bend and ≤ 2e-11 in the cantilever for every preset; 1e-8
+// still means "at rest" by eight orders of magnitude. An unstable configuration fails this with
+// a ratio far above 1. (The jumbo cantilever needed 1e-6 until #34: see
+// `JOLT_MIN_ROTATION_STEP` in world.ts.)
 const RESIDUAL_KE_RATIO = 1e-8;
+// The cantilever tip's y range during REST_WINDOW after settling, cm: 1 µm, as in the rest test
+// below. Measured ≤ 0.03 µm for every preset. Before #34 the jumbo tip kept a 5 µm limit cycle,
+// which fails this; a stick still settling or drifting fails it too.
+const CANTILEVER_REST_MOTION = 1e-4;
+const REST_WINDOW = 0.5; // s
 // Load ramp-in time and settle time (s), as in the spike.
 const LOAD_RAMP = 0.25;
 const SETTLE_TIME = 1.5;
@@ -53,24 +60,12 @@ interface LoadCase {
   readonly spanMm: number;
   readonly bendN: number;
   readonly tipN: number;
-  /**
-   * Residual-KE bound for the zero-gravity cantilever (see `RESIDUAL_KE_RATIO`). The jumbo stick
-   * keeps a tiny steady jitter there: up to about 1e-10 J (between 1e-8 and 2.6e-7 of the load's
-   * work depending on when it is sampled, 9e-8 at 1.5 s; tip ≈ 0.3 mm/s),
-   * the same for any load, ζ (0.05–1) or N (7–11), and also seen on a 150 mm standard-section
-   * stick. It grows with the substep rate (≈ 3× the tip speed at 7680 Hz, gone at 1920 Hz),
-   * which points at single-precision constraint correction on a long lever rather than an
-   * unstable mode. It is not seen with contacts (the bend and rest tests reach 1e-10). The bound
-   * keeps ≈ 4× margin over the measured peak and is still seven orders of magnitude below the
-   * load's work. Follow-up: #34.
-   */
-  readonly cantileverResidualKe: number;
 }
 
 const LOAD_CASES: Readonly<Record<StickPresetId, LoadCase>> = {
-  standard: { spanMm: 100, bendN: 10, tipN: 0.5, cantileverResidualKe: RESIDUAL_KE_RATIO },
-  jumbo: { spanMm: 130, bendN: 7.5, tipN: 0.35, cantileverResidualKe: 1e-6 },
-  mini: { spanMm: 55, bendN: 8, tipN: 0.4, cantileverResidualKe: RESIDUAL_KE_RATIO },
+  standard: { spanMm: 100, bendN: 10, tipN: 0.5 },
+  jumbo: { spanMm: 130, bendN: 7.5, tipN: 0.35 },
+  mini: { spanMm: 55, bendN: 8, tipN: 0.4 },
 };
 
 const PRESETS = (Object.keys(STICK_PRESETS) as StickPresetId[]).map((id) => ({
@@ -176,7 +171,19 @@ describe.each(PRESETS)('segmented stick: beam theory ($id stick)', (preset) => {
 
     expect(Math.abs(deflection - expected) / expected).toBeLessThan(BEAM_THEORY_TOLERANCE);
     const loadWork = energyToSim((tipN * expected) / 2);
-    expect(solverKineticEnergy(stick) / loadWork).toBeLessThan(preset.cantileverResidualKe);
+    expect(solverKineticEnergy(stick) / loadWork).toBeLessThan(RESIDUAL_KE_RATIO);
+
+    // At rest in position too, not only in solver velocity (#34).
+    let low = Infinity;
+    let high = -Infinity;
+    const frames = Math.round(REST_WINDOW / world.frameDt);
+    for (let i = 0; i < frames; i++) {
+      world.step();
+      const y = tip.position().y;
+      low = Math.min(low, y);
+      high = Math.max(high, y);
+    }
+    expect(high - low).toBeLessThan(CANTILEVER_REST_MOTION);
   });
 });
 

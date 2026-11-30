@@ -40,6 +40,16 @@ export const FRAME_DT = 1 / 240;
 /** Substeps per frame; each one is a separate `JoltInterface.Step(FRAME_DT / SUBSTEPS, 1)`. */
 export const SUBSTEPS = 16;
 
+/**
+ * Jolt skips a body's rotation step when |ω|·h ≤ 1e-6 rad (`Body::AddRotationStep`), while its
+ * linear velocity still integrates. At 3840 Hz that drops every spin under 3.84 mrad/s, which is
+ * how fast a resting stick's segments turn relative to each other: their joints then open a
+ * little every substep, the position solve closes them, and long sticks never come to rest
+ * (#34). {@link PhysicsWorld.step} applies the skipped rotation itself. (Jolt's position solve
+ * drops rotation corrections under 1e-6 rad the same way; that one is left alone.)
+ */
+export const JOLT_MIN_ROTATION_STEP = 1e-6;
+
 /** Object layer for static bodies (they never collide with each other). */
 export const OBJECT_LAYER_STATIC = 0;
 /** Object layer for dynamic and kinematic bodies. */
@@ -281,6 +291,8 @@ export class PhysicsWorld {
   private groupFilter: JoltGroupFilterTable | undefined;
   private nextGroupId = 1;
   private readonly substepListeners = new Set<SubstepListener>();
+  /** Reused by {@link integrateSkippedRotations}; destroyed in {@link dispose}. */
+  private readonly rotationTemp: InstanceType<JoltModule['Quat']>;
   private readonly snapshots = new Set<WorldSnapshot>();
   private frames = 0;
   private topology = 0;
@@ -302,6 +314,7 @@ export class PhysicsWorld {
     this.substepDt = frameDt / substeps;
 
     this.joltInterface = createJoltInterface(jolt);
+    this.rotationTemp = new jolt.Quat(0, 0, 0, 1);
     this.system = this.joltInterface.GetPhysicsSystem();
     this.bodyInterface = this.system.GetBodyInterface();
 
@@ -466,7 +479,8 @@ export class PhysicsWorld {
 
   /**
    * Advances the world by one fixed frame, as `substeps` separate Jolt steps of one collision
-   * step each. (`Step(dt, 64+)` stalls Jolt's job pool, ADR 001 §4.)
+   * step each. (`Step(dt, 64+)` stalls Jolt's job pool, ADR 001 §4.) After each one it applies
+   * the rotation Jolt skipped for slowly spinning bodies (see {@link JOLT_MIN_ROTATION_STEP}).
    */
   step(): void {
     this.assertAlive();
@@ -474,8 +488,59 @@ export class PhysicsWorld {
     for (let i = 0; i < this.substeps; i++) {
       for (const listener of this.substepListeners) listener(h);
       this.joltInterface.Step(h, 1);
+      this.integrateSkippedRotations(h);
     }
     this.frames++;
+  }
+
+  /**
+   * Rotates every dynamic body whose rotation step Jolt just skipped (|ω|·h ≤
+   * {@link JOLT_MIN_ROTATION_STEP}) by ω·h, as Jolt would have: q ← Δq(ω·h)·q. It runs after
+   * that substep's position solve rather than before it, which at under a µrad per substep makes
+   * no measurable difference (#34). Faster bodies are left alone, so Jolt's own integration is
+   * never doubled: the 1e-6 relative margin covers Jolt computing |ω·h| in float32 (≈ 3e-7
+   * relative). A body inside that margin is rotated by neither, for at most 1e-6 rad a substep.
+   *
+   * `SetRotation` turns a body about its origin, while Jolt turns it about its centre of mass.
+   * Every body here has a centred shape (boxes, capsules), so the two coincide; a body with an
+   * offset centre of mass would need `SetPositionAndRotation` instead. It also touches every
+   * resting body every substep, which matters if sleeping is ever enabled (#13).
+   */
+  private integrateSkippedRotations(h: number): void {
+    const limit = JOLT_MIN_ROTATION_STEP * (1 - 1e-6);
+    for (const body of this.bodies) {
+      const b = body.jolt;
+      if (!b.IsDynamic()) continue;
+      const w = b.GetAngularVelocity();
+      const wx = w.GetX();
+      const wy = w.GetY();
+      const wz = w.GetZ();
+      const speed = Math.hypot(wx, wy, wz);
+      const angle = speed * h;
+      if (angle === 0 || angle > limit) continue;
+      // Δq = (sin(angle/2)·ω/|ω|, cos(angle/2)), then q' = Δq·q, renormalized.
+      const s = Math.sin(angle / 2) / speed;
+      const dx = wx * s;
+      const dy = wy * s;
+      const dz = wz * s;
+      const dw = Math.cos(angle / 2);
+      const q = b.GetRotation();
+      const qx = q.GetX();
+      const qy = q.GetY();
+      const qz = q.GetZ();
+      const qw = q.GetW();
+      const nx = dw * qx + dx * qw + dy * qz - dz * qy;
+      const ny = dw * qy - dx * qz + dy * qw + dz * qx;
+      const nz = dw * qz + dx * qy - dy * qx + dz * qw;
+      const nw = dw * qw - dx * qx - dy * qy - dz * qz;
+      const n = Math.hypot(nx, ny, nz, nw);
+      this.rotationTemp.Set(nx / n, ny / n, nz / n, nw / n);
+      this.bodyInterface.SetRotation(
+        b.GetID(),
+        this.rotationTemp,
+        this.jolt.EActivation_DontActivate,
+      );
+    }
   }
 
   /**
@@ -565,6 +630,7 @@ export class PhysicsWorld {
     this.bodies.clear();
     this.substepListeners.clear();
     this.jolt.destroy(this.joltInterface);
+    this.jolt.destroy(this.rotationTemp);
     // Bodies released their references with the interface; this frees the filter.
     this.groupFilter?.Release();
     this.groupFilter = undefined;

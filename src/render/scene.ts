@@ -182,12 +182,14 @@ export interface SceneHandle {
    * Called once per display frame. Updates the camera controls (damping keeps moving the camera
    * for a while after the pointer is released), then, only if something visible changed, copies
    * the views' poses from the simulation and draws. `simStateKey` identifies the simulation state
-   * the views read (e.g. the simulated frame number): a key different from the last one draws.
+   * the views read (e.g. `SimController.poseVersion`, #58): a key different from the last one
+   * draws.
    *
    * Stick views draw between physics frames (#30): `frame` is the simulated frame number and
    * `alpha` the loop's fraction into the next frame (`SimController.interpolationAlpha`). A
-   * changed `alpha` draws. Leave `alpha` undefined while paused: the views then show exactly the
-   * latest frame, and nothing redraws. Returns whether this frame drew.
+   * changed `alpha` draws. Leave `alpha` undefined while paused, or while nothing moves
+   * (`SimController.posesMoving`): the views then show exactly the latest frame, and nothing
+   * redraws. Returns whether this frame drew.
    */
   render(simStateKey?: string, frame?: number, alpha?: number): boolean;
   /**

@@ -4,7 +4,8 @@ import { waitForSim } from './support/sim';
 
 // Render on demand (#44): the scene draws only when something visible changed. These tests count
 // drawn frames through `window.__stickPhysics.render.frames` (never canvas pixels): a paused page
-// stops drawing, and every change made while paused is still drawn, so nothing goes stale.
+// stops drawing, and every change made while paused is still drawn, so nothing goes stale. A
+// playing page stops drawing too once nothing moves visibly (#58).
 
 const frames = (page: Page) => page.evaluate(() => window.__stickPhysics!.render!.frames);
 
@@ -57,8 +58,9 @@ test.afterEach(() => {
 });
 
 test('a playing scene draws, a paused one goes idle, and the overlay says so', async ({ page }) => {
-  // The demo starts playing: every simulated frame draws.
+  // The demo starts playing; a falling stick draws every frame (at rest it would not, #58).
   const start = await frames(page);
+  await page.getByRole('button', { name: 'Reset simulation' }).click();
   await expect.poll(() => frames(page)).toBeGreaterThan(start + 5);
 
   await page.getByRole('checkbox', { name: 'Show debug overlay' }).check();
@@ -76,8 +78,12 @@ test('slow motion draws every display frame, between physics frames (#30)', asyn
   await expect
     .poll(() => page.evaluate(() => window.__stickPhysics!.sim!.timeScale))
     .toBeCloseTo(0.05, 9);
-  // Over 60 display frames, count draws and new physics frames. At 0.05× a 60 Hz display gets a
+  // Back to the stick in the air, so it is falling (a stick at rest draws nothing, #58).
+  await page.getByRole('button', { name: 'Reset simulation' }).click();
+  // Over 30 display frames, count draws and new physics frames. At 0.05× a 60 Hz display gets a
   // new physics frame only every 5 display frames; the interpolated pose changes on all of them.
+  // The stick falls for about 2.8 s of wall time at 0.05×: 30 frames end in the air even at
+  // 15 fps (a stick at rest would stop drawing, #58).
   const counts = await page.evaluate(
     () =>
       new Promise<{ display: number; drawn: number; simFrames: number }>((resolve) => {
@@ -86,7 +92,7 @@ test('slow motion draws every display frame, between physics frames (#30)', asyn
         const sim0 = hook.sim!.frameCount;
         let display = 0;
         const tick = () => {
-          if (++display < 60) {
+          if (++display < 30) {
             requestAnimationFrame(tick);
             return;
           }
@@ -108,10 +114,43 @@ test('slow motion draws every display frame, between physics frames (#30)', asyn
   await expectIdle(page);
 });
 
+test('a playing scene at rest goes idle, and a release draws again (#58)', async ({ page }) => {
+  // Waits for two scenes to settle; on CI's software WebGL the sim runs slower than real time.
+  test.slow();
+  const sim = () =>
+    page.evaluate(() => {
+      const s = window.__stickPhysics!.sim!;
+      return { playing: s.playing, frameCount: s.frameCount };
+    });
+  await page.getByRole('combobox', { name: 'Scene' }).selectOption({ label: 'Three-point bend' });
+  await expect(page.getByRole('heading', { name: 'Press points' })).toBeVisible();
+  // The press points ramp in and the bend settles; then the page stops drawing while it plays.
+  await expectIdle(page);
+  const before = await sim();
+  await page.waitForTimeout(IDLE_WINDOW_MS);
+  const after = await sim();
+  expect(after.playing).toBe(true);
+  expect(after.frameCount).toBeGreaterThan(before.frameCount);
+  expect(
+    await page.evaluate(() => window.__stickPhysics!.sim!.pressPoints.every((p) => p.touching)),
+  ).toBe(true);
+
+  // Releasing the bend sets the stick moving, and the moving stick draws on every frame. (Not
+  // waiting for it to come to rest again: on CI's software WebGL that takes far longer.)
+  const idleFrames = await frames(page);
+  await page.getByRole('button', { name: 'Remove Centre press' }).click();
+  await expect
+    .poll(() => frames(page), { message: 'the released stick should be drawn', timeout: 5_000 })
+    .toBeGreaterThan(idleFrames + 5);
+  expect((await sim()).playing).toBe(true);
+});
+
 test('changes made while paused are drawn', async ({ page }) => {
   // Ten changes, each waiting for the page to go idle again; see expectIdle.
   test.slow();
   await page.getByRole('button', { name: 'Pause' }).click();
+  // Back to the stick in the air: a Step that moves nothing visibly would not draw (#58).
+  await page.getByRole('button', { name: 'Reset simulation' }).click();
   await expectIdle(page);
 
   await expectDrawn(page, 'Step', () => page.getByRole('button', { name: 'Step' }).click());

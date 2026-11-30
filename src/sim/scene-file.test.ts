@@ -1,0 +1,240 @@
+import { describe, expect, it } from 'vitest';
+import {
+  EMPTY_SCENE,
+  MAX_SCENE_STICKS,
+  addStick,
+  restingPose,
+  updateStick,
+  type SceneDescription,
+} from './scene-description';
+import {
+  MAX_REPORTED_ERRORS,
+  MAX_SCENE_FILE_CHARS,
+  SCENE_FILE_FORMAT,
+  SCENE_FILE_VERSION,
+  parseSceneFile,
+  serializeSceneFile,
+  type SceneConfiguration,
+} from './scene-file';
+import { STICK_PRESETS, mergeStickDefinition } from './stick-definition';
+
+const standard = STICK_PRESETS.standard;
+const jumbo = STICK_PRESETS.jumbo;
+
+function builderScene(): SceneDescription {
+  let scene = addStick(EMPTY_SCENE, standard).scene;
+  scene = addStick(scene, jumbo, {
+    ...restingPose(jumbo, 10, -5, 0.5),
+    height: 3,
+    tilt: 0.2,
+  }).scene;
+  return updateStick(scene, 'stick-2', { held: false });
+}
+
+const configuration: SceneConfiguration = {
+  preset: 'builder',
+  stick: mergeStickDefinition({ lengthMm: 120, youngsModulusGPa: 10 }),
+  settings: { surface: 'carpet', gravitySI: 3.7 },
+  description: builderScene(),
+};
+
+/** The serialised configuration as a mutable object, for building bad documents. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- malformed documents, any shape
+function doc(): Record<string, any> {
+  return JSON.parse(serializeSceneFile(configuration));
+}
+
+function errorsFor(document: unknown): readonly string[] {
+  const result = parseSceneFile(JSON.stringify(document));
+  expect(result.ok).toBe(false);
+  return result.ok ? [] : result.errors;
+}
+
+describe('serializeSceneFile / parseSceneFile', () => {
+  it('round-trips a configuration exactly', () => {
+    const result = parseSceneFile(serializeSceneFile(configuration));
+    expect(result).toEqual({ ok: true, configuration });
+  });
+
+  it('round-trips every preset scene with each preset stick and an empty builder', () => {
+    for (const preset of ['drop', 'three-point-bend', 'builder'] as const) {
+      for (const stick of Object.values(STICK_PRESETS)) {
+        const c: SceneConfiguration = {
+          preset,
+          stick,
+          settings: { surface: 'table', gravitySI: 9.81 },
+          description: EMPTY_SCENE,
+        };
+        expect(parseSceneFile(serializeSceneFile(c))).toEqual({ ok: true, configuration: c });
+      }
+    }
+  });
+
+  it('writes the format marker, the schema version and readable JSON', () => {
+    const text = serializeSceneFile(configuration);
+    const parsed = JSON.parse(text);
+    expect(parsed.format).toBe(SCENE_FILE_FORMAT);
+    expect(parsed.version).toBe(SCENE_FILE_VERSION);
+    expect(parsed.settings).toEqual({ surface: 'carpet', gravity: 3.7 });
+    expect(text).toContain('\n  "preset": "builder"');
+  });
+
+  it('returns a frozen configuration', () => {
+    const result = parseSceneFile(serializeSceneFile(configuration));
+    if (!result.ok) throw new Error('expected a configuration');
+    const c = result.configuration;
+    expect(Object.isFrozen(c)).toBe(true);
+    expect(Object.isFrozen(c.stick)).toBe(true);
+    expect(Object.isFrozen(c.settings)).toBe(true);
+    expect(Object.isFrozen(c.description.sticks)).toBe(true);
+    expect(Object.isFrozen(c.description.sticks[0]!.pose)).toBe(true);
+  });
+
+  it('drops unknown keys and never keeps prototype keys from the input', () => {
+    const text = serializeSceneFile(configuration)
+      .replace('"preset"', '"__proto__": { "polluted": true }, "extra": 1, "preset"')
+      .replace('"held": true', '"held": true, "constructor": { "prototype": { "x": 1 } }');
+    const result = parseSceneFile(text);
+    expect(result).toEqual({ ok: true, configuration });
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    if (result.ok)
+      expect(Object.keys(result.configuration.description.sticks[0]!)).toEqual([
+        'id',
+        'definition',
+        'pose',
+        'held',
+      ]);
+  });
+});
+
+describe('parseSceneFile rejects bad input without throwing', () => {
+  it('rejects text that is not JSON, too large, or not a configuration', () => {
+    expect(parseSceneFile('{ nope')).toEqual({
+      ok: false,
+      errors: ['The configuration is not valid JSON.'],
+    });
+    const big = parseSceneFile(' '.repeat(MAX_SCENE_FILE_CHARS + 1));
+    expect(big.ok).toBe(false);
+    if (!big.ok) expect(big.errors[0]).toMatch(/too large/);
+    for (const other of ['null', '42', '[]', '"text"', '{}', '{"format":"other"}']) {
+      expect(parseSceneFile(other)).toEqual({
+        ok: false,
+        errors: ['This is not a StickPhysics configuration file.'],
+      });
+    }
+  });
+
+  it('rejects a missing, malformed or newer version', () => {
+    for (const version of [undefined, 0, 1.5, '1', -1]) {
+      expect(errorsFor({ ...doc(), version })).toEqual([
+        'The configuration has no valid version number.',
+      ]);
+    }
+    expect(errorsFor({ ...doc(), version: SCENE_FILE_VERSION + 1 })[0]).toMatch(
+      /newer version of StickPhysics/,
+    );
+  });
+
+  it('rejects an unknown scene preset, surface or out-of-range gravity', () => {
+    expect(errorsFor({ ...doc(), preset: 'moon' })).toEqual([
+      'Scene must be one of drop, three-point-bend, builder (got "moon").',
+    ]);
+    expect(errorsFor({ ...doc(), settings: { surface: 'ice', gravity: 9.81 } })).toEqual([
+      'Surface must be one of table, wood-floor, carpet (got "ice").',
+    ]);
+    for (const gravity of [-1, 101, '9.81', null]) {
+      expect(errorsFor({ ...doc(), settings: { surface: 'table', gravity } })[0]).toMatch(
+        /^Gravity must be between 0 and 100 m\/s²/,
+      );
+    }
+    expect(errorsFor({ ...doc(), settings: undefined })).toEqual(['Settings are missing.']);
+  });
+
+  it('applies the #41 limits to the Stick panel stick', () => {
+    const d = doc();
+    d.stick.lengthMm = 1000;
+    expect(errorsFor(d)).toEqual([
+      'Stick panel stick: lengthMm must be between 40 and 300 mm (got 1000).',
+    ]);
+    d.stick = { ...doc().stick, thicknessMm: 5, widthMm: 30, youngsModulusGPa: 30, lengthMm: 40 };
+    expect(errorsFor(d)[0]).toMatch(/^Stick panel stick: thicknessMm must be at most .* too stiff/);
+    d.stick = { ...doc().stick, densityKgPerM3: 'heavy' };
+    expect(errorsFor(d)).toEqual([
+      'Stick panel stick: densityKgPerM3 must be a number (got "heavy").',
+    ]);
+    d.stick = { ...doc().stick, name: 'x'.repeat(41) };
+    expect(errorsFor(d)[0]).toMatch(/name must be text of 1 to 40 characters/);
+  });
+
+  it('applies the #41 limits and the builder limits to every builder stick', () => {
+    const d = doc();
+    d.scene.sticks[1].definition.restitution = 1;
+    expect(errorsFor(d)).toEqual(['Stick 2: restitution must be between 0 and 0.9 (got 1).']);
+    const tooHigh = doc();
+    tooHigh.scene.sticks[0].pose.height = 500;
+    expect(errorsFor(tooHigh)).toEqual(['Stick 1: height must be at most 100 cm.']);
+    const duplicate = doc();
+    duplicate.scene.sticks[1].id = 'stick-1';
+    expect(errorsFor(duplicate)).toEqual(['Duplicate stick id Stick 1.']);
+    const badId = doc();
+    badId.scene.sticks[0].id = '<img>';
+    expect(errorsFor(badId)).toEqual(['Builder stick 1: id must look like stick-1 (got "<img>").']);
+    const badHeld = doc();
+    badHeld.scene.sticks[0].held = 'yes';
+    expect(errorsFor(badHeld)).toEqual(['Stick 1: held must be true or false.']);
+    const badPose = doc();
+    badPose.scene.sticks[0].pose = { ...badPose.scene.sticks[0].pose, yaw: null };
+    expect(errorsFor(badPose)).toEqual(['Stick 1: pose yaw must be a number (got null).']);
+  });
+
+  it('refuses more sticks than the builder holds before reading them', () => {
+    const d = doc();
+    d.scene.sticks = Array.from({ length: MAX_SCENE_STICKS + 1 }, () => 'not a stick');
+    expect(errorsFor(d)).toEqual([
+      `The builder scene may hold at most ${MAX_SCENE_STICKS} sticks (got ${MAX_SCENE_STICKS + 1}).`,
+    ]);
+    expect(errorsFor({ ...doc(), scene: { sticks: 'none' } })).toEqual([
+      'The builder scene is missing its list of sticks.',
+    ]);
+  });
+
+  it('reports every problem but lists at most a few', () => {
+    const d = doc();
+    d.preset = 'x';
+    d.settings = { surface: 'x', gravity: -1 };
+    d.stick.lengthMm = 1;
+    d.scene.sticks[0].held = 1;
+    d.scene.sticks[1].held = 1;
+    const errors = errorsFor(d);
+    expect(errors).toHaveLength(MAX_REPORTED_ERRORS + 1);
+    expect(errors.at(-1)).toBe('…and 1 more problems.');
+  });
+
+  it('never throws, whatever the input', () => {
+    // Every value of every field replaced by awkward values, one at a time.
+    const awkward = [null, true, 0, -0, 1e308, '', 'x', [], {}, [1, 2], { a: 1 }];
+    const paths: string[][] = [];
+    const walk = (value: unknown, path: string[]) => {
+      paths.push(path);
+      if (value && typeof value === 'object') {
+        for (const [k, v] of Object.entries(value)) walk(v, [...path, k]);
+      }
+    };
+    walk(doc(), []);
+    for (const path of paths) {
+      for (const replacement of awkward) {
+        const d = doc();
+        if (path.length === 0) {
+          expect(() => parseSceneFile(JSON.stringify(replacement))).not.toThrow();
+          continue;
+        }
+        let target = d;
+        for (const key of path.slice(0, -1)) target = target[key];
+        target[path.at(-1)!] = replacement;
+        const result = parseSceneFile(JSON.stringify(d));
+        expect(typeof result.ok).toBe('boolean');
+      }
+    }
+    expect(parseSceneFile(undefined as unknown as string).ok).toBe(false);
+  });
+});

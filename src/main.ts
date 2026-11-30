@@ -1,4 +1,5 @@
 import { FpsMeter } from './app/fps-meter';
+import { hasSharedScene } from './app/share-link';
 import { nowSeconds, startFrameDriver } from './app/frame-driver';
 import { loadPhysics, type SimModule } from './physics-loader';
 import {
@@ -11,6 +12,7 @@ import {
 import type {
   DemoScene,
   PressPointState,
+  SceneConfiguration,
   ScenePreset,
   SimController,
   StickDefinition,
@@ -20,6 +22,7 @@ import { createBuilder } from './ui/builder';
 import { GROUND_COLORS, bindControls } from './ui/controls';
 import { createDebugOverlay } from './ui/debug-overlay';
 import { bindSceneControls } from './ui/scene-controls';
+import { bindSceneFilePanel } from './ui/scene-file-panel';
 import { bindSimControls } from './ui/sim-controls';
 import { bindStickPanel } from './ui/stick-panel';
 
@@ -100,6 +103,15 @@ const sceneControls = bindSceneControls({
 const stickPanel = bindStickPanel({
   onApply: (definition) => loadScene(sceneControls.preset, definition),
 });
+const sceneFile = bindSceneFilePanel({
+  current: () => ({
+    preset: sceneControls.preset,
+    stick: stickPanel.applied,
+    settings: { surface: controls.surface, gravitySI: controls.gravitySI },
+    description: builder.description,
+  }),
+  apply: applyConfiguration,
+});
 const fps = new FpsMeter();
 if (view) {
   const v = view;
@@ -138,6 +150,9 @@ loadPhysics(hook)
     physics = module;
     loadScene(sceneControls.preset, stickPanel.applied);
     controls.enablePhysics();
+    // A share link (#16) replaces the default scene once it has been built.
+    void loadSharedScene();
+    addEventListener('hashchange', () => void loadSharedScene());
   })
   .catch((error: unknown) => failPhysics('the physics engine failed to start', error));
 
@@ -196,6 +211,7 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
   simControls.attach(controller);
   sceneControls.enable();
   stickPanel.enable();
+  sceneFile.enable();
   sceneControls.showPressPoints(demo.pressPoints?.list());
   const isBuilder = preset === 'builder';
   const stickViews = new Map<string, StickViewHandle>();
@@ -215,6 +231,40 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
   builder.setActive(isBuilder);
   builder.attach(isBuilder ? { scene: demo, controller, views: stickViews } : undefined);
   return undefined;
+}
+
+/**
+ * Loads a saved configuration (#16) completely or not at all: every panel shows it and the
+ * scene is rebuilt once; if that build fails, every panel goes back to what it showed.
+ */
+function applyConfiguration(c: SceneConfiguration): string | undefined {
+  const show = (shown: Omit<SceneConfiguration, 'description'>) => {
+    sceneControls.setPreset(shown.preset);
+    stickPanel.setApplied(shown.stick);
+    controls.setSettings(shown.settings.surface, shown.settings.gravitySI);
+    view?.setGroundColor(GROUND_COLORS[shown.settings.surface]);
+  };
+  const before = {
+    preset: sceneControls.preset,
+    stick: stickPanel.applied,
+    settings: { surface: controls.surface, gravitySI: controls.gravitySI },
+  };
+  const unload = builder.load(c.description, 'Loaded a saved scene.');
+  show(c);
+  const error = loadScene(c.preset, c.stick);
+  if (error === undefined) return undefined;
+  unload();
+  show(before);
+  loadScene(before.preset, before.stick);
+  return error;
+}
+
+/** Loads the scene in the URL hash, if any, then drops the hash: later edits are not it. */
+async function loadSharedScene(): Promise<void> {
+  const { hash } = location;
+  if (!hasSharedScene(hash)) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  await sceneFile.loadHash(hash);
 }
 
 function addPressPointViews(demo: DemoScene): void {
@@ -254,6 +304,7 @@ function failPhysics(what: string, error: unknown): void {
   sceneControls.disable();
   stickPanel.disable();
   builder.disable();
+  sceneFile.disable();
   hook.physics = 'error';
   controls.showError(`Sorry, ${what}. Reload the page to try again.`);
 }

@@ -83,6 +83,12 @@ export interface BuilderHandle {
   attach(attachment: BuilderAttachment | undefined): void;
   /** Selects a stick, e.g. one clicked in the 3D view. */
   select(id: string): void;
+  /**
+   * Makes `description` (already validated) the present, as one undo step, without rebuilding:
+   * a loaded configuration (#16) rebuilds once for everything it loads. Returns a function that
+   * takes the load back again, for when that rebuild fails.
+   */
+  load(description: SceneDescription, message: string): () => void;
   /** Call once per frame after stepping: advances Settle. */
   update(): void;
   disable(): void;
@@ -300,6 +306,19 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       render();
     },
     select: (id) => select(id),
+    load(description, message) {
+      const before = { selectedId, status };
+      rebuildPending = false;
+      history.push(description);
+      selectedId = description.sticks.at(-1)?.id;
+      status = message;
+      render();
+      return () => {
+        history.discard();
+        ({ selectedId, status } = before);
+        render();
+      };
+    },
     update() {
       if (rebuildPending && performance.now() / 1000 - lastRebuildAt >= FIELD_REBUILD_INTERVAL) {
         run(() => {

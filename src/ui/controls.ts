@@ -20,6 +20,11 @@ export interface ControlsHandle {
   showError(message: string): void;
   readonly surface: SurfaceId;
   readonly gravitySI: number;
+  /**
+   * Shows these settings without calling back (a loaded configuration, #16: the caller rebuilds
+   * the scene with them). The values must be valid.
+   */
+  setSettings(surface: SurfaceId, gravitySI: number): void;
 }
 
 export const GROUND_COLORS: Readonly<Record<SurfaceId, number>> = Object.freeze({
@@ -83,6 +88,14 @@ export function bindControls(callbacks: ControlsCallbacks): ControlsHandle {
     },
     get gravitySI() {
       return gravitySI;
+    },
+    setSettings(newSurface, newGravity) {
+      surface = newSurface;
+      gravitySI = newGravity;
+      surfaceSelect.value = newSurface;
+      gravityInput.value = String(newGravity);
+      gravityInput.setAttribute('aria-invalid', 'false');
+      gravityError.hidden = true;
     },
   };
 }

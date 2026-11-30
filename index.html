@@ -122,6 +122,32 @@
             Drag to rotate, right-drag to pan, scroll to zoom. With the view focused: arrow keys
             pan, Shift + arrow keys rotate, + and − zoom.
           </p>
+          <section class="scene-file" aria-labelledby="scene-file-heading">
+            <h2 id="scene-file-heading">Save and share</h2>
+            <div class="button-row">
+              <button id="scene-export" type="button" disabled>Export file</button>
+              <button id="scene-import" type="button" disabled>Import file</button>
+              <button id="scene-share" type="button" disabled>Copy share link</button>
+            </div>
+            <input
+              id="scene-import-file"
+              type="file"
+              accept=".json,application/json"
+              aria-label="Scene file to import"
+              tabindex="-1"
+              hidden
+            />
+            <label id="scene-share-row" class="share-row" hidden>
+              Share link
+              <input id="scene-share-url" type="text" readonly spellcheck="false" />
+            </label>
+            <p id="scene-file-status" class="hint" role="status"></p>
+            <div id="scene-file-error" class="error" role="alert" hidden></div>
+            <p class="hint">
+              Saves the scene, the stick, the builder's sticks and the surface and gravity, not the
+              motion: loading starts the scene again.
+            </p>
+          </section>
           <p id="status" class="hint" role="status">Loading physics engine…</p>
         </section>
         <section class="panel stick-panel" aria-labelledby="stick-panel-title">

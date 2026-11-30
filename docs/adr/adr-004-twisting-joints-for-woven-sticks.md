@@ -132,8 +132,10 @@ edge contacts is geometric, so no friction value or weave layout we found fixes 
 
 **Rejected for now because:** it changes the model behind every validated preset (ADR 001's
 release numbers, ADR 002's rule, #9's and #21's tests). Making it the default needs those
-re-measured: #62. (When this was written the play-damping flutter was not yet understood either;
-it is now, see the Amendment.)
+re-measured: #62. (Re-measured in [ADR 005](adr-005-hinges-stay-the-default-joint.md): still
+rejected, since twist joints twist a planar bend, change #70's off-centre mechanics and slow a
+stick's roll, for no gain to sticks that do not cross. When this was written the play-damping
+flutter was not yet understood either; it is now, see the Amendment.)
 
 ### Option 3: A `SwingTwistConstraint` per joint
 
@@ -197,8 +199,13 @@ impulses gives a utilization that is exact by construction and needs no listener
 
 - ~~The play-damping tip flutter~~: resolved, see the
   [Amendment](#amendment-hold-at-play-damping-61) ([#61](https://github.com/ardalis/StickPhysics/issues/61)).
-- Whether twisting joints should become the default for all sticks (Option 2):
-  [#62](https://github.com/ardalis/StickPhysics/issues/62).
+- ~~Whether twisting joints should become the default for all sticks (Option 2)~~: no, see
+  [ADR 005](adr-005-hinges-stay-the-default-joint.md)
+  ([#62](https://github.com/ardalis/StickPhysics/issues/62)).
+- ~~Stiff N = 3 sticks lose most of their release energy on twisting joints:
+  [#86](https://github.com/ardalis/StickPhysics/issues/86).~~ Resolved: sticks with fewer than 5
+  segments get hinges (`MIN_TWIST_SEGMENT_COUNT`, see
+  [ADR 005's amendment](adr-005-hinges-stay-the-default-joint.md#amendment-twisting-joints-need-five-segments-86)).
 
 ## Future Considerations
 

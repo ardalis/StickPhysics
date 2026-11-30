@@ -26,9 +26,21 @@
  * - Version 2 (#47): a builder stick's pose may have a `bend`, a list of `{ at, offset }` points
  *   (cm, written to 1 µm, `bend-profile.ts`); absent or `[]` is straight. Version 1 files load
  *   with straight sticks.
+ * - Version 3 (#14): the builder scene's `crossings`.
+ * - Version 4 (#35): `pressLayout`, the three-point bend's press points (`press-layout.ts`): `null`
+ *   for the default layout scaled to the stick, or a list of `{ name, x, side, depth }` (cm, to
+ *   0.1 µm), checked against the file's Stick panel stick. Version 3 files load with the default.
  */
 import { MAX_BEND_POINTS, type BendPoint } from './bend-profile';
 import { SURFACES, isSurfaceId, type SurfaceId } from './ground';
+import {
+  MAX_PRESS_NAME_LENGTH,
+  MAX_PRESS_POINTS,
+  pressLayoutErrors,
+  roundPressCm,
+  type PressLayout,
+  type PressLayoutPoint,
+} from './press-layout';
 import {
   MAX_SCENE_STICKS,
   SCENE_DESCRIPTION_VERSION,
@@ -46,9 +58,10 @@ import { stickSimulationErrors } from './stick-mapping';
 export const SCENE_FILE_FORMAT = 'stick-physics-scene';
 /**
  * The version this app writes, and the newest it reads. Version 2 (#47) adds a builder stick's
- * pre-bend; version 3 (#14) adds the builder scene's `crossings` (woven scenes).
+ * pre-bend; version 3 (#14) adds the builder scene's `crossings` (woven scenes); version 4 (#35)
+ * adds the three-point bend's `pressLayout`.
  */
-export const SCENE_FILE_VERSION = 3;
+export const SCENE_FILE_VERSION = 4;
 /**
  * Longest configuration text accepted, characters. A 40-stick scene, pretty-printed, is about
  * 20 000; the cap leaves room while keeping a hostile file or link from costing much to parse.
@@ -73,6 +86,8 @@ export interface SceneConfiguration {
   readonly settings: SceneSettings;
   /** The builder's sticks. */
   readonly description: SceneDescription;
+  /** The three-point bend's press points (#35); undefined for the default layout. */
+  readonly pressLayout?: PressLayout | undefined;
 }
 
 export type ParseResult =
@@ -130,6 +145,8 @@ const MIGRATIONS: Migrations = Object.freeze({
   /** 2 → 3 (#14): there were no woven scenes, so the builder scene crosses nothing. */
   2: (doc: Record<string, unknown>) =>
     isRecord(doc.scene) ? { ...doc, scene: { ...doc.scene, crossings: [] } } : doc,
+  /** 3 → 4 (#35): press points could not be placed, so the bend used the default layout. */
+  3: (doc: Record<string, unknown>) => ({ ...doc, pressLayout: null }),
 });
 
 export type Migrations = Readonly<
@@ -156,7 +173,7 @@ export function serializeSceneFile(
   configuration: SceneConfiguration,
   { compact = false }: { compact?: boolean } = {},
 ): string {
-  const { preset, stick, settings, description } = configuration;
+  const { preset, stick, settings, description, pressLayout } = configuration;
   return JSON.stringify(
     {
       format: SCENE_FILE_FORMAT,
@@ -182,6 +199,16 @@ export function serializeSceneFile(
         })),
         crossings: (description.crossings ?? []).map(({ a, b, over }) => ({ a, b, over })),
       },
+      pressLayout: pressLayout
+        ? pressLayout.map((p) => ({
+            name: p.name,
+            // On the layout's own 0.1 µm grid: coarser, a support at the edge of its reach
+            // could round past it and the file would not load.
+            x: roundPressCm(p.x),
+            side: p.side,
+            depth: roundPressCm(p.depth),
+          }))
+        : null,
     },
     null,
     compact ? undefined : 2,
@@ -239,12 +266,19 @@ function readDocument(doc: unknown, schema: SceneFileSchema): ParseResult {
   const settings = readSettings(current.settings, errors);
   const stick = readDefinition(current.stick, 'Stick panel stick', errors);
   const description = readDescription(current.scene, errors);
-  if (errors.length > 0 || !preset || !settings || !stick || !description) {
+  const pressLayout = readPressLayout(current.pressLayout, stick, errors);
+  if (errors.length > 0 || !preset || !settings || !stick || !description || !pressLayout) {
     return fail(errors.length > 0 ? errors : ['The configuration could not be read.']);
   }
   return {
     ok: true,
-    configuration: Object.freeze({ preset, stick, settings, description }),
+    configuration: Object.freeze({
+      preset,
+      stick,
+      settings,
+      description,
+      pressLayout: pressLayout === 'default' ? undefined : pressLayout,
+    }),
   };
 }
 
@@ -351,6 +385,54 @@ function readDescription(value: unknown, errors: string[]): SceneDescription | u
       ),
     }),
   });
+}
+
+/**
+ * The three-point bend's press points (#35): `'default'` for `null`, else fresh frozen points,
+ * at most {@link MAX_PRESS_POINTS} (checked before reading them), that can bend `stick` (the
+ * file's Stick panel stick; not checked when that stick is itself invalid).
+ */
+function readPressLayout(
+  value: unknown,
+  stick: StickDefinition | undefined,
+  errors: string[],
+): PressLayout | 'default' | undefined {
+  // Absent: a file from a build that wrote no layout (as for crossings).
+  if (value === null || value === undefined) return 'default';
+  if (!Array.isArray(value)) {
+    errors.push(`Press points must be a list or null (got ${describe(value)}).`);
+    return undefined;
+  }
+  const raw: unknown[] = value;
+  if (raw.length > MAX_PRESS_POINTS) {
+    errors.push(`A layout has at most ${MAX_PRESS_POINTS} press points (got ${raw.length}).`);
+    return undefined;
+  }
+  const before = errors.length;
+  const points: PressLayoutPoint[] = [];
+  raw.forEach((p, i) => {
+    const at = `Press point ${i + 1}`;
+    if (
+      !isRecord(p) ||
+      typeof p.name !== 'string' ||
+      p.name.trim() === '' ||
+      p.name.length > MAX_PRESS_NAME_LENGTH ||
+      (p.side !== 'above' && p.side !== 'below') ||
+      !isFiniteNumber(p.x) ||
+      !isFiniteNumber(p.depth)
+    ) {
+      errors.push(
+        `${at} must have a name (1 to ${MAX_PRESS_NAME_LENGTH} characters), a side (above or ` +
+          'below) and numbers x and depth.',
+      );
+      return;
+    }
+    points.push(Object.freeze({ name: p.name, x: p.x, side: p.side, depth: p.depth }));
+  });
+  if (errors.length > before || !stick) return undefined;
+  const problems = pressLayoutErrors(points, stick);
+  for (const problem of problems) errors.push(`Press points: ${problem}.`);
+  return problems.length > 0 ? undefined : Object.freeze(points);
 }
 
 /**

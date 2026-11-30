@@ -423,3 +423,71 @@ describe('SegmentedStick hold and damping (#12)', () => {
     expect(() => stick.setDampingRatio(0.5)).toThrow(/removed/);
   });
 });
+
+describe('many freely bending sticks in one world (#87)', () => {
+  // The issue's repro, unchanged: 30 sticks, none touching, each snapping towards a bent rest
+  // shape. Its axis (sin i, 1, cos i) has length √2, and quatFromAxisAngle used to pass that
+  // on as a non-unit quaternion. Three sticks then started at the 1e4 rad/s clamp, and one of
+  // them hit stick 19 and turned it NaN at frame 135.
+  function buildIssueScene(world: PhysicsWorld) {
+    return Array.from({ length: 30 }, (_, i) => {
+      const stick = createStick(world, DEFAULT_STICK, {
+        position: vec3(15 * (i % 10), 10, 15 * Math.floor(i / 10)),
+        rotation: quatFromAxisAngle(vec3(Math.sin(i), 1, Math.cos(i)), 0.1 * i),
+      });
+      stick.setRestAngles(stick.joints.map((_, k) => 0.05 + 0.01 * ((i + k) % 7)));
+      return stick;
+    });
+  }
+
+  // A stick snapping to these rest angles peaks at ≈ 28 rad/s alone (#87) and ≈ 23 rad/s in this
+  // scene; the broken build pinned three sticks at the 1e4 rad/s body clamp. 200 rad/s is far
+  // above any real snap here and far below the clamp.
+  const MAX_PLAUSIBLE_SPIN = 200; // rad/s
+
+  // Runs the issue's full 200 frames, past the frame-135 NaN it reported: the fixed build must
+  // survive the run that failed, not just its first frames (where the clamp already showed).
+  // 270 bodies × 3200 substeps: 5–11 s alone, longer under a parallel test run.
+  it('stays finite and plausible for 200 frames', { timeout: 60_000 }, () => {
+    const world = createWorld(zeroGravity);
+    const sticks = buildIssueScene(world);
+    let peakSpin = 0;
+    for (let frame = 1; frame <= 200; frame++) {
+      world.step(); // throws NonFiniteBodyStateError if any body goes NaN
+      for (const stick of sticks) {
+        for (const segment of stick.segments) {
+          const w = segment.angularVelocity();
+          peakSpin = Math.max(peakSpin, Math.hypot(w.x, w.y, w.z));
+        }
+      }
+    }
+    expect(peakSpin).toBeLessThan(MAX_PLAUSIBLE_SPIN);
+    for (const pose of sticks[19]!.segmentPoses()) {
+      expect(Number.isFinite(pose.position.x + pose.position.y + pose.position.z)).toBe(true);
+    }
+  });
+
+  it('starts every stick with its segments joined end to end', () => {
+    const world = createWorld(zeroGravity);
+    for (const stick of buildIssueScene(world)) {
+      const l = stick.params.segmentLength;
+      const poses = stick.segmentPoses();
+      for (let i = 0; i + 1 < poses.length; i++) {
+        const a = poses[i]!.position;
+        const b = poses[i + 1]!.position;
+        // Jolt stores float32 positions (≈ 1e-5 cm at x ≈ 135 cm); the non-unit rotation put
+        // neighbours up to |q|² ≈ 2× too far apart.
+        expect(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)).toBeCloseTo(l, 4);
+      }
+    }
+  });
+
+  it('createStick rejects a non-unit rotation instead of building a broken stick', () => {
+    const world = createWorld(zeroGravity);
+    const rotation = { x: 0, y: Math.SQRT1_2 * 1.2, z: 0, w: Math.SQRT1_2 * 1.2 };
+    expect(() => createStick(world, DEFAULT_STICK, { position: vec3(0, 0, 0), rotation })).toThrow(
+      /createStick: rotation must be a unit quaternion/,
+    );
+    expect(world.bodyCount).toBe(0);
+  });
+});

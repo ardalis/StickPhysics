@@ -3,6 +3,7 @@ import { hasSharedScene } from './app/share-link';
 import { nowSeconds, startFrameDriver } from './app/frame-driver';
 import { loadPhysics, type SimModule } from './physics-loader';
 import {
+  OVERLAP_STICK_COLOR,
   SELECTED_STICK_COLOR,
   STICK_COLOR,
   createScene,
@@ -24,6 +25,7 @@ import { GROUND_COLORS, bindControls } from './ui/controls';
 import { createDebugOverlay } from './ui/debug-overlay';
 import { bindSceneControls } from './ui/scene-controls';
 import { bindSceneFilePanel } from './ui/scene-file-panel';
+import { bindPressLayoutEditor } from './ui/press-layout-editor';
 import { bindSimControls } from './ui/sim-controls';
 import { bindStickPanel } from './ui/stick-panel';
 import { bindTriggerPanel } from './ui/trigger-panel';
@@ -94,7 +96,7 @@ const builder = createBuilder({
   playbackChanged: () => simControls.refresh(),
   onError: (error) => failPhysics('the simulation stopped after an error', error),
   definition: () => stickPanel.applied,
-  colors: { stick: STICK_COLOR, selected: SELECTED_STICK_COLOR },
+  colors: { stick: STICK_COLOR, selected: SELECTED_STICK_COLOR, overlap: OVERLAP_STICK_COLOR },
 });
 hook.builder = builder.hook;
 const triggers = bindTriggerPanel({
@@ -113,6 +115,10 @@ const sceneControls = bindSceneControls({
   onRemovePressPoint: (index) => removePressPoint(index),
   shortcutsEnabled: () => simControls.shortcutsEnabled,
 });
+const pressLayout = bindPressLayoutEditor({
+  // The running scene's preset: the select stays on a preset that failed to build.
+  rebuild: () => loadScene(scene?.preset ?? sceneControls.preset, stickPanel.applied),
+});
 const stickPanel = bindStickPanel({
   onApply: (definition) => loadScene(sceneControls.preset, definition),
 });
@@ -122,6 +128,7 @@ const sceneFile = bindSceneFilePanel({
     stick: stickPanel.applied,
     settings: { surface: controls.surface, gravitySI: controls.gravitySI },
     description: builder.description,
+    pressLayout: pressLayout.layout,
   }),
   apply: applyConfiguration,
 });
@@ -172,10 +179,16 @@ startFrameDriver((dt) => {
   }
   // Render on demand (#44): the views read the simulated frame and the press points, so a new
   // frame (play, Step, Settle) or press point change redraws. Everything else visible asks for
-  // its own redraw (see `SceneHandle`); a reset asks in `loadScene`.
+  // its own redraw (see `SceneHandle`); a reset asks in `loadScene`. While playing, stick views
+  // draw between frames by the loop's α (#30), which redraws every display frame; paused, α is
+  // undefined and an idle page stays idle.
+  const frame = scene?.world.frameCount;
   const drew =
-    view?.render(scene ? `${scene.world.frameCount}:${scene.pressPoints?.version ?? 0}` : '') ??
-    false;
+    view?.render(
+      scene ? `${frame}:${scene.pressPoints?.version ?? 0}` : '',
+      frame,
+      sim?.interpolationAlpha,
+    ) ?? false;
   fps.record(dt, drew);
 });
 
@@ -208,6 +221,7 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
       surface: controls.surface,
       gravitySI: controls.gravitySI,
       description: builder.description,
+      pressLayout: pressLayout.layoutFor(stick),
     });
     const d = demo;
     controller = new physics.SimController(d.world, {
@@ -228,8 +242,9 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
     // The woven bomb (#15) saves itself once armed, so Reset returns to the armed bomb.
     d.weave?.bind(controller);
     d.weave?.onFinish(() => simControls.refresh());
-    // A restore can return to the frame number already drawn, with different poses.
-    controller.onReset(() => view?.requestRender());
+    // A restore can return to the frame number already drawn, with different poses; and the
+    // views must jump to the restored poses, not glide there from the old ones (#30).
+    controller.onReset(() => view?.snapPoses());
   } catch (error) {
     controller?.dispose();
     demo?.dispose();
@@ -254,6 +269,7 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
   stickPanel.enable();
   sceneFile.enable();
   sceneControls.showPressPoints(demo.pressPoints?.list());
+  pressLayout.sceneBuilt(demo.stickDefinition);
   const isBuilder = preset === 'builder';
   const stickViews = new Map<string, StickViewHandle>();
   try {
@@ -294,11 +310,13 @@ function applyConfiguration(c: SceneConfiguration): string | undefined {
     settings: { surface: controls.surface, gravitySI: controls.gravitySI },
   };
   const unload = builder.load(c.description);
+  const unloadLayout = pressLayout.load(c.pressLayout);
   show(c);
   const error = loadScene(c.preset, c.stick);
   if (error === undefined) return undefined;
   // The scene that was running keeps running (`loadScene` only swaps a scene that built).
   unload();
+  unloadLayout();
   show(before);
   return error;
 }
@@ -350,6 +368,7 @@ function failPhysics(what: string, error: unknown): void {
   builder.disable();
   triggers.disable();
   sceneFile.disable();
+  pressLayout.disable();
   hook.physics = 'error';
   controls.showError(`Sorry, ${what}. Reload the page to try again.`);
 }
@@ -419,6 +438,8 @@ function simHook(demo: DemoScene, controller: SimController): SimTestHook {
         name: p.name,
         index: p.index,
         side: p.side,
+        x: p.x,
+        depth: p.depth,
         position: p.position,
         forceN: p.forceN,
         touching: p.touching,

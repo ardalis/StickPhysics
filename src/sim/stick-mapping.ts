@@ -80,11 +80,31 @@ export interface StickSimOptions {
   readonly dampingRatio?: number;
   /**
    * Let the joints twist about the stick's long axis on a torsion spring (k = GJ/ℓ), as well as
-   * bend (ADR 004). Off by default (ADR 001's hinges lock twist). Woven sticks need it: without
-   * twist, sloped planks meet edge to face where they cross and the weave rolls apart.
+   * bend (ADR 004). Off by default (ADR 001's hinges lock twist), and it stays off (ADR 005).
+   * Woven sticks need it: without twist, sloped planks meet edge to face where they cross and the
+   * weave rolls apart. It is on for `buildWeave` (unless told otherwise) and for the builder's
+   * bent sticks (`createStickOnProfile` via the scene description); every straight stick, press
+   * point scene and validated preset uses hinges. Twist joints also twist a planar bend by a few
+   * mrad and slow a stick's roll with × 10 long-axis inertia, so do not turn them on for sticks
+   * that do not cross other sticks.
+   *
+   * A stick with fewer than {@link MIN_TWIST_SEGMENT_COUNT} segments gets hinges even when this is
+   * true (#86); `StickSimParameters.torsion` says which joint was built.
    */
   readonly torsion?: boolean;
 }
+
+/**
+ * The fewest segments a stick needs to get twisting joints (#86, ADR 005). With fewer, as for
+ * the very short or stiff sticks {@link simTuningFor} gives three segments, `torsion: true` builds
+ * hinges instead. Such a stick's joints run near the joint-frequency ceiling (h·ω ≈ 2.5–4.4), so
+ * it springs free within a substep or two and its launch comes from one substep's contact
+ * impulses. Those depend on the segments' long-axis inertia (contact points across the width
+ * have a lever arm about the long axis), and the twisting joints' inertia (× 10 or more) made the
+ * contacts absorb most of the release: 0.07–0.14 of the stored energy against 0.18–0.51 on hinges
+ * (peak, in the same release as `stick-bounds.test.ts` but sampled every substep).
+ */
+export const MIN_TWIST_SEGMENT_COUNT = 5;
 
 /** Torsion (twist) joint constants, for {@link StickSimOptions.torsion} (ADR 004). */
 export const STICK_TORSION = Object.freeze({
@@ -143,7 +163,11 @@ export interface StickSimParameters {
   /** The ζ used for `jointDamping`. */
   readonly dampingRatio: number;
 
-  /** Whether the joints also twist (ADR 004). The twist values below are 0 when false. */
+  /**
+   * Whether the joints also twist (ADR 004): `StickSimOptions.torsion`, except that a stick with
+   * fewer than {@link MIN_TWIST_SEGMENT_COUNT} segments always gets hinges (#86). The twist values
+   * below are 0 when false.
+   */
   readonly torsion: boolean;
   /** Twist spring stiffness k_t = G·J/ℓ, sim angular stiffness. */
   readonly twistStiffness: number;
@@ -208,8 +232,8 @@ export function mapStickToSim(
   const damping = dampingRatio * 2 * Math.sqrt(stiffness * effectiveInertia); // N·m·s/rad
 
   // Twist (ADR 004): k_t = G·J/ℓ; the long-axis inertia gets the same × 10 floor as bending, or
-  // more if the joint frequency ceiling needs it.
-  const torsion = options.torsion === true;
+  // more if the joint frequency ceiling needs it. Not below MIN_TWIST_SEGMENT_COUNT (#86).
+  const torsion = options.torsion === true && segmentCount >= MIN_TWIST_SEGMENT_COUNT;
   const twistStiffness = torsion
     ? (STICK_TORSION.shearModulusRatio *
         si.youngsModulus *
@@ -303,6 +327,8 @@ export const MAX_JOINT_FREQUENCY = jointFrequency(
   mapStickToSim(STICK_PRESETS.standard, {
     segmentCount: STICK_SIM_TUNING.segmentCount,
     bendInertiaScale: STICK_SIM_TUNING.bendInertiaScale,
+    // The bend frequency does not depend on twist, and the twist branch reads this constant.
+    torsion: false,
   }),
 );
 
@@ -313,7 +339,9 @@ export const MAX_JOINT_FREQUENCY = jointFrequency(
  */
 export function bendInertiaScaleFor(def: StickDefinition, segmentCount: number): number {
   assertSegmentCount(segmentCount);
-  const unscaled = jointFrequency(mapStickToSim(def, { segmentCount, bendInertiaScale: 1 }));
+  const unscaled = jointFrequency(
+    mapStickToSim(def, { segmentCount, bendInertiaScale: 1, torsion: false }),
+  );
   return Math.max(STICK_SIM_TUNING.bendInertiaScale, (unscaled / MAX_JOINT_FREQUENCY) ** 2);
 }
 

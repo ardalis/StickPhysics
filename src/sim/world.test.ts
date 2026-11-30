@@ -10,6 +10,7 @@ import {
   DEFAULT_PHYSICS_SETTINGS,
   FRAME_DT,
   JOLT_MIN_ROTATION_STEP,
+  NonFiniteBodyStateError,
   PhysicsWorld,
   SUBSTEPS,
   type BoxSpec,
@@ -255,6 +256,63 @@ describe('addBox', () => {
       world.addBox({ ...base, motion: 'static', mass: 1 } as unknown as BoxSpec),
     ).toThrow(/mass/);
     expect(world.bodyCount).toBe(0);
+  });
+
+  it('rejects a non-unit rotation and stores a near-unit one normalized (#87)', () => {
+    const world = createWorld();
+    expect(() =>
+      world.addBox({ ...smallBox(0), mass: 0.0015, rotation: { x: 0, y: 0, z: 0, w: 1.2 } }),
+    ).toThrow(/addBox: rotation must be a unit quaternion/);
+    expect(world.bodyCount).toBe(0);
+
+    const s = 1 + 1e-6;
+    const body = world.addBox({
+      ...smallBox(0),
+      mass: 0.0015,
+      rotation: { x: 0, y: 0.6 * s, z: 0, w: 0.8 * s },
+    });
+    const q = body.rotation();
+    expect(Math.hypot(q.x, q.y, q.z, q.w)).toBeCloseTo(1, 6);
+  });
+});
+
+describe('non-finite body guard (#87)', () => {
+  it('step() throws naming the body whose state went non-finite, and the frame', () => {
+    const world = createWorld();
+    world.addBox({ ...smallBox(0), mass: 0.0015, label: 'healthy box' });
+    const bad = world.addBox({ ...smallBox(5), mass: 0.0015, label: 'poisoned box' });
+    world.step();
+    withTemps(world.jolt, (t) =>
+      world.bodyInterface.SetLinearVelocity(bad.jolt.GetID(), t.vec3(vec3(NaN, 0, 0))),
+    );
+
+    let error: unknown;
+    try {
+      world.step();
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(NonFiniteBodyStateError);
+    const e = error as NonFiniteBodyStateError;
+    expect(e.body).toBe(bad);
+    expect(e.frame).toBe(2);
+    expect(e.message).toMatch(/poisoned box \(Jolt body \d+\) has a non-finite .* after frame 2/);
+  });
+
+  it('names an unlabelled body by its Jolt body ID', () => {
+    const world = createWorld();
+    const bad = world.addBox({ ...smallBox(0), mass: 0.0015 });
+    withTemps(world.jolt, (t) =>
+      world.bodyInterface.SetAngularVelocity(bad.jolt.GetID(), t.vec3(vec3(0, Infinity, 0))),
+    );
+    const id = bad.jolt.GetID().GetIndexAndSequenceNumber();
+    expect(() => world.step()).toThrow(new RegExp(`^PhysicsWorld.step: Jolt body ${id} has`));
+  });
+
+  it('labels stick segments with their stick and index', () => {
+    const world = createWorld({ gravity: vec3(0, 0, 0) });
+    const stick = createStick(world, DEFAULT_STICK, { position: vec3(0, 0, 0) });
+    expect(stick.segments[3]!.label).toBe(`stick ${stick.collisionGroup} segment 3`);
   });
 });
 

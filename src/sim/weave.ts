@@ -18,7 +18,10 @@
  *
  * Sticks are built with twisting joints (`StickSimOptions.torsion`, ADR 004) unless the caller
  * says otherwise: with ADR 001's twist-locked hinges, sloped planks meet edge to face where they
- * cross and every weave we tried rolled apart (ADR 004 has the measurements).
+ * cross and every weave we tried rolled apart (ADR 004 has the measurements). Hinges stay the
+ * default for every other stick (ADR 005). A stick with fewer than `MIN_TWIST_SEGMENT_COUNT`
+ * segments (a very short or stiff custom stick) gets hinges here too, since on twisting joints it
+ * lost most of its stored energy when released (#86).
  *
  * Headless; sim units (cm, kg, s). #14's presets build on {@link BASKET_WEAVE}.
  */
@@ -28,10 +31,11 @@ import {
   multiplyQuat,
   quatFromAxisAngle,
   rotateVec3,
+  toUnitQuat,
   vec3,
   type Quat,
-  type Vec3,
 } from './math';
+import { crossesWithin, planCrossing } from './scene-crossings';
 import type { SceneDescription } from './scene-description';
 import {
   createStick,
@@ -251,11 +255,8 @@ export function planWeave(
   const crossings: WeaveCrossing[] = [];
   for (let a = 0; a < n; a++) {
     for (let b = a + 1; b < n; b++) {
-      const hit = intersect(design.sticks[a]!, design.sticks[b]!);
-      const within =
-        hit !== undefined &&
-        Math.abs(hit.s) < sizes[a]!.length / 2 &&
-        Math.abs(hit.u) < sizes[b]!.length / 2;
+      const hit = planCrossing(design.sticks[a]!, design.sticks[b]!);
+      const within = crossesWithin(hit, sizes[a]!.length, sizes[b]!.length);
       const spec = listed.get(pairKey(a, b));
       if (within && !spec) {
         throw new RangeError(
@@ -413,28 +414,6 @@ function createWeave(
     },
     elasticEnergy: () => sticks.reduce((sum, s) => sum + s.elasticEnergy(), 0),
   };
-}
-
-/** Unit vector of a heading on the ground plane (the stick's +x axis). */
-function headingDirection(heading: number): Vec3 {
-  return rotateVec3(headingRotation(heading), vec3(1, 0, 0));
-}
-
-/** Where two sticks' plan-view lines cross: distance along each from its centre. */
-function intersect(
-  a: WeaveStickSpec,
-  b: WeaveStickSpec,
-): { s: number; u: number; cos: number } | undefined {
-  const da = headingDirection(a.heading);
-  const db = headingDirection(b.heading);
-  // a.c + s·da = b.c + u·db  (x, z components)
-  const det = -da.x * db.z + da.z * db.x;
-  if (Math.abs(det) < 1e-9) return undefined;
-  const rx = b.center.x - a.center.x;
-  const rz = b.center.z - a.center.z;
-  const s = (-rx * db.z + rz * db.x) / det;
-  const u = (da.x * rz - da.z * rx) / det;
-  return { s, u, cos: da.x * db.x + da.z * db.z };
 }
 
 /**
@@ -629,7 +608,8 @@ export function createStickOnProfile(
 ): SegmentedStick {
   const stick = createStick(world, def, options);
   try {
-    const rotation = options.rotation ?? headingRotation(0);
+    // createStick checked this rotation; normalize it here too, for the poses placed below.
+    const rotation = toUnitQuat(options.rotation ?? headingRotation(0), 'createStickOnProfile');
     const local = posesOnProfile(
       stick,
       { name: '', center: { x: 0, z: 0 }, heading: 0 },

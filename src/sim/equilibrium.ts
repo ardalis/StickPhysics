@@ -155,7 +155,7 @@ export function peakPointSpeed(body: SimBody, radius: number): number {
 }
 
 /** Largest distance from the centre of mass to a corner of the body's local bounding box, cm. */
-function boundingRadius(body: SimBody): number {
+export function boundingRadius(body: SimBody): number {
   const shape = body.jolt.GetShape();
   const bounds = shape.GetLocalBounds();
   const com = readVec3(shape.GetCenterOfMass());

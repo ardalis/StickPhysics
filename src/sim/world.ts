@@ -60,6 +60,8 @@ export const OBJECT_LAYER_MOVING = 1;
 export interface PhysicsSettings {
   readonly numVelocitySteps: number;
   readonly numPositionSteps: number;
+  /** Fraction of the penetration each position step corrects (Jolt's `mBaumgarte`, default 0.2). */
+  readonly baumgarte: number;
   readonly penetrationSlop: number;
   readonly speculativeContactDistance: number;
   readonly linearCastThreshold: number;
@@ -72,6 +74,9 @@ export interface PhysicsSettings {
 export const DEFAULT_PHYSICS_SETTINGS: PhysicsSettings = Object.freeze({
   numVelocitySteps: 20, // Jolt default 10; 20 brings release energy to ~100% of stored
   numPositionSteps: 2,
+  // Jolt's default, set explicitly. A world with a weave uses 0.05 (`WEAVE_PHYSICS_SETTINGS`,
+  // `buildWeave`, #84); every other scene was validated at this value.
+  baumgarte: 0.2,
   penetrationSlop: 0.01, // 0.1 mm
   speculativeContactDistance: 0.1, // 1 mm
   linearCastThreshold: 0.1,
@@ -352,6 +357,7 @@ export class PhysicsWorld {
   readonly substepDt: number;
 
   private readonly joltInterface: JoltInterface;
+  private settings: PhysicsSettings;
   private readonly bodies = new Set<SimBody>();
   private readonly constraints = new Set<SimConstraint>();
   private groupFilter: JoltGroupFilterTable | undefined;
@@ -394,11 +400,32 @@ export class PhysicsWorld {
 
     this.setGravity(options.gravity ?? vec3(0, -GRAVITY_SIM, 0));
 
-    const s = { ...DEFAULT_PHYSICS_SETTINGS, ...options.physicsSettings };
+    this.settings = { ...DEFAULT_PHYSICS_SETTINGS, ...options.physicsSettings };
+    this.applyPhysicsSettings();
+  }
+
+  /** The Jolt settings this world runs with (ADR 001 §4, plus any overrides). */
+  get physicsSettings(): PhysicsSettings {
+    return this.settings;
+  }
+
+  /**
+   * Changes some of the world's Jolt settings from the next step on, e.g. a weave's
+   * (`buildWeave`, #84). Jolt snapshots do not hold them; a restore keeps the current ones.
+   */
+  setPhysicsSettings(overrides: Partial<PhysicsSettings>): void {
+    this.assertAlive();
+    this.settings = { ...this.settings, ...overrides };
+    this.applyPhysicsSettings();
+  }
+
+  private applyPhysicsSettings(): void {
+    const s = this.settings;
     // GetPhysicsSettings returns a view of Jolt's settings; SetPhysicsSettings copies it back.
     const ps = this.system.GetPhysicsSettings();
     ps.mNumVelocitySteps = s.numVelocitySteps;
     ps.mNumPositionSteps = s.numPositionSteps;
+    ps.mBaumgarte = s.baumgarte;
     ps.mPenetrationSlop = s.penetrationSlop;
     ps.mSpeculativeContactDistance = s.speculativeContactDistance;
     ps.mLinearCastThreshold = s.linearCastThreshold;

@@ -78,11 +78,12 @@ function freePort(): number {
 // logical CPUs) saturates the machine and the Jolt WASM compile starves: on 20 threads, engine
 // start took about 12 s at 10 workers but 1.5 s at 5 (#39). Since #44 the scene renders on demand:
 // it draws nothing while the engine loads (10-worker engine start: 2.0–2.3 s mean, was 10–11 s)
-// or while paused. But the demo scenes start playing and draw every simulated frame, so most of a
-// test still renders: the full suite took 26.6 s at 10 workers and 28.3 s at 5. That gain is too
-// small to give up the headroom for other work on the machine, so locally the cap stays at one
-// worker per 4 logical CPUs. CI keeps the default (2 on GitHub's 4-vCPU runners), which has
-// passed without retries. `--workers=N` overrides either.
+// or while paused. Since #58 a playing scene also stops drawing once nothing moves visibly, so
+// only the moments a stick falls, bends or flies cost rendering. Re-measured then (43 tests, 20
+// threads, other worktrees busy on the machine): 43 s at 5 workers against 66–108 s without #58,
+// and 40–60 s at 10 workers (without #58: 53–66 s, one failure). 10 workers gains nothing over 5,
+// so locally the cap stays at one worker per 4 logical CPUs. CI keeps the default (2 on GitHub's
+// 4-vCPU runners), which has passed without retries. `--workers=N` overrides either.
 const LOCAL_WORKERS = Math.max(1, Math.floor(availableParallelism() / 4));
 
 // E2E tests run against the production build (`vite preview`) so they exercise the same

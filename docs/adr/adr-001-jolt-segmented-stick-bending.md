@@ -120,7 +120,9 @@ energy without blowing up, at a cost a browser can afford?
 4. **Timestep: fixed 1/240 s frame with 16 substeps (3840 Hz)**, each substep a separate
    `JoltInterface.Step(1/3840, 1)` call. (`Step(dt, 64+)` stalls Jolt's job pool.) Large scenes
    may use N = 7 with 8 substeps (1920 Hz). **Jolt physics settings:**
-   `mNumVelocitySteps = 20` (default 10), `mNumPositionSteps = 2`,
+   `mNumVelocitySteps = 20` (default 10), `mNumPositionSteps = 2`, `mBaumgarte = 0.2` (Jolt's
+   default; 0.05 in a world with a weave, see the
+   [amendment](#amendment-softer-position-correction-in-woven-scenes-84)),
    `mPenetrationSlop = 0.01` cm, `mSpeculativeContactDistance = 0.1` cm,
    `mLinearCastThreshold = 0.1` cm, `mManifoldTolerance = 0.001` cm,
    `mMaxPenetrationDistance = 0.2` cm, `mMinVelocityForRestitution = 1` cm/s (Jolt's default
@@ -374,6 +376,98 @@ reused or `Jolt.destroy`ed, so `src/sim` should wrap it (see Consequences).
   or elastic-rod solver per stick, coupled to Jolt for contacts).
 - Re-run `spikes/physics-engines` when upgrading `jolt-physics`. If a future Rapier version
   fixes light-body contacts and stiff motors, the same scenarios show it in minutes.
+
+## Amendment: Softer Position Correction in Woven Scenes (#84)
+
+- **Date:** 2026-11-30
+
+**Problem.** Whether a woven bomb came to rest depended on the last bits of its layout
+([#84](https://github.com/ardalis/StickPhysics/issues/84)). The basket weave (ADR 004) under
+±0.05–0.1 mm spacing changes or 1e-9 relative jitter came to rest in 1.3–10.8 s, or never: 1–3 of
+the 20 layouts never did, on each ground slab size tried (2, 4, 10 and 20 m). The ground's size alone
+changed the outcome ([#83](https://github.com/ardalis/StickPhysics/issues/83)).
+
+**Cause.** In the runs that never came to rest, the whole weave rocked as one rigid body at about
+10 Hz on its middle row's two ground contacts. The column tips struck the ground at 5–8 cm/s each
+cycle, and the joints did not bend, so joint damping removed nothing. The weave's stored elastic
+energy crept _up_ under the settling damping ratio. To find the source, one setting at a time was
+changed on the same rocking state (snapshots 4–12 s into a failing run, each followed for 4 s):
+
+| Change on a rocking state                                                                                                    | Came to rest | Stored energy               |
+| ---------------------------------------------------------------------------------------------------------------------------- | ------------ | --------------------------- |
+| none (`mBaumgarte` 0.2, Jolt's default)                                                                                      | 0 of 5       | —                           |
+| restitution 0                                                                                                                | 0 of 4       | —                           |
+| `mBaumgarte` 0.1                                                                                                             | 2 of 4       | unchanged                   |
+| `mBaumgarte` 0.05                                                                                                            | 3 of 4       | unchanged                   |
+| `mBaumgarte` 0.02                                                                                                            | 4 of 4       | unchanged                   |
+| `mPenetrationSlop` 0.001 or 0.003 cm                                                                                         | 4 of 4       | +7–9% (another equilibrium) |
+| position steps 0 or 8; ζ 0.9; friction ×3 or ×0.3; 40 velocity steps; no warm start; no manifold reduction; body damping 5/s | 0            | —                           |
+
+What the measurements show is that lowering `mBaumgarte` stops the cycle, and the lower it is,
+the more often the cycle stops, without changing the equilibrium: the stored energy stays put.
+Neither restitution, friction nor damping had that effect. The suspected mechanism is Jolt's
+position correction at the crossings, each of which carries about 8 N. The correction moves the
+bodies without changing their velocities, so while the weave rocks it can do net work on it. That
+was not measured as an energy budget, and two results do not fit it simply:
+
+- With no position steps at all, the cycle went on. Penetration is then never corrected and builds
+  up, which may feed the rocking some other way.
+- A smaller penetration slop, which means more correction, also stopped it. It does so by moving
+  the weave to another equilibrium (+7–9% stored energy), so it changes the model and was not
+  used.
+
+`mBaumgarte` also sets how fast joint drift is corrected, not only contact penetration. Settling procedures were
+measured too, across the 20 layouts on all four ground sizes (80 runs, a 15 s cap, then 5 s at
+play damping). Body damping while loading hid the cycle rather than removing it: at 50–100/s,
+bombs that "armed" started flapping again at play damping, at up to 9 cm/s. Restitution 0 and
+doubled friction while loading did not help.
+
+**Decision.** A world with a weave runs at `mBaumgarte` 0.05: `WEAVE_PHYSICS_SETTINGS`
+(`src/sim/weave.ts`), which `buildWeave` sets on its world (`PhysicsWorld.setPhysicsSettings`).
+That covers the woven bomb (#15) and woven builder scenes, while loading and in play. Every other
+world keeps §4's settings, now with `mBaumgarte = 0.2` (Jolt's default) set explicitly. With 2
+position steps at 3840 Hz, a penetration still closes within ~3 ms. 0.02 also stopped the cycle,
+but it was too soft: after arming, the hold peaked at 0.29 cm/s, over the 0.05 cm/s rest speed.
+
+| Basket weave, 80 runs | Armed    | Arm time            | Peak speed in the 5 s hold |
+| --------------------- | -------- | ------------------- | -------------------------- |
+| `mBaumgarte` 0.2      | 73 of 80 | 1.3–10.8 s or never | ≤ 0.010 cm/s               |
+| **`mBaumgarte` 0.05** | 80 of 80 | 1.2–4.1 s           | ≤ 0.012 cm/s               |
+
+Two other scopes were measured and rejected:
+
+- **0.05 while loading only, back to 0.2 once armed.** On the 20 layouts on the 2 and 10 m
+  grounds (40 runs), every one armed, but in 23 the hold then exceeded the rest speed. The worst
+  rocked again at up to 14 cm/s. At 0.2, a weave at rest only stays at rest on some float paths.
+- **0.05 for every world.** Every test passed but one. The frictionless stick in
+  `user-press-layout.test.ts` (#35) is held only by a press guide (#55), and it slid sideways
+  across its supports for ~2 s of the hold (143–275 µm, against a 50 µm bound), with a slip and
+  catch. A guide constraint override of 8 position steps (Jolt applies the largest override to
+  the whole island) helped, but not reliably: 16 steps was worse than 8. That scene is on a knife
+  edge itself: at 0.2, one of five ±0.1–0.2 mm press positions already failed its KE bound. The
+  other measured quantities barely moved at 0.05, measured on `stick-validation.test.ts`'s
+  scenarios (standard / jumbo / mini):
+
+  | Quantity                            | 0.2                    | 0.05                   |
+  | ----------------------------------- | ---------------------- | ---------------------- |
+  | Three-point bend error              | −2.02 / −2.47 / −3.77% | −2.03 / −2.48 / −3.75% |
+  | Largest joint gap in a held 5% bend | 0.04 / 0.04 / 0.15 µm  | 0.20 / 0.16 / 0.81 µm  |
+  | Release, peak KE ÷ stored           | 57.5 / 53.9 / 43.1%    | 58.8 / 54.0 / 44.0%    |
+
+**Consequences.** Arming is bounded: 2.7–3.7 s on the app's 10 m ground for every layout, up from
+1.9 s for the unperturbed one. It still varies (1.2–4.1 s over all the runs above), but it always
+ends. The woven bomb's explosions run at 0.05 too. Their cascades' peak KE fell from 22–28% of the
+stored energy to 15–26%, and every bound in `explosion.test.ts` holds. Each cascade starts from a
+different armed state, so the spread is the explosion's own, not a measure of accuracy. At 0.05 a
+held single-stick bend's joint gap was about 5× larger (≤ 0.81 µm, table above); a weave's own
+joint drift was not measured separately. The world's settings now depend
+on its contents: a scene that put a weave next to other sticks would run them all at 0.05. Every
+`DemoScene` builds its own world, so a weave's setting never reaches another scene.
+`weave.test.ts`'s 3 s settle cap is now 5 s (measured 3.3 s). This ADR's spike tables were
+measured at 0.2 and still describe every world without a weave.
+`woven-bomb-robustness.test.ts` and `woven-bomb-arming-*.test.ts` arm 24 perturbed bombs within
+8 s, four of them on 2, 4 and 20 m grounds. Plan:
+[`docs/plans/2026-11-30-issue-084-woven-settling.md`](../plans/2026-11-30-issue-084-woven-settling.md).
 
 ## Related Links
 

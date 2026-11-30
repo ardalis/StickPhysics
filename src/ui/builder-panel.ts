@@ -57,6 +57,8 @@ export interface BuilderPanelView {
   readonly overlaps: readonly StickOverlap[];
   /** Settle has warned about the overlaps: the next press settles anyway. */
   readonly settleConfirm: boolean;
+  /** Whether drags in the 3D view snap to the drag grid (#46). */
+  readonly snapDrags: boolean;
 }
 
 /** A crossing of a woven scene, and where it is in plan view (cm). */
@@ -78,6 +80,8 @@ export interface BuilderPanelCallbacks {
   onBendRemove(id: string, index: number): void;
   /** The user left a field: its edits so far are one undo step. */
   onFieldDone(): void;
+  /** Turn snapping of drags in the 3D view on or off (#46). */
+  onSnapChange(on: boolean): void;
   onHeld(id: string, held: boolean): void;
   onDuplicate(id: string): void;
   onDelete(id: string): void;
@@ -141,6 +145,7 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
   const bendBox = requireElement('#builder-bend-points', HTMLDivElement);
   const bendAdd = requireElement('#builder-bend-add', HTMLButtonElement);
   const heldBox = requireElement('#builder-held', HTMLInputElement);
+  const snapBox = requireElement('#builder-snap', HTMLInputElement);
   const duplicateButton = requireElement('#builder-duplicate', HTMLButtonElement);
   const deleteButton = requireElement('#builder-delete', HTMLButtonElement);
   const undoButton = requireElement('#builder-undo', HTMLButtonElement);
@@ -328,6 +333,7 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
   });
 
   addButton.addEventListener('click', () => callbacks.onAdd());
+  snapBox.addEventListener('change', () => callbacks.onSnapChange(snapBox.checked));
   heldBox.addEventListener('change', () => {
     const stick = selected();
     if (stick) callbacks.onHeld(stick.id, heldBox.checked);
@@ -653,6 +659,8 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
 
       editor.hidden = !stick;
       editor.disabled = !v.enabled;
+      snapBox.checked = v.snapDrags;
+      snapBox.disabled = !v.enabled;
       if (stick) {
         legend.textContent = stickLabel(stick.id);
         wovenHint.hidden = !v.woven;

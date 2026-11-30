@@ -74,9 +74,11 @@ export {
   type EquilibriumOptions,
   type EquilibriumState,
 } from './equilibrium';
+export { PoseChangeTracker, DEFAULT_POSE_TOLERANCE, type PoseChangeOptions } from './pose-change';
 export { MODULUS_OF_RUPTURE_PA, bendAngle, twistAngle, stressRatioPerRadian } from './tension';
 export {
   BASKET_WEAVE,
+  WEAVE_PHYSICS_SETTINGS,
   basketWeave,
   buildWeave,
   planWeave,
@@ -141,6 +143,7 @@ export { ExplosionDetector, DEFAULT_EXPLOSION_OPTIONS, type ExplosionOptions } f
 export {
   WeaveLoader,
   WEAVE_TENSION_SECONDS,
+  WEAVE_LOAD_MAX_SECONDS,
   type WeavePhase,
   type WeaveLoaderState,
   type WeaveLoaderOptions,

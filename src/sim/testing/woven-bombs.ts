@@ -1,0 +1,129 @@
+// Fixtures for the woven bomb's robustness tests (#14, #84): #15's `'basket-weave'` bomb, built
+// as `DemoScene` builds it and loaded by `WeaveLoader`, with its layout perturbed by amounts far
+// below anything a user could see. A preset must not arm or hold only for one exact float
+// sequence. Headless; sim units (cm, kg, s).
+import { addGround, SURFACES, groundFrictionFor } from '../ground';
+import { DEFAULT_STICK, stickDefinitionToSI } from '../stick-definition';
+import { STICK_SIM_TUNING, mapStickToSim } from '../stick-mapping';
+import { basketWeave, buildWeave, type Weave, type WeaveDesign } from '../weave';
+import { WeaveLoader } from '../weave-loader';
+import { PhysicsWorld } from '../world';
+
+/**
+ * Longest any perturbed woven bomb may take to arm, s of sim time. Measured with ADR 001's
+ * Baumgarte amendment (#84): 2.7–3.7 s on the app's 10 m ground, 1.2–4.1 s over 2, 4, 10 and
+ * 20 m grounds. Before it, 1.3–10.8 s or never, depending on the float path.
+ */
+export const WOVEN_BOMB_MAX_ARM_TIME = 8;
+
+/** One layout perturbation: spacing change, cm, added to every crossing offset; relative jitter. */
+export interface WeavePerturbation {
+  readonly label: string;
+  readonly spacing: number;
+  readonly jitter: number;
+}
+
+const SPACINGS = [0, 0.005, -0.005, 0.01, -0.01]; // 0, ±0.05 mm, ±0.1 mm
+const JITTERS = [0, 1e-9, -1e-9, 1e-6];
+
+const label = (spacing: number, jitter: number) =>
+  `${spacing === 0 ? '±0' : `${spacing > 0 ? '+' : '−'}${Math.abs(spacing * 10)} mm`} spacing, ` +
+  `${jitter === 0 ? 'no' : `${jitter > 0 ? '+' : '−'}${Math.abs(jitter).toExponential(0)}`} jitter`;
+
+/** #84's set: spacing 0, ±0.05 mm, ±0.1 mm × jitter 0, ±1e-9, +1e-6 (20 layouts). */
+export const WEAVE_PERTURBATIONS: readonly WeavePerturbation[] = SPACINGS.flatMap((spacing) =>
+  JITTERS.map((jitter) => ({ label: label(spacing, jitter), spacing, jitter })),
+);
+
+/** The perturbation of {@link WEAVE_PERTURBATIONS} with this spacing and jitter. */
+export function weavePerturbation(spacing: number, jitter: number): WeavePerturbation {
+  const p = WEAVE_PERTURBATIONS.find((q) => q.spacing === spacing && q.jitter === jitter);
+  if (!p) throw new RangeError(`No perturbation ${spacing} cm, ${jitter}`);
+  return p;
+}
+
+/**
+ * `BASKET_WEAVE`'s layout (as `DemoScene`'s woven bomb builds it) with every non-zero centre
+ * coordinate moved `spacing` cm further out, then each stick's x, z and yaw scaled by
+ * 1 + jitter·cᵢ (cᵢ in [−1, 1], a fixed different value per stick) plus small offsets of the
+ * same order, so no two sticks move alike.
+ */
+export function perturbedBasketWeave({ spacing, jitter }: WeavePerturbation): WeaveDesign {
+  const segment = mapStickToSim(DEFAULT_STICK).segmentLength;
+  const design = { ...basketWeave('basket-3x3', 3, 3 * segment), definition: DEFAULT_STICK };
+  const out = (v: number) => (v === 0 ? 0 : Math.sign(v) * (Math.abs(v) + spacing));
+  return {
+    ...design,
+    sticks: design.sticks.map((s, i) => {
+      const scale = 1 + jitter * (((i * 7919) % 13) / 6 - 1);
+      return {
+        ...s,
+        center: {
+          x: out(s.center.x) * scale + jitter * 1e-3 * (i % 2),
+          z: out(s.center.z) * scale,
+        },
+        heading: s.heading * scale + jitter * (i - 2.5),
+      };
+    }),
+  };
+}
+
+export interface LoadedWovenBomb {
+  readonly world: PhysicsWorld;
+  readonly weave: Weave;
+  readonly loader: WeaveLoader;
+  /** Sim time it armed at, s; infinite if it had not after {@link WOVEN_BOMB_MAX_ARM_TIME}. */
+  readonly armedAfter: number;
+}
+
+/**
+ * Builds `design` on the table surface as `DemoScene`'s `buildWovenBomb` does (optionally on a
+ * ground slab of another size, cm from the centre to each edge), and steps until the loader arms
+ * or {@link WOVEN_BOMB_MAX_ARM_TIME} runs out. The caller disposes `world`.
+ */
+export function loadWovenBomb(
+  design: WeaveDesign,
+  options: { groundHalfSize?: number } = {},
+): LoadedWovenBomb {
+  const world = new PhysicsWorld();
+  try {
+    const ground = addGround(
+      world,
+      options.groundHalfSize === undefined ? {} : { halfSize: options.groundHalfSize },
+    );
+    ground.friction = groundFrictionFor(
+      SURFACES.table.stickPairFriction,
+      stickDefinitionToSI(DEFAULT_STICK).staticFriction,
+    );
+    const weave = buildWeave(world, design, {
+      sim: { dampingRatio: STICK_SIM_TUNING.settlingDampingRatio },
+    });
+    const loader = new WeaveLoader(world, weave, { playDampingRatio: DEFAULT_STICK.dampingRatio });
+    const maxFrames = Math.round(WOVEN_BOMB_MAX_ARM_TIME / world.frameDt);
+    for (let i = 0; i < maxFrames && loader.phase === 'loading'; i++) world.step();
+    const armedAfter = loader.armed ? world.time : Number.POSITIVE_INFINITY;
+    return { world, weave, loader, armedAfter };
+  } catch (error) {
+    world.dispose();
+    throw error;
+  }
+}
+
+/** Robustness-test sets of {@link WEAVE_PERTURBATIONS}, one per test file so they run in parallel. */
+export const WEAVE_PERTURBATION_GROUPS = {
+  /** Armed and then held for 5 s (`woven-bomb-robustness.test.ts`, #14's requested set). */
+  hold: [
+    weavePerturbation(0, 0),
+    weavePerturbation(0.01, 0),
+    weavePerturbation(-0.01, 0),
+    weavePerturbation(0, 1e-9),
+    weavePerturbation(0, -1e-9),
+  ],
+  /** ±0.05 mm spacing × every jitter: where the pre-#84 failures were (`…-arming-spacing`). */
+  halfSpacing: WEAVE_PERTURBATIONS.filter((p) => Math.abs(p.spacing) === 0.005),
+} as const;
+
+/** The rest of {@link WEAVE_PERTURBATIONS}: not in any other group (`…-arming-jitter`). */
+export const OTHER_WEAVE_PERTURBATIONS: readonly WeavePerturbation[] = WEAVE_PERTURBATIONS.filter(
+  (p) => !Object.values(WEAVE_PERTURBATION_GROUPS).some((g) => g.includes(p)),
+);

@@ -25,10 +25,12 @@
  * Reset resumes it there, as `WeaveLoader` does for the woven bomb scene (#15).
  *
  * **Play damping afterwards.** A woven bomb at rest holds at play damping (#61, fixed by #74), but
- * one switched while still moving keeps a cm/s flap (#84), which is why Settle waits for rest
- * rather than a fixed time. How long a weave takes is chaotic (#84): 1.3–11 s for the basket
- * weave under small changes to its layout, and in about one run in twenty it never comes to rest;
- * {@link MAX_SETTLE_SECONDS} catches those as `unsettled`.
+ * one switched while still moving keeps a cm/s flap, which is why Settle waits for rest rather
+ * than a fixed time. #15's woven bomb (`WeaveLoader`) loads through this settler too. Until #84
+ * how long a weave took was chaotic (1.3–11 s or never under small changes to its layout, as Jolt's
+ * position correction kept it rocking); with ADR 001's Baumgarte amendment the basket weave comes
+ * to rest within 1.2–4.1 s under every perturbation measured. {@link MAX_SETTLE_SECONDS} still
+ * catches a scene that does not as `unsettled`.
  *
  * Jolt snapshots (`PhysicsWorld.saveState`) hold neither motion types nor spring settings, so a
  * restored snapshot keeps whatever the bodies had before the restore. {@link SceneSettler.bind}
@@ -40,8 +42,7 @@ import { EquilibriumDetector, type EquilibriumOptions } from './equilibrium';
 import type { ResetTarget, SimController } from './sim-controller';
 import type { SegmentedStick } from './stick-body';
 import { STICK_SIM_TUNING } from './stick-mapping';
-import type { Weave } from './weave';
-import { WEAVE_TENSION_SECONDS } from './weave-loader';
+import { WEAVE_TENSION_SECONDS, type Weave } from './weave';
 import type { PhysicsWorld, SimBody } from './world';
 
 /**
@@ -51,8 +52,8 @@ import type { PhysicsWorld, SimBody } from './world';
 export const MIN_SETTLE_SECONDS = 0.5;
 /**
  * Default longest settle, s of sim time: past this the structure is reported as not settling.
- * Nearly twice the slowest basket weave measured coming to rest (11 s, #84); plain and bent-stick
- * scenes settle in about a second.
+ * Five times the slowest perturbed basket weave since #84 (4.1 s), and nearly twice the slowest
+ * before it (11 s); plain and bent-stick scenes settle in about a second.
  */
 export const MAX_SETTLE_SECONDS = 20;
 /** How long a held bent stick's rest shape takes to straighten once settling starts, s (#47). */
@@ -124,6 +125,7 @@ export class SceneSettler {
   private giveUpFrom = 0;
   private stopRamp: (() => void) | undefined;
   private stopSampling: (() => void) | undefined;
+  private readonly finishListeners = new Set<(outcome: SettleOutcome) => void>();
 
   constructor(
     readonly world: PhysicsWorld,
@@ -199,6 +201,15 @@ export class SceneSettler {
     return outcome;
   }
 
+  /**
+   * Calls `listener` on the frame settling ends (after the phase and damping have changed), with
+   * how it ended; again each time a restored settling state ends. Returns an unsubscribe.
+   */
+  onFinish(listener: (outcome: SettleOutcome) => void): () => void {
+    this.finishListeners.add(listener);
+    return () => this.finishListeners.delete(listener);
+  }
+
   capture(): SettlerState {
     return this.weave && this.state.phase === 'settling'
       ? { ...this.state, tensionElapsed: this.weave.tensionElapsed }
@@ -234,6 +245,7 @@ export class SceneSettler {
 
   /** Stops the bend ramp and the per-frame sampling; the sticks keep their current settings. */
   dispose(): void {
+    this.finishListeners.clear();
     this.stopRamp?.();
     this.stopRamp = undefined;
     this.stopSampling?.();
@@ -310,6 +322,7 @@ export class SceneSettler {
     };
     this.apply({ phase: settled ? 'settled' : 'unsettled', outcome });
     this.pending = outcome;
+    for (const listener of this.finishListeners) listener(outcome);
   }
 
   /**

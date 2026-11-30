@@ -70,7 +70,7 @@ export interface SimTestHook {
   readonly sticks: readonly StickSnapshot[];
   /** Stability readout (#13); tracked only while the debug overlay is shown. */
   readonly stability: StabilitySnapshot | undefined;
-  /** The woven bomb's loading phase (`basket-weave` scene only, #15). */
+  /** The woven bomb's loading phase (`basket-weave` scene only, #15): `unsettled` if it gave up (#84). */
   readonly weavePhase: WeavePhase | undefined;
 }
 
@@ -122,6 +122,8 @@ export interface BuilderTestHook {
   readonly settleSeconds: number;
   readonly selectedId: string | undefined;
   readonly canUndo: boolean;
+  /** Whether gizmo drags in the 3D view snap to the drag grid (#46). */
+  readonly snapDrags: boolean;
   readonly canRedo: boolean;
   /** Whether the scene is woven (#14): it lists crossings. */
   readonly woven: boolean;

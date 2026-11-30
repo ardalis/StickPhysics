@@ -1,13 +1,16 @@
 import { expect, test, type Page } from '@playwright/test';
-import { waitForSim } from './support/sim';
+import { waitForSim, waitForSynced } from './support/sim';
 
 // Simulation controls (#11). Assertions read sim state through `window.__stickPhysics` (sim
 // units: cm, s) or visible UI, never canvas pixels (see the `physics-testing` skill).
 
 const FRAME_DT = 1 / 240;
 
-const sim = (page: Page) =>
-  page.evaluate(() => {
+// Since #106 the physics runs in a worker: positions after a click arrive one message later, so
+// every read waits for the page's mirror to catch up first.
+const sim = async (page: Page) => {
+  await waitForSynced(page);
+  return page.evaluate(() => {
     const s = window.__stickPhysics!.sim!;
     const box = s.bodies[0]!;
     return {
@@ -21,6 +24,7 @@ const sim = (page: Page) =>
       spawnPosition: box.spawnPosition,
     };
   });
+};
 
 /** Waits long enough for several display frames, so a running sim would visibly advance. */
 const afewFrames = (page: Page) => page.waitForTimeout(300);

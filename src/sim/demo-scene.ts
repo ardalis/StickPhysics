@@ -11,21 +11,10 @@
 import { bendProfileFor, isStraight } from './bend-profile';
 import { DEFAULT_SURFACE, SURFACES, addGround, groundFrictionFor, type SurfaceId } from './ground';
 import { vec3, type Quat, type Vec3 } from './math';
-import {
-  THREE_POINT_BEND,
-  defaultPressLayout,
-  pressLayoutErrors,
-  pressLayoutSpecs,
-  type PressLayout,
-} from './press-layout';
+import { THREE_POINT_BEND, pressLayoutSpecs, type PressLayout } from './press-layout';
 import { PressPoints } from './press-points';
-import {
-  EMPTY_SCENE,
-  isWoven,
-  sceneDescriptionErrors,
-  stickRotation,
-  type SceneDescription,
-} from './scene-description';
+import { EMPTY_SCENE, isWoven, stickRotation, type SceneDescription } from './scene-description';
+import { validDescription, validGravity, validLayout, validSurface } from './scene-load';
 import { DEFAULT_PRESET, isScenePreset, type ScenePreset } from './scene-presets';
 import { mapStickToSim, STICK_SIM_TUNING, type StickSimOptions } from './stick-mapping';
 import { WeaveLoader } from './weave-loader';
@@ -144,7 +133,7 @@ export class DemoScene {
     });
     try {
       this.ground = addGround(this.world);
-      this.currentSurface = options.surface ?? DEFAULT_SURFACE;
+      this.currentSurface = validSurface(options.surface ?? DEFAULT_SURFACE);
       this.applySurface();
 
       if (this.preset === 'builder') {
@@ -201,8 +190,7 @@ export class DemoScene {
   }
 
   setSurface(surface: SurfaceId): void {
-    if (!Object.hasOwn(SURFACES, surface)) throw new RangeError(`Unknown surface: ${surface}`);
-    this.currentSurface = surface;
+    this.currentSurface = validSurface(surface);
     this.applySurface();
   }
 
@@ -268,8 +256,7 @@ function buildDescription(
   description: SceneDescription,
   sim?: StickSimOptions,
 ): { sticks: SceneStick[]; weave: Weave | undefined } {
-  const errors = sceneDescriptionErrors(description);
-  if (errors.length > 0) throw new RangeError(`Invalid scene: ${errors.join('; ')}`);
+  validDescription(description);
   if (isWoven(description)) {
     const weave = buildWeave(world, weaveDesignFromDescription(description), sim && { sim });
     const sticks = description.sticks.map(({ id, held }, i) => {
@@ -293,20 +280,6 @@ function buildDescription(
     return { name: id, stick, spawnPosition };
   });
   return { sticks, weave: undefined };
-}
-
-function validLayout(layout: PressLayout | undefined, def: StickDefinition): PressLayout {
-  if (!layout) return defaultPressLayout(def);
-  const errors = pressLayoutErrors(layout, def);
-  if (errors.length > 0) throw new RangeError(`Invalid press layout: ${errors.join('; ')}`);
-  return layout;
-}
-
-function validGravity(value: number): number {
-  if (!(value >= 0) || !Number.isFinite(value)) {
-    throw new RangeError(`gravity must be a finite number ≥ 0 m/s², got ${value}`);
-  }
-  return value;
 }
 
 function normalizedQuat(x: number, y: number, z: number, w: number): Quat {

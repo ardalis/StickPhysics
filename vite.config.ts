@@ -28,11 +28,14 @@ export default defineConfig({
   plugins: [buildId()],
   // Local e2e runs build into .e2e-dist/ (#53); `npm run dev` must not watch those builds.
   server: { watch: { ignored: ['**/.e2e-dist/**'] } },
+  // The physics runs in a module worker (ADR 006): ES output, so it is loaded with
+  // `{ type: 'module' }` and may import (or later split) like the main bundle.
+  worker: { format: 'es' },
   build: {
     target: 'es2022',
     // Three.js's WebGLRenderer alone is ~500 kB minified (~130 kB gzip), and Jolt's Emscripten
-    // glue (the lazy-loaded `sim` chunk; the WASM itself is a separate asset) is ~940 kB
-    // (~136 kB gzip). Raise the warning threshold so it flags real growth beyond those.
+    // glue (in the physics worker's chunk since #106; the WASM itself is a separate asset) is
+    // ~940 kB (~136 kB gzip). Raise the warning threshold so it flags real growth beyond those.
     chunkSizeWarningLimit: 1000,
   },
   test: {

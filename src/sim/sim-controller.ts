@@ -18,11 +18,11 @@ import { totalKineticEnergy, type ElasticEnergySource } from './energy';
 import { isInWorld } from './ground';
 import { FixedStepLoop, type FixedStepLoopOptions } from './loop';
 import { PoseChangeTracker } from './pose-change';
+import { MAX_TIME_SCALE, clampTimeScale } from './time-scale';
 import type { PhysicsWorld, SimBody, WorldSnapshot } from './world';
 
 /** Slow-motion range for {@link SimController.timeScale} (simulated s per real s). */
-export const MIN_TIME_SCALE = 0.05;
-export const MAX_TIME_SCALE = 1;
+export { MIN_TIME_SCALE, MAX_TIME_SCALE, clampTimeScale } from './time-scale';
 
 export type ResetTarget = 'saved' | 'initial';
 
@@ -395,10 +395,4 @@ export class SimController {
   private assertAlive(): void {
     if (this.disposed) throw new Error('SimController: used after dispose().');
   }
-}
-
-/** Clamps to [{@link MIN_TIME_SCALE}, {@link MAX_TIME_SCALE}]; rejects non-finite values. */
-export function clampTimeScale(value: number): number {
-  if (!Number.isFinite(value)) throw new RangeError(`timeScale must be finite, got ${value}`);
-  return Math.min(Math.max(value, MIN_TIME_SCALE), MAX_TIME_SCALE);
 }

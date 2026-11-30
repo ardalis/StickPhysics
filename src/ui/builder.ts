@@ -23,7 +23,7 @@
  */
 import type { GizmoDrag, GizmoPose, GizmoTarget } from '../render/gizmo-math';
 import { stickHalfLength } from '../sim/bend-profile';
-import type { DemoScene } from '../sim/demo-scene';
+import type { RemoteBuild, RemoteController, RemoteScene } from '../app/sim-client';
 import {
   EMPTY_SCENE,
   addStick,
@@ -49,8 +49,6 @@ import {
 } from '../sim/scene-crossings';
 import { History } from '../sim/scene-history';
 import { raiseClear, sceneOverlaps, type StickOverlap } from '../sim/scene-overlaps';
-import { SceneSettler } from '../sim/scene-settler';
-import type { SimController } from '../sim/sim-controller';
 import type { StickDefinition } from '../sim/stick-definition';
 import type { BuilderTestHook } from '../test-hook';
 import { addBendPointPatch, bendPatch, posePatch, removeBendPointPatch } from './builder-format';
@@ -101,8 +99,8 @@ export interface BuilderOptions {
 }
 
 export interface BuilderAttachment {
-  readonly scene: DemoScene;
-  readonly controller: SimController;
+  readonly scene: RemoteScene;
+  readonly controller: RemoteController;
   /** Stick views by stick name (= description id). */
   readonly views: ReadonlyMap<string, BuilderStickView>;
 }
@@ -134,7 +132,8 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
   let active = false;
   let enabled = false;
   let status = '';
-  let attached: (BuilderAttachment & { settler: SceneSettler; unbind: () => void }) | undefined;
+  /** `settler` is the scene's Settle, run by the physics worker (ADR 006). */
+  let attached: (BuilderAttachment & { settler: RemoteBuild }) | undefined;
   let shownPhase = attached?.settler.phase;
   /** A field edit waits for its rebuild (see {@link FIELD_REBUILD_INTERVAL}). */
   let rebuildPending = false;
@@ -487,8 +486,8 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     settleWarnedFor = undefined;
     // A field edit still waiting for its rebuild must be built before it settles.
     if (rebuildPending && !rebuildNow(() => history.discard())) return;
+    // Settle plays the scene too.
     if (!attached || !attached.settler.startSettle()) return;
-    if (!attached.controller.playing) attached.controller.play();
     // Settle parts any overlap: the warning colour is for building only.
     paintSelection();
     status = attached.scene.builderWeave
@@ -670,20 +669,14 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       render();
     },
     attach(next) {
-      attached?.unbind();
       attached = undefined;
       // A rebuild during a drag hides its gizmo without ending it (`SceneHandle.setGizmo`); the
       // moves so far stay committed, as one undo step.
       gizmoDrag = undefined;
-      if (next) {
-        // A woven scene (#14) is loaded by Settle, and settles for longer.
-        const settler = new SceneSettler(
-          next.scene.world,
-          next.scene.sticks.map((s) => s.stick),
-          { weave: next.scene.builderWeave },
-        );
-        const unbind = settler.bind(next.controller);
-        attached = { ...next, settler, unbind };
+      // A woven scene (#14) is loaded by Settle, and settles for longer (all in the worker).
+      const settler = next?.scene.build;
+      if (next && settler) {
+        attached = { ...next, settler };
         enabled = true;
       }
       paintSelection();
@@ -719,17 +712,16 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
         });
       }
       if (!attached) return;
-      const { settler, controller } = attached;
+      const { settler } = attached;
       try {
-        const outcome = settler.update();
-        if (outcome) {
-          // Only a structure at rest is worth returning to; an unsettled one keeps running.
-          if (outcome.settled) controller.saveState();
+        const done = settler.takeOutcome();
+        if (done) {
+          // The worker saved a structure at rest (only that is worth returning to).
+          const { outcome } = done;
           const fastest = outcome.fastestStick;
           const id = fastest === undefined ? undefined : attached.scene.sticks[fastest]?.name;
           // A woven scene says when it settled relaxed, holding no tension (#78).
-          const weave = attached.scene.builderWeave;
-          status = settleOutcomeMessage(outcome, id && stickLabel(id), weave?.elasticEnergy());
+          status = settleOutcomeMessage(outcome, id && stickLabel(id), done.weaveElasticEnergy);
           options.playbackChanged();
           render();
         }

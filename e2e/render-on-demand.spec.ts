@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { QUALITY_SETTINGS, classifyRenderer } from '../src/render/render-quality';
-import { waitForSim } from './support/sim';
+import { waitForSim, waitForSynced } from './support/sim';
 
 // Render on demand (#44): the scene draws only when something visible changed. These tests count
 // drawn frames through `window.__stickPhysics.render.frames` (never canvas pixels): a paused page
@@ -80,6 +80,8 @@ test('slow motion draws every display frame, between physics frames (#30)', asyn
     .toBeCloseTo(0.05, 9);
   // Back to the stick in the air, so it is falling (a stick at rest draws nothing, #58).
   await page.getByRole('button', { name: 'Reset simulation' }).click();
+  // The physics worker restores it one message later (#106): count from the restored state.
+  await waitForSynced(page);
   // Over 30 display frames, count draws and new physics frames. At 0.05× a 60 Hz display gets a
   // new physics frame only every 5 display frames; the interpolated pose changes on all of them.
   // The stick falls for about 2.8 s of wall time at 0.05×: 30 frames end in the air even at

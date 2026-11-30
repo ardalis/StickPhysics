@@ -1,0 +1,80 @@
+/**
+ * The physics worker's entry (ADR 006, #106): loads Jolt, then runs a {@link SimHost} on its own
+ * clock and answers the main thread's command batches. Created by `app/sim-client.ts` with
+ * `new Worker(new URL('../worker/physics.worker.ts', import.meta.url), { type: 'module' })`.
+ *
+ * The `?url` import makes Vite copy the `.wasm` into `dist/assets/` with a hashed name and return
+ * its URL under the `/StickPhysics/` base, which Emscripten's `locateFile` fetches.
+ */
+import joltWasmUrl from 'jolt-physics/jolt-physics.wasm.wasm?url';
+import { loadJolt } from '../sim/jolt';
+import { transferablesOf, type ClientMessage, type HostMessage } from './protocol';
+import { SimHost } from './sim-host';
+
+/** The parts of `DedicatedWorkerGlobalScope` used here (the app's tsconfig has DOM types only). */
+interface WorkerScope {
+  postMessage(message: unknown, transfer: Transferable[]): void;
+  onmessage: ((event: MessageEvent<ClientMessage>) => void) | null;
+}
+const scope = self as unknown as WorkerScope;
+
+/** A tick every display frame or so while the scene keeps up; back to back when it does not. */
+const TICK_MS = 1000 / 60;
+
+const now = () => performance.now() / 1000;
+const host = new SimHost({ now });
+let visible = true;
+let ready = false;
+let last = now();
+let timer: ReturnType<typeof setTimeout> | undefined;
+/** Batches that arrived while Jolt was still loading. */
+const queued: ClientMessage[] = [];
+
+const post = (message: HostMessage | undefined) => {
+  if (message) scope.postMessage(message, transferablesOf(message));
+};
+
+const tick = () => {
+  timer = undefined;
+  if (!visible || host.hasFailed) {
+    post(host.takeMessage());
+    return;
+  }
+  const start = now();
+  host.tick(start - last);
+  last = start;
+  post(host.takeMessage());
+  timer = setTimeout(tick, Math.max(0, TICK_MS - (now() - start) * 1000));
+};
+
+const handle = (message: ClientMessage) => {
+  if (message.kind === 'visible') {
+    visible = message.visible;
+    if (visible && timer === undefined) {
+      // Hidden time is not owed (as when requestAnimationFrame stopped the old loop).
+      last = now();
+      timer = setTimeout(tick, 0);
+    }
+    return;
+  }
+  host.apply(message);
+  post(host.takeMessage());
+};
+
+scope.onmessage = (event) => {
+  if (ready) handle(event.data);
+  else queued.push(event.data);
+};
+
+loadJolt({ wasmUrl: joltWasmUrl }).then(
+  () => {
+    ready = true;
+    post({ kind: 'ready' });
+    for (const message of queued.splice(0)) handle(message);
+    last = now();
+    timer = setTimeout(tick, 0);
+  },
+  (error: unknown) => {
+    post({ kind: 'fatal', message: error instanceof Error ? error.message : String(error) });
+  },
+);

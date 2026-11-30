@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { waitForSim } from './support/sim';
 
 // Stick panel (#24). Assertions read the applied stick through `window.__stickPhysics` or the
 // visible UI, never canvas pixels (see the `physics-testing` skill). Each test pauses the
@@ -29,9 +30,7 @@ test.beforeEach(async ({ page }) => {
     if (message.type() === 'error') errors.push(message.text());
   });
   await page.goto('./');
-  await expect
-    .poll(() => page.evaluate(() => window.__stickPhysics?.physics), { timeout: 15_000 })
-    .toBe('ready');
+  await waitForSim(page);
   await page.getByRole('button', { name: 'Pause' }).click();
   await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
 });

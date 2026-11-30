@@ -178,3 +178,79 @@ test('the drop scene has no press points panel', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Press points' })).toBeHidden();
   expect(await page.evaluate(() => window.__stickPhysics!.sim!.pressPoints)).toEqual([]);
 });
+
+test('the layout editor places press points: the stick holds the new layout, shares it, and releases', async ({
+  page,
+}) => {
+  test.setTimeout(3 * SETTLE_TIMEOUT_MS + 30_000);
+  await loadThreePointBend(page);
+  const layout = async () =>
+    (await sim(page)).pressPoints.map((p) => ({ name: p.name, x: p.x, side: p.side }));
+  const heldBy = (count: number) =>
+    expect
+      .poll(
+        async () => {
+          const s = await sim(page);
+          const loaded = s.pressPoints.filter((p) => p.touching && p.forceN > 1);
+          return s.rampComplete && s.pressPoints.length === count && loaded.length >= 3;
+        },
+        { timeout: SETTLE_TIMEOUT_MS },
+      )
+      .toBe(true);
+
+  // Move the press 15 mm off centre: the stick is bent again, held at the new spot.
+  const along = page.getByRole('spinbutton', { name: 'Centre press along the stick' });
+  await along.fill('15');
+  await expect.poll(async () => (await layout())[2]!.x).toBe(1.5);
+  await heldBy(3);
+
+  // An invalid layout is explained and not applied: nothing below the stick left of the press.
+  const leftSide = page.getByRole('combobox', { name: 'Left support side' });
+  await leftSide.selectOption('above');
+  await expect(page.locator('#press-layout-error')).toContainText(
+    'Centre press presses, so it needs a point below the stick on each side of it',
+  );
+  expect((await layout())[0]!.side).toBe('below');
+  await leftSide.selectOption('below');
+
+  // A fourth point, added in the widest gap, depth 0 above the stick.
+  await page.getByRole('button', { name: 'Add point' }).click();
+  await expect
+    .poll(async () => (await layout()).map((p) => p.name))
+    .toEqual(['Left support', 'Right support', 'Centre press', 'Point 4']);
+  await heldBy(4);
+
+  // The layout travels in a share link.
+  await page.getByRole('button', { name: 'Copy share link' }).click();
+  const link = await page.getByRole('textbox', { name: 'Share link' }).inputValue();
+  await page.getByRole('button', { name: 'Reset layout' }).click();
+  await expect.poll(async () => (await layout()).length).toBe(3);
+  await page.goto(link);
+  await waitForSim(page);
+  await expect.poll(async () => (await sim(page)).preset).toBe('three-point-bend');
+  const shared = await layout();
+  expect(shared.map((p) => p.name)).toEqual([
+    'Left support',
+    'Right support',
+    'Centre press',
+    'Point 4',
+  ]);
+  expect(shared[2]!.x).toBe(1.5);
+  await heldBy(4);
+
+  // Point 4 is a stop above the stick: released, the stick would spring up into it and be caught
+  // there. Removed first, then the press: the stick launches.
+  await page.getByRole('button', { name: 'Remove Point 4' }).click();
+  const heldY = (await sim(page)).centreY;
+  await page.getByRole('button', { name: 'Remove Centre press' }).click();
+  let peakY = heldY;
+  await expect
+    .poll(
+      async () => {
+        peakY = Math.max(peakY, (await sim(page)).centreY);
+        return peakY - heldY;
+      },
+      { timeout: SETTLE_TIMEOUT_MS, intervals: [50] },
+    )
+    .toBeGreaterThan(RISE_CM);
+});

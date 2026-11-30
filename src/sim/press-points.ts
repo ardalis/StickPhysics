@@ -15,7 +15,7 @@
  * A press point can also be a **guide** ({@link PressPointSpec.guide}, #55): a notched tip that
  * keeps the stick from sliding along or across it, or turning about it, while leaving the press
  * direction, bending and roll free (a six-DOF constraint between the press body and the segment
- * under it). A stick without friction needs one: see `THREE_POINT_BEND` in `demo-scene.ts`. The
+ * under it). A stick without friction needs one: see `THREE_POINT_BEND` in `press-layout.ts`. The
  * fixture lets go as soon as any press point is removed, so a released stick flies free.
  *
  * Removing a press point **parks** its body far below the ground rather than deleting it (and
@@ -26,6 +26,7 @@
  * Headless; sim units (cm, kg, s). Forces are reported in newtons for the UI.
  */
 import { withTemps } from './jolt-memory';
+import { PRESS_POINT_RADIUS } from './press-layout';
 import {
   IDENTITY_QUAT,
   addVec3,
@@ -50,8 +51,7 @@ import {
   type SimConstraint,
 } from './world';
 
-/** Radius of a press point's rounded contact, cm (3 mm, the spike's rollers). */
-export const PRESS_POINT_RADIUS = 0.3;
+export { PRESS_POINT_RADIUS };
 /** Half length of a press point across the stick, cm (wider than the 10 mm stick). */
 export const PRESS_POINT_HALF_LENGTH = 0.8;
 /** Default time to ramp a press point in, s. */

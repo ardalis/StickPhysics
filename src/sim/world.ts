@@ -24,6 +24,7 @@ type JoltInterface = InstanceType<JoltModule['JoltInterface']>;
 type JoltPhysicsSystem = InstanceType<JoltModule['PhysicsSystem']>;
 type JoltBodyInterface = InstanceType<JoltModule['BodyInterface']>;
 type JoltBody = InstanceType<JoltModule['Body']>;
+type JoltBodyID = InstanceType<JoltModule['BodyID']>;
 type JoltBodyCreationSettings = InstanceType<JoltModule['BodyCreationSettings']>;
 type JoltStateRecorder = InstanceType<JoltModule['StateRecorderImpl']>;
 type JoltConstraint = InstanceType<JoltModule['Constraint']>;
@@ -211,6 +212,25 @@ export class SimBody {
 
 type SubstepListener = (substepDt: number) => void;
 
+/** A body with its Jolt handles, as the per-substep passes read it (see `PhysicsWorld.bodyEntries`). */
+interface BodyEntry {
+  readonly body: SimBody;
+  readonly jolt: JoltBody;
+  /** `jolt.GetID()`: a view of the ID stored in the body, valid while the body exists. */
+  readonly id: JoltBodyID;
+}
+
+/**
+ * Where a value a Jolt getter returned starts in `HEAPF32`: x, y, z (and w for a quaternion)
+ * follow. The single-precision build stores `Vec3`, `RVec3` and `Quat` as four float32s, so one
+ * `getPointer` replaces three or four `GetX()`-style WASM calls (#17). The getters return views
+ * into memory the next call may overwrite (`jolt-memory.ts`): read them right away.
+ * `world-step-passes.test.ts` checks these reads against the getters.
+ */
+function heapIndex(jolt: JoltModule, value: object): number {
+  return jolt.getPointer(value) >> 2;
+}
+
 /**
  * Thrown by {@link PhysicsWorld.step} when a body's position, rotation or velocity is no longer
  * finite. A NaN spreads through contacts and constraints to every body it touches and from
@@ -336,6 +356,12 @@ export class PhysicsWorld {
   private readonly stepListeners = new Set<() => void>();
   /** Reused by {@link integrateSkippedRotations}; destroyed in {@link dispose}. */
   private readonly rotationTemp: InstanceType<JoltModule['Quat']>;
+  /** {@link rotationTemp}'s x in `HEAPF32` ({@link heapIndex}); y, z, w follow. */
+  private readonly rotationTempIndex: number;
+  /** {@link bodies} with their Jolt handles, for the per-substep passes; see {@link bodyEntries}. */
+  private entries: readonly BodyEntry[] = [];
+  /** The {@link topology} {@link entries} was built for. */
+  private entriesTopology = -1;
   private readonly snapshots = new Set<WorldSnapshot>();
   private frames = 0;
   private topology = 0;
@@ -358,6 +384,7 @@ export class PhysicsWorld {
 
     this.joltInterface = createJoltInterface(jolt);
     this.rotationTemp = new jolt.Quat(0, 0, 0, 1);
+    this.rotationTempIndex = heapIndex(jolt, this.rotationTemp);
     this.system = this.joltInterface.GetPhysicsSystem();
     this.bodyInterface = this.system.GetBodyInterface();
 
@@ -547,34 +574,48 @@ export class PhysicsWorld {
    * rotation, linear or angular velocity has a NaN or infinite component. It runs once per frame,
    * always: on the 30-stick scene of #87 (270 bodies) it takes ≈ 0.1 ms against ≈ 29 ms for
    * the frame's 16 Jolt substeps (0.4%). A sum of finite components is finite (Jolt stores
-   * float32, far below 1e308), so one `Number.isFinite` per vector does.
+   * float32, far below 1e308), so one `Number.isFinite` per vector does. The components are read
+   * straight from Jolt's heap ({@link heapIndex}, #17).
    */
   private assertFiniteBodies(): void {
-    for (const body of this.bodies) {
-      const b = body.jolt;
+    const J = this.jolt;
+    const f = J.HEAPF32;
+    for (const { body, jolt: b } of this.bodyEntries()) {
       if (b.IsStatic()) continue;
-      const p = b.GetPosition();
-      const px = p.GetX();
-      const py = p.GetY();
-      const pz = p.GetZ();
-      if (!Number.isFinite(px + py + pz)) this.nonFinite(body, 'position', [px, py, pz]);
-      const q = b.GetRotation();
-      const qx = q.GetX();
-      const qy = q.GetY();
-      const qz = q.GetZ();
-      const qw = q.GetW();
-      if (!Number.isFinite(qx + qy + qz + qw)) this.nonFinite(body, 'rotation', [qx, qy, qz, qw]);
-      const v = b.GetLinearVelocity();
-      const vx = v.GetX();
-      const vy = v.GetY();
-      const vz = v.GetZ();
-      if (!Number.isFinite(vx + vy + vz)) this.nonFinite(body, 'linear velocity', [vx, vy, vz]);
-      const w = b.GetAngularVelocity();
-      const wx = w.GetX();
-      const wy = w.GetY();
-      const wz = w.GetZ();
-      if (!Number.isFinite(wx + wy + wz)) this.nonFinite(body, 'angular velocity', [wx, wy, wz]);
+      let i = heapIndex(J, b.GetPosition());
+      if (!Number.isFinite(f[i]! + f[i + 1]! + f[i + 2]!)) {
+        this.nonFinite(body, 'position', [f[i]!, f[i + 1]!, f[i + 2]!]);
+      }
+      i = heapIndex(J, b.GetRotation());
+      if (!Number.isFinite(f[i]! + f[i + 1]! + f[i + 2]! + f[i + 3]!)) {
+        this.nonFinite(body, 'rotation', [f[i]!, f[i + 1]!, f[i + 2]!, f[i + 3]!]);
+      }
+      i = heapIndex(J, b.GetLinearVelocity());
+      if (!Number.isFinite(f[i]! + f[i + 1]! + f[i + 2]!)) {
+        this.nonFinite(body, 'linear velocity', [f[i]!, f[i + 1]!, f[i + 2]!]);
+      }
+      i = heapIndex(J, b.GetAngularVelocity());
+      if (!Number.isFinite(f[i]! + f[i + 1]! + f[i + 2]!)) {
+        this.nonFinite(body, 'angular velocity', [f[i]!, f[i + 1]!, f[i + 2]!]);
+      }
     }
+  }
+
+  /**
+   * Every body, in the order added, with its Jolt body and ID. Rebuilt only when a body or
+   * constraint is added or removed, so the per-substep passes neither copy the set nor go
+   * through {@link SimBody.jolt}'s removed check for every body (#17). Motion types can change
+   * without a topology change (`SegmentedStick.setHeld`), so callers still ask each body.
+   */
+  private bodyEntries(): readonly BodyEntry[] {
+    if (this.entriesTopology !== this.topology) {
+      this.entries = [...this.bodies].map((body) => {
+        const jolt = body.jolt;
+        return { body, jolt, id: jolt.GetID() };
+      });
+      this.entriesTopology = this.topology;
+    }
+    return this.entries;
   }
 
   private nonFinite(body: SimBody, quantity: string, values: readonly number[]): never {
@@ -593,16 +634,28 @@ export class PhysicsWorld {
    * Every body here has a centred shape (boxes, capsules), so the two coincide; a body with an
    * offset centre of mass would need `SetPositionAndRotation` instead. It also touches every
    * resting body every substep, which matters if sleeping is ever enabled (#13).
+   *
+   * It runs 16 times a frame over every body, so it reads ω and q from Jolt's heap
+   * ({@link heapIndex}) and walks the cached {@link bodyEntries} (#17): two WASM calls for a body
+   * spinning faster than the cutoff, five for one it rotates, against five and thirteen before.
    */
   private integrateSkippedRotations(h: number): void {
+    const J = this.jolt;
+    const f = J.HEAPF32;
     const limit = JOLT_MIN_ROTATION_STEP * (1 - 1e-6);
-    for (const body of this.bodies) {
-      const b = body.jolt;
+    // |ω|² above this is past `limit` whatever the rounding (1e-9 relative ≫ double rounding),
+    // so the many bodies spinning faster skip the exact test below. The rest take the same
+    // arithmetic as before #17, so trajectories are bit-identical.
+    const fastSpeedSq = (limit / h) ** 2 * (1 + 1e-9);
+    const t = this.rotationTempIndex;
+    const dontActivate = J.EActivation_DontActivate;
+    for (const { jolt: b, id } of this.bodyEntries()) {
       if (!b.IsDynamic()) continue;
-      const w = b.GetAngularVelocity();
-      const wx = w.GetX();
-      const wy = w.GetY();
-      const wz = w.GetZ();
+      const w = heapIndex(J, b.GetAngularVelocity());
+      const wx = f[w]!;
+      const wy = f[w + 1]!;
+      const wz = f[w + 2]!;
+      if (wx * wx + wy * wy + wz * wz > fastSpeedSq) continue;
       const speed = Math.hypot(wx, wy, wz);
       const angle = speed * h;
       if (angle === 0 || angle > limit) continue;
@@ -612,22 +665,22 @@ export class PhysicsWorld {
       const dy = wy * s;
       const dz = wz * s;
       const dw = Math.cos(angle / 2);
-      const q = b.GetRotation();
-      const qx = q.GetX();
-      const qy = q.GetY();
-      const qz = q.GetZ();
-      const qw = q.GetW();
+      const q = heapIndex(J, b.GetRotation());
+      const qx = f[q]!;
+      const qy = f[q + 1]!;
+      const qz = f[q + 2]!;
+      const qw = f[q + 3]!;
       const nx = dw * qx + dx * qw + dy * qz - dz * qy;
       const ny = dw * qy - dx * qz + dy * qw + dz * qx;
       const nz = dw * qz + dx * qy - dy * qx + dz * qw;
       const nw = dw * qw - dx * qx - dy * qy - dz * qz;
       const n = Math.hypot(nx, ny, nz, nw);
-      this.rotationTemp.Set(nx / n, ny / n, nz / n, nw / n);
-      this.bodyInterface.SetRotation(
-        b.GetID(),
-        this.rotationTemp,
-        this.jolt.EActivation_DontActivate,
-      );
+      // Written into the temp's float32s as `Quat.Set` would (both round to nearest).
+      f[t] = nx / n;
+      f[t + 1] = ny / n;
+      f[t + 2] = nz / n;
+      f[t + 3] = nw / n;
+      this.bodyInterface.SetRotation(id, this.rotationTemp, dontActivate);
     }
   }
 
@@ -727,6 +780,7 @@ export class PhysicsWorld {
     this.disposed = true;
     for (const body of this.bodies) body.markRemoved();
     this.bodies.clear();
+    this.entries = [];
     this.substepListeners.clear();
     this.stepListeners.clear();
     this.jolt.destroy(this.joltInterface);

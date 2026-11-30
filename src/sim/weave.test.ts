@@ -345,7 +345,7 @@ describe('buildWeave', () => {
     try {
       expect(world.physicsSettings.baumgarte).toBe(DEFAULT_PHYSICS_SETTINGS.baumgarte);
       buildWeave(world, BASKET_WEAVE);
-      expect(WEAVE_PHYSICS_SETTINGS.baumgarte).toBe(0.05);
+      expect(WEAVE_PHYSICS_SETTINGS.baumgarte).toBe(0.05); // pins the value ADR 001 measured
       expect(world.system.GetPhysicsSettings().mBaumgarte).toBeCloseTo(0.05, 6);
       expect(world.physicsSettings.numVelocitySteps).toBe(
         DEFAULT_PHYSICS_SETTINGS.numVelocitySteps,

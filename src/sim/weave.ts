@@ -167,7 +167,7 @@ export const WEAVE_TENSION_SECONDS = 0.5;
  *
  * `mBaumgarte` 0.05 instead of Jolt's 0.2. At 0.2 a basket weave could rock on its middle row's
  * two ground contacts for good (about 10 Hz, the column tips striking the ground at 5–8 cm/s),
- * depending on the last bits of its layout. That happened under ±0.05 mm or 1e-9 changes, or a
+ * depending on the last bits of its layout. That happened under ±0.05–0.1 mm or 1e-9 changes, or a
  * different ground slab size. Lowering it stops that without moving the equilibrium. Suspected
  * mechanism: the position correction at the heavily loaded crossings does net work while the
  * weave rocks. Switching back to 0.2 once the weave is at rest starts the rocking again, so it
@@ -328,7 +328,8 @@ export function slopeAt(p: WeaveProfile, s: number): number {
 
 /**
  * Builds `design` in `world`, bent and stress-free (see the module comment), and switches the
- * world to {@link WEAVE_PHYSICS_SETTINGS}.
+ * world to {@link WEAVE_PHYSICS_SETTINGS}, over whatever the world was created with (call
+ * `PhysicsWorld.setPhysicsSettings` afterwards to try others).
  */
 export function buildWeave(
   world: PhysicsWorld,
@@ -363,8 +364,9 @@ export function buildWeave(
     sticks.forEach((stick, i) => placeSegments(world, stick, poses[i]!, lift));
     const builtAngles = sticks.map((stick) => stick.jointAngles());
     sticks.forEach((stick, i) => stick.setRestAngles(builtAngles[i]!));
-    world.setPhysicsSettings(WEAVE_PHYSICS_SETTINGS);
-    return createWeave(world, design, plan, sticks, builtAngles);
+    const weave = createWeave(world, design, plan, sticks, builtAngles);
+    world.setPhysicsSettings(WEAVE_PHYSICS_SETTINGS); // last: a failed build leaves them alone
+    return weave;
   } catch (error) {
     for (const stick of sticks) stick.remove();
     throw error;

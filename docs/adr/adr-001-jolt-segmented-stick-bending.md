@@ -458,8 +458,9 @@ Two other scopes were measured and rejected:
 1.9 s for the unperturbed one. It still varies (1.2–4.1 s over all the runs above), but it always
 ends. The woven bomb's explosions run at 0.05 too. Their cascades' peak KE fell from 22–28% of the
 stored energy to 15–26%, and every bound in `explosion.test.ts` holds. Each cascade starts from a
-different armed state, so the spread is the explosion's own, not a measure of accuracy. A weave's
-joints drift about 5× more (still under a micrometre, as above). The world's settings now depend
+different armed state, so the spread is the explosion's own, not a measure of accuracy. At 0.05 a
+held single-stick bend's joint gap was about 5× larger (≤ 0.81 µm, table above); a weave's own
+joint drift was not measured separately. The world's settings now depend
 on its contents: a scene that put a weave next to other sticks would run them all at 0.05. Every
 `DemoScene` builds its own world, so a weave's setting never reaches another scene.
 `weave.test.ts`'s 3 s settle cap is now 5 s (measured 3.3 s). This ADR's spike tables were

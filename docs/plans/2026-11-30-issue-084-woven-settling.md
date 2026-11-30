@@ -91,7 +91,8 @@ never armed in 15 s.
 
 ### Phase 2: model fix
 
-- [x] `PhysicsSettings.baumgarte` (default 0.05), applied in `PhysicsWorld`
+- [x] `PhysicsSettings.baumgarte` (default 0.2, explicit); `PhysicsWorld.setPhysicsSettings`;
+      `buildWeave` sets `WEAVE_PHYSICS_SETTINGS` (0.05)
 - [x] `weave.test.ts`: settle cap from the new measurement; re-run it under the perturbation set
       (#84 task 4)
 - [x] ADR 001 amendment: cause, measurements, the new setting; ADR 004 cross-reference
@@ -116,7 +117,8 @@ never armed in 15 s.
 - [x] `weave-loader.test.ts`: arming via the settler (save frame, Reset, resume); an `unsettled`
       outcome (a rest speed no weave reaches, short cap) fires `onFinish`, saves nothing, and
       leaves play damping
-- [x] `world.test.ts`: the Baumgarte setting reaches Jolt
+- [x] `world.test.ts`: the Baumgarte setting reaches Jolt, at creation and via `setPhysicsSettings`,
+      and survives a restore; `weave.test.ts` / `woven-scene.test.ts`: only weave worlds switch
 - [x] e2e: `explosion.spec.ts` arm timeout comment (≈ 3 s of sim time now)
 
 ### Phase 5: independent review
@@ -162,6 +164,15 @@ Turning 0.05 on only while loading and back to 0.2 at arming was measured too (4
 bomb armed, but 23 then went over the rest speed in the hold, at up to 14 cm/s. So the setting is
 scoped to worlds with a weave, for play as well. ADR 001's amendment records both rejected
 scopes. The re-measurement in finding 2 now explains why the setting is not global.
+
+A second fresh-context review of the scoping commit found nothing important. Every woven path
+goes through `buildWeave` before its first step; worlds are never reused; snapshots cannot cross
+a settings change, because adding the weave changes the world's topology. Addressed:
+`buildWeave` switches settings only after the weave is fully built, and its doc says it overrides
+the world's own settings; `WEAVE_PHYSICS_SETTINGS` is exported; new tests: per-scene scoping
+(`woven-scene.test.ts`) and settings surviving a restore (`world.test.ts`); the ADR's joint-drift
+sentence now says it was measured on single sticks; ±0.05–0.1 mm wording. Not done: validating
+`setPhysicsSettings` input (constructor overrides are not validated either; this is an internal API).
 
 ### Phase 6: verification and PR
 

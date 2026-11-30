@@ -77,6 +77,7 @@ export {
 export { MODULUS_OF_RUPTURE_PA, bendAngle, twistAngle, stressRatioPerRadian } from './tension';
 export {
   BASKET_WEAVE,
+  WEAVE_PHYSICS_SETTINGS,
   basketWeave,
   buildWeave,
   planWeave,

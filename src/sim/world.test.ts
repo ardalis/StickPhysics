@@ -341,6 +341,17 @@ describe('contacts', () => {
   });
 });
 
+describe('physics settings and snapshots', () => {
+  it('a restore keeps the current settings (Jolt snapshots do not hold them)', () => {
+    const world = createWorld();
+    const snapshot = world.saveState();
+    world.setPhysicsSettings({ baumgarte: 0.05 });
+    world.restoreState(snapshot);
+    expect(world.system.GetPhysicsSettings().mBaumgarte).toBeCloseTo(0.05, 6);
+    expect(world.physicsSettings.baumgarte).toBe(0.05);
+  });
+});
+
 describe('determinism', () => {
   it('gives bit-identical results in two fresh worlds', () => {
     const run = () => {

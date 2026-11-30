@@ -27,7 +27,7 @@ function stickOnGround(
   restitution: number,
   physicsSettings?: Partial<PhysicsSettings>,
 ): { world: PhysicsWorld; stick: SegmentedStick } {
-  const world = new PhysicsWorld({ physicsSettings });
+  const world = new PhysicsWorld(physicsSettings ? { physicsSettings } : {});
   worlds.push(world);
   // Ground restitution 0: Jolt combines a pair as max(e₁, e₂), so the stick's value governs.
   world.addBox({
@@ -104,7 +104,9 @@ describe('restitution threshold (#63)', () => {
 
     expect(reboundHeight).toBeLessThan(NO_BOUNCE_HEIGHT);
   });
+});
 
+describe('resting contact at high restitution', () => {
   // At high restitution a resting contact must still not bounce. (It also holds with the threshold
   // at 0, measured: Jolt's solver keeps a resting contact's approach speed near zero. So this
   // guards resting contacts in general, not the threshold's exact value.)

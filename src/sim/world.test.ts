@@ -57,6 +57,13 @@ describe('PhysicsWorld configuration', () => {
     expect(readVec3(world.system.GetGravity())).toEqual({ x: 0, y: -GRAVITY_SIM, z: 0 });
   });
 
+  it('passes a restitution threshold override through to Jolt', () => {
+    // The default (1 cm/s) equals Jolt's own, so this checks the setting is applied at all (#63).
+    const world = createWorld({ physicsSettings: { minVelocityForRestitution: 7 } });
+
+    expect(world.system.GetPhysicsSettings().mMinVelocityForRestitution).toBeCloseTo(7, 6);
+  });
+
   it('applies the ADR 001 body defaults', () => {
     const world = createWorld();
     const body = world.addBox(smallBox(0));

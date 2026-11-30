@@ -59,6 +59,22 @@ describe('PhysicsWorld configuration', () => {
     expect(body.jolt.GetAllowSleeping()).toBe(false);
   });
 
+  it('setGravity replaces gravity and rejects non-finite values', () => {
+    const world = createWorld();
+    world.setGravity(vec3(0, -162, 0));
+    expect(world.gravity()).toEqual({ x: 0, y: -162, z: 0 });
+    expect(() => world.setGravity(vec3(0, Number.NaN, 0))).toThrow(RangeError);
+  });
+
+  it('reads and writes a body’s friction coefficient', () => {
+    const world = createWorld();
+    const body = world.addBox({ ...smallBox(0), friction: 0.4 });
+    expect(body.friction).toBeCloseTo(0.4, 6);
+    body.friction = 0.6;
+    expect(body.friction).toBeCloseTo(0.6, 6);
+    expect(() => (body.friction = -1)).toThrow(RangeError);
+  });
+
   it('rejects invalid timesteps', () => {
     expect(() => new PhysicsWorld({ substeps: 0 })).toThrow(RangeError);
     expect(() => new PhysicsWorld({ substeps: 2.5 })).toThrow(RangeError);

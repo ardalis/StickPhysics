@@ -29,3 +29,21 @@ export {
   type BoxSpec,
   type MotionKind,
 } from './world';
+export {
+  FixedStepLoop,
+  DEFAULT_MAX_STEPS_PER_TICK,
+  DEFAULT_MAX_TICK_SECONDS,
+  type FixedStepLoopOptions,
+  type TickResult,
+} from './loop';
+export {
+  SURFACES,
+  DEFAULT_SURFACE,
+  GROUND_HALF_EXTENTS,
+  combinedFriction,
+  groundFrictionFor,
+  isSurfaceId,
+  type SurfaceId,
+  type SurfacePreset,
+} from './ground';
+export { DemoScene, PLACEHOLDER_BOX, type DemoSceneOptions, type SceneBody } from './demo-scene';

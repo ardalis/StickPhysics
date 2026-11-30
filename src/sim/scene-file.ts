@@ -32,7 +32,7 @@ import {
   type StickPose,
 } from './scene-description';
 import { SCENE_PRESETS, isScenePreset, type ScenePreset } from './scene-presets';
-import { STICK_LIMITS, type StickDefinition } from './stick-definition';
+import { STICK_LIMITS, STICK_PRESETS, type StickDefinition } from './stick-definition';
 import { stickSimulationErrors } from './stick-mapping';
 
 /** The `format` field: tells a StickPhysics configuration from other JSON. */
@@ -98,9 +98,23 @@ const STICK_ID = /^stick-[1-9]\d{0,5}$/;
  * none yet. A migration receives a plain JSON object and returns one; validation happens after
  * the last step.
  */
-const MIGRATIONS: Readonly<
+const MIGRATIONS: Migrations = Object.freeze({});
+
+export type Migrations = Readonly<
   Record<number, (doc: Record<string, unknown>) => Record<string, unknown>>
-> = Object.freeze({});
+>;
+
+/** The versions {@link parseSceneFile} reads; tests swap in a future version's. */
+export interface SceneFileSchema {
+  /** The newest version read; older ones are migrated up to it. */
+  readonly version: number;
+  readonly migrations: Migrations;
+}
+
+const SCHEMA: SceneFileSchema = Object.freeze({
+  version: SCENE_FILE_VERSION,
+  migrations: MIGRATIONS,
+});
 
 /**
  * The configuration as a JSON document: pretty-printed by default, so a saved file is readable;
@@ -136,7 +150,7 @@ export function serializeSceneFile(
  * Reads a configuration from untrusted text (a file or a share link). Never throws; on failure
  * the errors are readable sentences, at most {@link MAX_REPORTED_ERRORS} plus a summary line.
  */
-export function parseSceneFile(text: string): ParseResult {
+export function parseSceneFile(text: string, schema: SceneFileSchema = SCHEMA): ParseResult {
   try {
     if (typeof text !== 'string') return fail(['The configuration is not text.']);
     if (text.length > MAX_SCENE_FILE_CHARS) {
@@ -150,14 +164,14 @@ export function parseSceneFile(text: string): ParseResult {
     } catch {
       return fail(['The configuration is not valid JSON.']);
     }
-    return readDocument(doc);
+    return readDocument(doc, schema);
   } catch (error) {
     // A bug in the checks above must not escape: report it as a failed load.
     return fail([`The configuration could not be read (${String(error)}).`]);
   }
 }
 
-function readDocument(doc: unknown): ParseResult {
+function readDocument(doc: unknown, schema: SceneFileSchema): ParseResult {
   if (!isRecord(doc) || doc.format !== SCENE_FILE_FORMAT) {
     return fail(['This is not a StickPhysics configuration file.']);
   }
@@ -165,15 +179,15 @@ function readDocument(doc: unknown): ParseResult {
   if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
     return fail(['The configuration has no valid version number.']);
   }
-  if (version > SCENE_FILE_VERSION) {
+  if (version > schema.version) {
     return fail([
       `The configuration was made by a newer version of StickPhysics (format version ${version}; ` +
-        `this one reads up to ${SCENE_FILE_VERSION}). Reload the page to get the latest version.`,
+        `this one reads up to ${schema.version}). Reload the page to get the latest version.`,
     ]);
   }
   let current: Record<string, unknown> = doc;
-  for (let v = version; v < SCENE_FILE_VERSION; v++) {
-    const migrate = MIGRATIONS[v];
+  for (let v = version; v < schema.version; v++) {
+    const migrate = schema.migrations[v];
     if (!migrate) return fail([`Format version ${v} is not supported.`]);
     current = migrate(current);
   }
@@ -251,7 +265,7 @@ function readDefinition(
   const definition = Object.freeze({ name: name as string, ...fields }) as StickDefinition;
   const problems = stickSimulationErrors(definition);
   for (const p of problems) errors.push(`${label}: ${p}.`);
-  return problems.length > 0 ? undefined : definition;
+  return problems.length > 0 ? undefined : (samePreset(definition) ?? definition);
 }
 
 function readDescription(value: unknown, errors: string[]): SceneDescription | undefined {
@@ -273,13 +287,15 @@ function readDescription(value: unknown, errors: string[]): SceneDescription | u
     if (stick) sticks.push(stick);
   });
   if (errors.length > before) return undefined;
-  const description: SceneDescription = Object.freeze({
-    version: SCENE_DESCRIPTION_VERSION,
-    sticks: Object.freeze(sticks),
-  });
-  const problems = sceneDescriptionErrors(description);
+  const problems = sceneDescriptionErrors({ version: SCENE_DESCRIPTION_VERSION, sticks });
   for (const p of problems) errors.push(`${capitalize(readableIds(p))}.`);
-  return problems.length > 0 ? undefined : description;
+  if (problems.length > 0) return undefined;
+  // Renumbered stick-1, stick-2, … in order: the ids only need to be unique, and the builder
+  // numbers new sticks after the highest, so a file's ids (say stick-999999) must not carry over.
+  return Object.freeze({
+    version: SCENE_DESCRIPTION_VERSION,
+    sticks: Object.freeze(sticks.map((s, i) => Object.freeze({ ...s, id: `stick-${i + 1}` }))),
+  });
 }
 
 function readStick(
@@ -320,6 +336,16 @@ function readStick(
     pose: Object.freeze(readPose) as unknown as StickPose,
     held: held as boolean,
   });
+}
+
+/**
+ * The preset object itself when `def` has exactly a preset's values and name: the Stick panel
+ * recognises presets by identity, so a loaded Jumbo shows as Jumbo, not Custom.
+ */
+function samePreset(def: StickDefinition): StickDefinition | undefined {
+  return Object.values(STICK_PRESETS).find(
+    (p) => p.name === def.name && DEFINITION_KEYS.every((k) => p[k] === def[k]),
+  );
 }
 
 function definitionJson(def: StickDefinition): Record<string, unknown> {

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- malformed and migrated documents */
 import { describe, expect, it } from 'vitest';
 import {
   EMPTY_SCENE,
@@ -39,7 +40,6 @@ const configuration: SceneConfiguration = {
 };
 
 /** The serialised configuration as a mutable object, for building bad documents. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- malformed documents, any shape
 function doc(): Record<string, any> {
   return JSON.parse(serializeSceneFile(configuration));
 }
@@ -104,6 +104,63 @@ describe('serializeSceneFile / parseSceneFile', () => {
         'pose',
         'held',
       ]);
+  });
+});
+
+describe('parseSceneFile: presets, ids and versions', () => {
+  it('returns the preset objects themselves for preset sticks', () => {
+    const result = parseSceneFile(serializeSceneFile({ ...configuration, stick: jumbo }));
+    if (!result.ok) throw new Error(result.errors.join(' '));
+    // The Stick panel recognises a preset by identity (`presetIdOf`).
+    expect(result.configuration.stick).toBe(jumbo);
+    expect(result.configuration.description.sticks[0]!.definition).toBe(standard);
+    expect(result.configuration.description.sticks[1]!.definition).toBe(jumbo);
+  });
+
+  it('keeps a renamed or edited preset custom', () => {
+    const d = doc();
+    d.stick = { ...d.scene.sticks[1].definition, name: 'My jumbo' };
+    const result = parseSceneFile(JSON.stringify(d));
+    if (!result.ok) throw new Error(result.errors.join(' '));
+    expect(result.configuration.stick).not.toBe(jumbo);
+    expect(result.configuration.stick).toEqual({ ...jumbo, name: 'My jumbo' });
+  });
+
+  it('renumbers builder sticks in order, so new sticks get small ids again', () => {
+    const d = doc();
+    d.scene.sticks[0].id = 'stick-999999';
+    d.scene.sticks[1].id = 'stick-4';
+    const result = parseSceneFile(JSON.stringify(d));
+    if (!result.ok) throw new Error(result.errors.join(' '));
+    expect(result.configuration.description.sticks.map((s) => s.id)).toEqual([
+      'stick-1',
+      'stick-2',
+    ]);
+    expect(result.configuration.description.sticks[1]!.definition).toBe(jumbo);
+  });
+
+  it('migrates an older version step by step before validating it', () => {
+    // A pretend version 3 that renamed `settings.gravity` (v2) and added `settings.note` (v3).
+    const schema = {
+      version: 3,
+      migrations: {
+        1: (old: Record<string, any>) => ({
+          ...old,
+          settings: { surface: old.settings.surface, g: old.settings.gravity },
+        }),
+        2: (old: Record<string, any>) => ({
+          ...old,
+          settings: { surface: old.settings.surface, gravity: old.settings.g },
+        }),
+      },
+    };
+    expect(parseSceneFile(serializeSceneFile(configuration), schema)).toEqual({
+      ok: true,
+      configuration,
+    });
+    expect(
+      parseSceneFile(JSON.stringify({ ...doc(), version: 2 }), { version: 3, migrations: {} }),
+    ).toEqual({ ok: false, errors: ['Format version 2 is not supported.'] });
   });
 });
 

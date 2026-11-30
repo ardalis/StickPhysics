@@ -235,7 +235,8 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
 
 /**
  * Loads a saved configuration (#16) completely or not at all: every panel shows it and the
- * scene is rebuilt once; if that build fails, every panel goes back to what it showed.
+ * scene is rebuilt once; if that build fails, every panel goes back to what it showed and the
+ * running scene is left as it was.
  */
 function applyConfiguration(c: SceneConfiguration): string | undefined {
   const show = (shown: Omit<SceneConfiguration, 'description'>) => {
@@ -249,13 +250,13 @@ function applyConfiguration(c: SceneConfiguration): string | undefined {
     stick: stickPanel.applied,
     settings: { surface: controls.surface, gravitySI: controls.gravitySI },
   };
-  const unload = builder.load(c.description, 'Loaded a saved scene.');
+  const unload = builder.load(c.description);
   show(c);
   const error = loadScene(c.preset, c.stick);
   if (error === undefined) return undefined;
+  // The scene that was running keeps running (`loadScene` only swaps a scene that built).
   unload();
   show(before);
-  loadScene(before.preset, before.stick);
   return error;
 }
 

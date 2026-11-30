@@ -116,9 +116,9 @@ part of a configuration. Saving a settled structure would need physics state and
 
 ### Phase 5 — independent review
 
-- [ ] Review the full diff by a separate agent (fresh context): correctness against the issue,
+- [x] Review the full diff by a separate agent (fresh context): correctness against the issue,
       security (untrusted input), performance, accessibility, tests.
-- [ ] Address all significant findings (record skipped ones below).
+- [x] Address all significant findings (record skipped ones below).
 
 ### Phase 6 — verification
 
@@ -128,4 +128,34 @@ part of a configuration. Saving a settled structure would need physics state and
 
 ## Review findings
 
-(filled in after the review)
+Independent review (fresh-context agent) of the full diff. Addressed:
+
+1. **(Significant) A loaded preset stick showed as "Custom".** The Stick panel recognises presets
+   by identity; `parseSceneFile` now returns the preset object when a definition has exactly a
+   preset's name and values. Unit test (`toBe`) and an e2e check of the Preset select.
+2. A share link could rebuild the scene after a fatal error: `loadHash` does nothing while the
+   panel is disabled.
+3. A failed apply rebuilt the old scene, losing its motion and Settle state: the revert now only
+   restores the panels (the running scene was never swapped out), and `builder.load`'s undo
+   restores a pending field rebuild too.
+4. A share link arriving while an import ran was dropped: panel tasks now queue.
+5. Keyboard focus was lost when the busy buttons were disabled: they use `aria-disabled` while
+   busy instead.
+6. The error alert was revealed with its content already in it; it now stays rendered (empty
+   when there is no error), as does the status line. The builder no longer posts its own
+   "Loaded" message alongside the panel's.
+7. Loading an unchanged builder scene added an empty undo step, and always selected the last
+   stick: both fixed.
+8. A file with `stick-999999` loaded, then Add stick made an id the file format refused: loaded
+   sticks are renumbered `stick-1…N`.
+9. Tests added: migration loop (a pretend v3 schema), preset identity, renumbering, Undo after an
+   import (e2e).
+
+Not addressed, with reasons:
+
+- Redo steps cleared by a load stay cleared if the load's rebuild fails (`History` has no way to
+  restore them; a failed build of a validated configuration is an engine error, rare).
+- Repeating the same status message (a second Export) is not re-announced. Minor; the download
+  itself is the feedback.
+- No automated test of the failed-build revert in `main.ts`: a validated configuration does not
+  fail to build, so it would need a stubbed engine failure.

@@ -84,11 +84,12 @@ export interface BuilderHandle {
   /** Selects a stick, e.g. one clicked in the 3D view. */
   select(id: string): void;
   /**
-   * Makes `description` (already validated) the present, as one undo step, without rebuilding:
-   * a loaded configuration (#16) rebuilds once for everything it loads. Returns a function that
-   * takes the load back again, for when that rebuild fails.
+   * Makes `description` (already validated) the present, as one undo step unless it is the
+   * present already, without rebuilding: a loaded configuration (#16) rebuilds once for
+   * everything it loads. Returns a function that takes the load back again, for when that
+   * rebuild fails (the redo steps the load cleared stay cleared).
    */
-  load(description: SceneDescription, message: string): () => void;
+  load(description: SceneDescription): () => void;
   /** Call once per frame after stepping: advances Settle. */
   update(): void;
   disable(): void;
@@ -306,16 +307,21 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       render();
     },
     select: (id) => select(id),
-    load(description, message) {
-      const before = { selectedId, status };
+    load(description) {
+      const before = { selectedId, status, rebuildPending };
+      // The rebuild that follows builds the loaded description, so a pending edit's is not due.
       rebuildPending = false;
-      history.push(description);
-      selectedId = description.sticks.at(-1)?.id;
-      status = message;
+      const changed = JSON.stringify(description) !== JSON.stringify(history.present);
+      if (changed) history.push(description);
+      if (!description.sticks.some((s) => s.id === selectedId)) {
+        selectedId = description.sticks.at(-1)?.id;
+      }
+      // The Save and share section reports the load; one status message is enough.
+      status = '';
       render();
       return () => {
-        history.discard();
-        ({ selectedId, status } = before);
+        if (changed) history.discard();
+        ({ selectedId, status, rebuildPending } = before);
         render();
       };
     },

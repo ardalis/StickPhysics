@@ -583,8 +583,9 @@ body,
   font-size: 0.875rem;
 }
 
-.scene-file .hint:empty {
-  display: none;
+/* Status and alert regions stay rendered while empty (so they are announced); no gap. */
+.scene-file-messages > * {
+  margin: 0;
 }
 
 .scene-file .error p,

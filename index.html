@@ -141,8 +141,10 @@
               Share link
               <input id="scene-share-url" type="text" readonly spellcheck="false" />
             </label>
-            <p id="scene-file-status" class="hint" role="status"></p>
-            <div id="scene-file-error" class="error" role="alert" hidden></div>
+            <div class="scene-file-messages">
+              <p id="scene-file-status" class="hint" role="status"></p>
+              <div id="scene-file-error" class="error" role="alert"></div>
+            </div>
             <p class="hint">
               Saves the scene, the stick, the builder's sticks and the surface and gravity, not the
               motion: loading starts the scene again.

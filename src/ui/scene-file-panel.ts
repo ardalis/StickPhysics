@@ -48,11 +48,14 @@ export function bindSceneFilePanel(options: SceneFilePanelOptions): SceneFilePan
   const buttons = [exportButton, importButton, shareButton];
 
   let enabled = false;
-  /** An import, share or link load is in progress; the buttons wait for it. */
+  /**
+   * An import, share or link load is in progress. The buttons ignore clicks meanwhile
+   * (`aria-disabled`, so the focused one keeps focus) and share links wait their turn.
+   */
   let busy = false;
+  let queue: Promise<void> = Promise.resolve();
 
   const report = (message: string) => {
-    errorBox.hidden = true;
     errorBox.replaceChildren();
     status.textContent = message;
   };
@@ -67,8 +70,9 @@ export function bindSceneFilePanel(options: SceneFilePanelOptions): SceneFilePan
       item.textContent = problem; // untrusted text: never innerHTML
       list.append(item);
     }
+    // The alert region stays in the page (empty when there is no error), so screen readers
+    // announce what is added to it.
     errorBox.replaceChildren(heading, ...(problems.length > 0 ? [list] : []));
-    errorBox.hidden = false;
   };
 
   /** Parses and applies `text`; returns whether it loaded. */
@@ -87,26 +91,38 @@ export function bindSceneFilePanel(options: SceneFilePanelOptions): SceneFilePan
     return true;
   };
 
-  const whileBusy = async (task: () => Promise<void>) => {
-    if (busy) return;
-    busy = true;
-    refresh();
-    try {
-      await task();
-    } catch (error) {
-      console.error('StickPhysics: save and share failed', error);
-      reportErrors('Something went wrong. Try again.', []);
-    } finally {
-      busy = false;
+  /** Runs `task` after any task already running; one at a time. */
+  const enqueue = (task: () => Promise<void>): Promise<void> => {
+    const run = async () => {
+      busy = true;
       refresh();
-    }
+      try {
+        await task();
+      } catch (error) {
+        console.error('StickPhysics: save and share failed', error);
+        reportErrors('Something went wrong. Try again.', []);
+      } finally {
+        busy = false;
+        refresh();
+      }
+    };
+    queue = queue.then(run);
+    return queue;
+  };
+  /** A button's task: ignored while another task runs or the panel is disabled. */
+  const fromButton = (task: () => Promise<void>) => {
+    if (!busy && enabled) void enqueue(task);
   };
 
   const refresh = () => {
-    for (const button of buttons) button.disabled = !enabled || busy;
+    for (const button of buttons) {
+      button.disabled = !enabled;
+      button.setAttribute('aria-disabled', String(busy));
+    }
   };
 
   exportButton.addEventListener('click', () => {
+    if (busy) return;
     const json = serializeSceneFile(options.current());
     const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
     const link = document.createElement('a');
@@ -118,14 +134,16 @@ export function bindSceneFilePanel(options: SceneFilePanelOptions): SceneFilePan
     report(`Exported the scene as ${EXPORT_FILE_NAME}.`);
   });
 
-  importButton.addEventListener('click', () => fileInput.click());
+  importButton.addEventListener('click', () => {
+    if (!busy) fileInput.click();
+  });
 
   fileInput.addEventListener('change', () => {
     const file = fileInput.files?.[0];
     // Cleared so choosing the same file again fires `change` again.
     fileInput.value = '';
     if (!file) return;
-    void whileBusy(async () => {
+    fromButton(async () => {
       const failure = `${file.name} could not be loaded.`;
       if (file.size > MAX_FILE_BYTES) {
         reportErrors(failure, [
@@ -138,7 +156,7 @@ export function bindSceneFilePanel(options: SceneFilePanelOptions): SceneFilePan
   });
 
   shareButton.addEventListener('click', () =>
-    whileBusy(async () => {
+    fromButton(async () => {
       const encoded = await encodeShareHash(
         serializeSceneFile(options.current(), { compact: true }),
       );
@@ -177,7 +195,9 @@ export function bindSceneFilePanel(options: SceneFilePanelOptions): SceneFilePan
       refresh();
     },
     loadHash(hash) {
-      return whileBusy(async () => {
+      // After a fatal error the panel is disabled, and a link must not rebuild the scene.
+      if (!enabled) return Promise.resolve();
+      return enqueue(async () => {
         const failure = 'The shared scene could not be loaded.';
         const decoded = await decodeShareHash(hash);
         if (!decoded.ok) {

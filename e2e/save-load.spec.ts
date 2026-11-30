@@ -62,6 +62,8 @@ async function buildScene(page: Page): Promise<void> {
 }
 
 test('export a file, then import it into a fresh page', async ({ page }, testInfo) => {
+  // Builds a scene, reloads and rebuilds it twice more: slower than one scene.
+  test.slow();
   await buildScene(page);
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export file' }).click();
@@ -81,6 +83,8 @@ test('export a file, then import it into a fresh page', async ({ page }, testInf
   await expect(page.getByRole('status').filter({ hasText: 'Loaded scene.json.' })).toBeVisible();
   await expect.poll(() => configuration(page)).toEqual(EXPECTED);
   await expect(page.getByRole('combobox', { name: 'Surface' })).toHaveValue('carpet');
+  // A preset stick loads as that preset, not as a custom stick with its values.
+  await expect(page.getByRole('combobox', { name: 'Preset' })).toHaveValue('jumbo');
 
   // A broken file changes nothing and says why.
   const again = page.waitForEvent('filechooser');
@@ -94,6 +98,13 @@ test('export a file, then import it into a fresh page', async ({ page }, testInf
   });
   await expect(page.getByRole('alert')).toContainText('bad.json could not be loaded.');
   expect(await configuration(page)).toEqual(EXPECTED);
+
+  // Loading is one builder undo step: Undo returns to the fresh page's empty builder.
+  await page.getByRole('button', { name: 'Undo' }).click();
+  // (The sim hook's stick reads the first stick, so read the builder's directly.)
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.builder!.sticks.length))
+    .toBe(0);
 });
 
 test('open a share link', async ({ page, context }) => {

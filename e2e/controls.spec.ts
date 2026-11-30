@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { waitForSim } from './support/sim';
 
 // Simulation controls (#11). Assertions read sim state through `window.__stickPhysics` (sim
 // units: cm, s) or visible UI, never canvas pixels (see the `physics-testing` skill).
@@ -33,9 +34,7 @@ test.beforeEach(async ({ page }) => {
     if (message.type() === 'error') errors.push(message.text());
   });
   await page.goto('./');
-  await expect
-    .poll(() => page.evaluate(() => window.__stickPhysics?.physics), { timeout: 15_000 })
-    .toBe('ready');
+  await waitForSim(page);
   await expect(page.getByRole('button', { name: 'Pause' })).toBeEnabled();
 });
 

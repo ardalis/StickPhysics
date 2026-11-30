@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { waitForSim } from './support/sim';
 
 // Assertions read simulation state through `window.__stickPhysics` (sim units: cm, s), never
 // canvas pixels (see the `physics-testing` skill).
@@ -9,13 +10,6 @@ const REST_SPEED_CM_PER_S = 0.05;
 // One 9-segment stick runs at about 2× real time on a fast core (ADR 001); CI machines may be
 // several times slower, so wait generously.
 const SETTLE_TIMEOUT_MS = 30_000;
-
-async function waitForSim(page: Page) {
-  await expect
-    .poll(() => page.evaluate(() => window.__stickPhysics?.physics), { timeout: 15_000 })
-    .toBe('ready');
-  await expect.poll(() => page.evaluate(() => window.__stickPhysics?.sim !== undefined)).toBe(true);
-}
 
 /** The stick's segments (the scene's bodies) and the sim clock. */
 const stick = (page: Page) =>

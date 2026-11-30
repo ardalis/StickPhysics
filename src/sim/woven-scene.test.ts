@@ -97,32 +97,40 @@ describe("DemoScene 'builder' preset with a woven description", () => {
 });
 
 describe('SceneSettler with a weave', () => {
-  it(
-    'Settle loads the weave and settles it; it stays tensioned at the settling ratio (#61)',
-    SLOW_TEST,
-    () => {
-      const scene = build(BASKET);
-      const sticks = scene.sticks.map((s) => s.stick);
-      const settler = new SceneSettler(scene.world, sticks, undefined, scene.weave);
-      expect(settler.startSettle()).toBe(true);
-      expect(sticks.every((s) => !s.held)).toBe(true);
-      let finished = 0;
-      const frames = Math.round(WEAVE_SETTLE_SECONDS / scene.world.frameDt);
-      for (let i = 0; i < frames; i++) {
-        scene.world.step();
-        if (settler.update()) finished++;
+  it('Settle loads the weave and settles it; it stays tensioned at play damping', SLOW_TEST, () => {
+    const scene = build(BASKET);
+    const sticks = scene.sticks.map((s) => s.stick);
+    const settler = new SceneSettler(scene.world, sticks, undefined, scene.weave);
+    expect(settler.startSettle()).toBe(true);
+    expect(sticks.every((s) => !s.held)).toBe(true);
+    let finished = 0;
+    let settledAfter = Number.POSITIVE_INFINITY;
+    const frames = Math.round(WEAVE_SETTLE_SECONDS / scene.world.frameDt);
+    for (let i = 0; i < frames; i++) {
+      scene.world.step();
+      if (settler.update()) {
+        finished++;
+        settledAfter = scene.world.time;
       }
-      expect(finished).toBe(1);
-      expect(settler.phase).toBe('settled');
-      expect(scene.weave!.tensioned).toBe(true);
-      expect(energy(scene)).toBeGreaterThan(TENSIONED);
-      expect(sticks.every((s) => s.dampingRatio === STICK_SIM_TUNING.settlingDampingRatio)).toBe(
-        true,
-      );
-      const ke = sticks.reduce((sum, s) => sum + s.kineticEnergy(), 0);
-      expect(ke).toBeLessThan(energyToSim(1e-9));
-    },
-  );
+    }
+    expect(finished).toBe(1);
+    // It ended because the weave came to rest, not because time ran out.
+    expect(settledAfter).toBeLessThan(WEAVE_SETTLE_SECONDS);
+    expect(settler.phase).toBe('settled');
+    expect(scene.weave!.tensioned).toBe(true);
+    expect(sticks.every((s) => s.dampingRatio === STICK_SIM_TUNING.playDampingRatio)).toBe(true);
+
+    // Then it holds at play damping (the rest of the 4 s, and 2 s more), tensioned and still.
+    const stored = energy(scene);
+    expect(stored).toBeGreaterThan(TENSIONED);
+    let maxKe = 0;
+    for (let i = 0; i < Math.round(2 / scene.world.frameDt); i++) {
+      scene.world.step();
+      if (i % 24 === 0) maxKe = Math.max(maxKe, ...sticks.map((s) => s.kineticEnergy()));
+    }
+    expect(maxKe).toBeLessThan(energyToSim(1e-9));
+    expect(Math.abs(energy(scene) - stored) / stored).toBeLessThan(0.001);
+  });
 
   it(
     'Reset restores the loading of the state it returns to: built, part-loaded or settled',

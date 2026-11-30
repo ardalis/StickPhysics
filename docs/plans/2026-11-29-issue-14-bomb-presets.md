@@ -8,14 +8,17 @@ Branch: `feat/14-bomb-presets`.
 #13 (ADR 004) left a proven bomb, `BASKET_WEAVE` (`src/sim/weave.ts`): a 3 × 3 basket weave of
 six standard sticks that holds by friction for 5 s at the settling damping ratio ζ = 0.5. The
 classic diagonal 4- and 5-stick bombs relax to straight, tilted sticks in this model (ADR 004).
-At the play ratio the free tips flutter (#61, being fixed in parallel), so presets keep ζ = 0.5
-after they settle until #61 lands.
+At the play ratio the free tips fluttered (#61). #61 merged while this was in progress (PR #77,
+the cause was Jolt skipping slow rotations, fixed by #34 / PR #74), so after merging `main` the
+presets settle at ζ = 0.5 and then hold at the play ratio, ζ = 0.05, as `weave.test.ts` now does.
 
 The issue's task list asked for a basic 4-stick bomb, a 5-stick star, and a cobra weave (stretch).
 The first two are known not to hold (ADR 004); this plan ships the weaves that do and updates the
 task list to match.
 
 ## Layouts measured (headless, Vitest, ADR 001 world settings, table surface, ζ = 0.5, 0.5 s tension ramp)
+
+Measured before #74 merged; the two shipped presets were re-measured after it (below).
 
 "Settled" = the equilibrium detector (0.05 cm/s for 0.5 s) within 4–6 s of starting to load;
 the hold is 5 s after that. Utilization = the largest |F_t|/(μ·F_n) of contacts carrying ≥ 0.5 N.
@@ -38,6 +41,14 @@ So the second layout that holds is the same basket weave with mini sticks; the l
 basket weave holds but is over the modulus of rupture with standard sticks and at the friction
 limit with jumbo ones, so it is not shipped.
 
+**The shipped presets after merging #74/#77**, through `DemoScene` (settle at ζ = 0.5, then a
+5 s hold at the play ratio ζ = 0.05; `bomb-presets.test.ts`):
+
+| Preset            | Settled | Stored | Hold KE   | Moved (in-plane / vertical) | Peak speed | Utilization | Stress |
+| ----------------- | ------- | ------ | --------- | --------------------------- | ---------- | ----------- | ------ |
+| basket-weave      | 1.93 s  | 118 mJ | 3.5e-13 J | 0.002 µm / 0.3 µm           | 0.005 cm/s | 0.37        | 0.62   |
+| mini-basket-weave | 1.34 s  | 39 mJ  | 3.6e-13 J | 0.2 µm / 0.3 µm             | 0.006 cm/s | 0.34        | 0.64   |
+
 ## Loading "already settled"
 
 **Settle at load time.** A pre-settled pose was measured first: the standard weave's settled
@@ -45,26 +56,27 @@ segment poses (rounded to 0.01 µm / 1e-9) loaded into a fresh world, rest angle
 **not** come back to rest (it moved 3.5 mm, KE 5.5e-6 J; contacts start cold, without the
 solver's warm-start impulses). The mini weave re-settled within 0.8 s after moving 0.35 mm. So
 `DemoScene` builds the preset stress-free, tensions it (0.5 s ramp) under ζ = 0.5 and steps until
-the equilibrium detector says it has settled (≤ 3 s of sim time) before the scene is handed to
-the app. The controller's initial snapshot is therefore the settled weave, and Reset returns to
-it. Cost: about 1.5 s of sim time stepped synchronously when the preset is chosen, measured in
-Chromium (Playwright, this machine) at **3.2 s** of wall time for the basket weave and **2.2 s**
-for the mini one. The Scene dropdown shows "Settling the bomb…" first and waits 200 ms (so
+the equilibrium detector says it has settled (≤ 3 s of sim time), then sets the play ratio,
+before the scene is handed to the app. The controller's initial snapshot is therefore the settled weave, and Reset returns to
+it. Cost: 1.3–1.9 s of sim time stepped synchronously when the preset is chosen, measured in
+Chromium (Playwright, this machine) at about **4.5 s** of wall time for the basket weave and
+**2.5 s** for the mini one (after #74; 3.2 s and 2.2 s before it, when the basket weave settled
+in 1.49 s). The Scene dropdown shows "Settling the bomb…" first and waits 200 ms (so
 arrowing through the list does not build every bomb on the way).
 
 Settling at other settings (sim time from the start of loading until the detector says at rest;
 the cap is 3 s, after which the scene loads where it got to, `DemoScene.bombSettleSeconds` is
 `Infinity` and the app warns on the console):
 
-| Preset            | table (default) | carpet  | wood floor | 0 g            | 2 g    | 50 m/s² |
-| ----------------- | --------------- | ------- | ---------- | -------------- | ------ | ------- |
-| basket-weave      | 1.49 s          | 1.90 s  | 3.9 s\*    | never (drifts) | 1.70 s | 2.41 s  |
-| mini-basket-weave | 1.36 s          | 6.2 s\* | 1.29 s     | never (drifts) | 1.33 s | 1.10 s  |
+| Preset            | table (default) | carpet | wood floor | 0 g            | 2 g    | 50 m/s² |
+| ----------------- | --------------- | ------ | ---------- | -------------- | ------ | ------- |
+| basket-weave      | 1.93 s          | > 3 s  | 2.68 s     | never (drifts) | 1.30 s | 1.34 s  |
+| mini-basket-weave | 1.34 s          | 1.10 s | > 3 s      | never (drifts) | 1.10 s | 1.06 s  |
 
-\* Past the 3 s cap: a free tip flutters (peaks ≈ 6–8 cm/s, no contact on it) before it comes to
-rest, with the stored energy kept (the weave holds); the same tip flutter as #61, here at
-ζ = 0.5 on another ground friction. At 0 g nothing presses the weave onto the ground and it
-drifts off. The hold is proven at the default table surface and standard gravity.
+(After merging #74.) Before #74, the over-cap cases were a free tip fluttering at ζ = 0.5
+(peaks ≈ 6–8 cm/s, no contact on it) for a few seconds before it came to rest, with the stored
+energy kept. At 0 g nothing presses the weave onto the ground and it drifts off. The hold is
+proven at the default table surface and standard gravity.
 
 ## Design
 
@@ -84,8 +96,9 @@ drifts off. The hold is proven at the default table surface and standard gravity
   their x, z and yaw; height and tilt come from the weave), held as described. A bomb preset is
   built from its description, released, and settled at load at ζ = 0.5. `DemoScene.weave`.
 - `src/sim/scene-settler.ts`: optional weave tension. Settle ramps the rest shapes to straight
-  (as a function of sim time since Settle started, so a Reset re-applies it exactly), runs
-  longer for a weave (`WEAVE_SETTLE_SECONDS`), and keeps ζ = 0.5 afterwards (#61).
+  every substep (as a function of the frame's sim time and the substep index since Settle
+  started, so a Reset re-applies it exactly), ends once the weave is loaded and at rest (the
+  equilibrium detector, at most `WEAVE_SETTLE_SECONDS` = 4 s), then returns to play damping.
 - `src/sim/scene-file.ts`: format version 2 writes `scene.crossings`; a migration gives version 1
   files an empty list, and a missing list reads as none. Crossing ids are renumbered with the
   sticks.
@@ -141,8 +154,10 @@ drifts off. The hold is proven at the default table surface and standard gravity
 
 - [x] `npm run verify` and `npm run test:e2e` pass
 - [x] Merge `origin/main`, push, open the PR (`Closes #14`)
-- [x] Update #14's task list; comment on #61 and #15 (presets hold at ζ = 0.5 for now), and on
-      #47 (format version, woven sticks ignore pose fields other than x, z, yaw)
+- [x] Merge `origin/main` (#61 merged meanwhile): switch presets and woven Settle to play damping
+      after settling, re-measure
+- [x] Update #14's task list; comment on #15 (presets hold at play damping, ready for explosion
+      triggers) and on #47 (format version, woven sticks ignore pose fields other than x, z, yaw)
 
 ## Assumptions
 
@@ -177,17 +192,20 @@ A separate agent reviewed the full diff. Addressed:
 7. **Edit in builder dropped focus** (the button hides): focus moves to the Scene select.
 8. **Arrowing through the Scene list built every bomb on the way:** the bomb build waits 200 ms
    and only the latest choice runs; loading a configuration cancels a pending one.
-9. Nits: the settler's substep listener now sets the tension only when it changes (and its
-   comment is fixed); the crossing-count cap uses the file's stick count; plan text corrected.
+9. **The builder's woven Settle had a fixed length.** After merging #74 it mattered: the
+   builder's Settle of the basket weave never came to rest. Two causes, both fixed: the settler
+   stepped the loading ramp once a frame (sim time only advances per frame), and that stepped
+   ramp left the tips in a flutter that never died down (the same build with `Weave.tension`'s
+   per-substep ramp settles in 1.93 s), so the ramp now advances every substep; and a weave's
+   Settle now ends on the equilibrium detector (capped at 4 s) instead of a fixed time, so it
+   switches to play damping only once at rest. Plain builder scenes keep #12's fixed 1 s.
+10. Nits: the settler's substep listener now sets the tension only when it changes (and its
+    comment is fixed); the crossing-count cap uses the file's stick count; plan text corrected.
 
 Not changed, with reasons:
 
 - **Import or share link of a bomb preset settles synchronously without the status:** rare,
   and routing `applyConfiguration` through the deferred path would mean more `main.ts` changes
   while #47 and #61 are in flight. The page still loads the bomb settled.
-- **The builder's woven Settle has a fixed 2.5 s length** rather than ending on equilibrium:
-  the presets come to rest at 1.3–1.5 s; an edited weave that needs longer saves a state that is
-  still moving slightly, as an edited plain builder scene already can. Ending Settle on the
-  equilibrium detector would change #12's Settle for every scene; left for #78.
 - **A loaded file can carry crossings whose geometry fails** only when the builder builds it:
   the builder then shows the error and keeps the running scene, as for any build error.

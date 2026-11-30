@@ -3,9 +3,9 @@
 // friction alone (no sleeping, no kinematic bodies), with every load-bearing contact inside its
 // friction cone. Reset returns to that settled state.
 //
-// The presets keep the settling damping ratio (ζ = 0.5) after loading, as `weave.test.ts` does:
-// at the play ratio woven sticks' free tips flutter (#61). Joint damping cannot hold a stick
-// against sliding, so friction is still what holds the bomb.
+// A preset settles at the settling damping ratio (ζ = 0.5) and then holds at its sticks' play
+// ratio (ζ = 0.05), as `weave.test.ts` does since #61. Joint damping cannot hold a stick against
+// sliding, so friction is what holds the bomb.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   BOMB_PRESETS,
@@ -15,7 +15,7 @@ import {
 } from './bomb-presets';
 import { readContacts } from './contact-forces';
 import { DemoScene } from './demo-scene';
-import { EquilibriumDetector } from './equilibrium';
+import { DEFAULT_REST_SPEED, EquilibriumDetector } from './equilibrium';
 import { sceneDescriptionErrors } from './scene-description';
 import { SCENE_PRESETS } from './scene-presets';
 import { SimController } from './sim-controller';
@@ -29,19 +29,17 @@ import { BODY_DEFAULTS } from './world';
 /** The `physics-testing` rule: a stability test simulates at least 5 s. */
 const HOLD_TIME = 5;
 const SAMPLE_EVERY = 0.25;
-/** In-plane movement of any segment over the hold, cm (20 µm; measured ≤ 14 µm). */
+/** In-plane movement of any segment over the hold, cm (20 µm; measured ≤ 0.2 µm). */
 const MAX_IN_PLANE_CREEP = 0.002;
 /** Vertical movement, cm: resting contacts may sink within Jolt's 0.1 mm slop (ADR 001). */
 const MAX_VERTICAL_SETTLING = 0.01;
 /**
- * Fastest any point of a segment may move during the hold, cm/s. Measured: ≤ 0.008 for the mini
- * weave; the standard weave sits at ≤ 0.008 too, except that one free tip (a segment past the
- * outer crossings, touching nothing) ticks once, about 2.9 s into the hold, to 0.19 cm/s, and is
- * back below the detector's 0.05 cm/s within 0.1 s with no measurable creep. A slipping crossing
- * moves at cm/s and more; 1 cm/s keeps a margin over the tick.
+ * Fastest any point of a segment may move during the hold, cm/s: the equilibrium detector's rest
+ * speed, so the bomb never stops counting as at rest. Measured ≤ 0.007 cm/s for both presets.
+ * (Before #34's fix, PR #74, a free tip of the standard weave ticked once to 0.19 cm/s.)
  */
-const MAX_HOLD_POINT_SPEED = 1;
-/** Largest stick kinetic energy during the hold (measured ≤ 2e-11 J; a flutter is ~1e-6 J). */
+const MAX_HOLD_POINT_SPEED = DEFAULT_REST_SPEED;
+/** Largest stick kinetic energy during the hold (measured ≤ 4e-13 J; a flutter is ~1e-6 J). */
 const MAX_HOLD_KE = energyToSim(1e-9);
 /** Contacts carrying at least this much bear the load (as in `weave.test.ts`). */
 const LOAD_BEARING_FORCE = forceToSim(0.5);
@@ -189,10 +187,11 @@ describe.each(Object.keys(BOMB_PRESETS) as BombPreset[])('bomb preset %s', (pres
       expect(body.jolt.GetMotionProperties().GetLinearDamping()).toBe(0);
       expect(body.jolt.GetMotionProperties().GetAngularDamping()).toBe(0);
     }
-    // ζ = 0.5 until #61 lets woven sticks hold at the play ratio.
-    for (const { stick } of scene.sticks) {
-      expect(stick.dampingRatio).toBe(STICK_SIM_TUNING.settlingDampingRatio);
-    }
+    // Settled at ζ = 0.5, then back to each definition's play ratio for the hold (and play).
+    BOMB_PRESETS[preset].description.sticks.forEach((s, i) => {
+      expect(scene.sticks[i]!.stick.dampingRatio).toBe(s.definition.dampingRatio);
+      expect(s.definition.dampingRatio).toBe(STICK_SIM_TUNING.playDampingRatio);
+    });
   });
 
   it('is tensioned: every stick stays bent, below the modulus of rupture, without leaking', () => {

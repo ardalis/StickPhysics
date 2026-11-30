@@ -335,8 +335,9 @@ function buildDescription(
 /**
  * A bomb preset (#14): its woven description, built with every stick released under the settling
  * damping ratio, then loaded and stepped until it is at rest (`settleWeave`), so the scene starts
- * settled and its initial snapshot (what Reset restores) is the settled bomb. The sticks keep
- * the settling ratio: at the play ratio the woven sticks' free tips flutter (#61).
+ * settled and its initial snapshot (what Reset restores) is the settled bomb. Then every stick
+ * goes back to its definition's (play) damping ratio, which explosions (#15) run at; the weave
+ * holds there since #61. Spring settings are not in snapshots, and nothing changes them later.
  */
 function buildBomb(
   world: PhysicsWorld,
@@ -347,7 +348,11 @@ function buildBomb(
     dampingRatio: STICK_SIM_TUNING.settlingDampingRatio,
   });
   const weave = built.weave!;
-  return { sticks: built.sticks, weave, settleSeconds: settleWeave(world, weave) };
+  const settleSeconds = settleWeave(world, weave);
+  built.sticks.forEach(({ stick }, i) =>
+    stick.setDampingRatio(description.sticks[i]!.definition.dampingRatio),
+  );
+  return { sticks: built.sticks, weave, settleSeconds };
 }
 
 function validGravity(value: number): number {

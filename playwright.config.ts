@@ -49,6 +49,13 @@ if (DIST_DIR !== 'dist' && !isRunDirName(DIST_DIR)) {
   throw new Error(`E2E_DIST_DIR must be 'dist' or '${E2E_DIST_ROOT}/<name>', not '${DIST_DIR}'.`);
 }
 const BYPASS_LOCK = DIST_DIR === 'dist' ? '' : ' --bypass-lock';
+// Playwright empties `outputDir` when a run starts, so two local runs in one checkout sharing
+// `test-results/` would delete each other's traces and screenshots (#60). Runs with their own
+// build directory also get their own artifacts directory, named the same way. CI keeps the
+// default (`test-results/`). Local runs use the `list` reporter, so there is no HTML report folder
+// to separate. Old per-run folders are left for debugging; `test-results/` is gitignored.
+const OUTPUT_DIR =
+  DIST_DIR === 'dist' ? undefined : `test-results/${DIST_DIR.slice(RUN_DIR_PREFIX.length)}`;
 const HOST = '127.0.0.1';
 const BASE_URL = `http://${HOST}:${PORT}/StickPhysics/`;
 
@@ -86,6 +93,7 @@ export default defineConfig({
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
   globalSetup: './e2e/support/global-setup.ts',
   globalTeardown: './e2e/support/global-teardown.ts',
+  ...(OUTPUT_DIR && { outputDir: OUTPUT_DIR }),
   use: {
     baseURL: BASE_URL,
     trace: 'on-first-retry',

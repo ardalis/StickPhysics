@@ -11,13 +11,7 @@
  * `WorldSnapshot` for what a snapshot does and does not include, and
  * `docs/plans/2026-11-29-issue-011-sim-controls.md` for why.
  */
-import {
-  loadBearingForce,
-  readContacts,
-  summarizeFriction,
-  NEAR_SLIP_UTILIZATION,
-  type FrictionSummary,
-} from './contact-forces';
+import { readContacts, summarizeFriction, type FrictionSummary } from './contact-forces';
 import { ContactCounter } from './contacts';
 import { EquilibriumDetector, type EquilibriumOptions } from './equilibrium';
 import { totalKineticEnergy, type ElasticEnergySource } from './energy';
@@ -59,13 +53,10 @@ export interface StabilityReport {
   readonly restingFor: number;
   /** The fastest body's peak point speed, cm/s. */
   readonly maxSpeed: number;
+  /** The rest speed the detector uses, cm/s. */
+  readonly restSpeed: number;
   /** Per-contact friction utilization, summarised. */
   readonly friction: FrictionSummary;
-  /**
-   * Bodies with a load-bearing contact at or above `NEAR_SLIP_UTILIZATION` of its friction limit,
-   * while the structure has not settled: slipping, or about to.
-   */
-  readonly slipping: ReadonlySet<SimBody>;
 }
 
 /** What the debug overlay shows. Energies are in sim units (see `energyFromSim`). */
@@ -161,7 +152,8 @@ export class SimController {
   /**
    * The stability readout (#13), or undefined while tracking is off. Settling is judged on every
    * frame since tracking started (or the last reset); the friction readout is read now, from the
-   * solver's last step, and cached until the next step.
+   * solver's last step (one Jolt state save), and cached until the next step. Call it a few times
+   * a second (the overlay does), not every frame; {@link isUnstable} is the cheap per-frame check.
    */
   stability(): StabilityReport | undefined {
     this.assertAlive();
@@ -169,26 +161,26 @@ export class SimController {
     if (!detector) return undefined;
     const frame = this.world.frameCount;
     if (this.cachedStability?.frame === frame) return this.cachedStability.report;
-    const contacts = readContacts(this.world);
     const state = detector.state;
-    const slipping = new Set<SimBody>();
-    if (!state.settled) {
-      const minForce = loadBearingForce(contacts);
-      for (const c of contacts) {
-        if (c.normalForce <= 0 || c.normalForce < minForce) continue;
-        if (c.utilization < NEAR_SLIP_UTILIZATION) continue;
-        for (const body of [c.body1, c.body2]) if (body?.jolt.IsDynamic()) slipping.add(body);
-      }
-    }
     const report: StabilityReport = {
       settled: state.settled,
       restingFor: state.restingFor,
       maxSpeed: state.maxSpeed,
-      friction: summarizeFriction(contacts),
-      slipping,
+      restSpeed: detector.restSpeed,
+      friction: summarizeFriction(readContacts(this.world)),
     };
     this.cachedStability = { frame, report };
     return report;
+  }
+
+  /**
+   * Whether `body` was moving faster than the rest speed in the last tracked frame while the
+   * structure had not settled: slipping or otherwise unstable (#13). Cheap (no contact read), for
+   * highlighting every frame. False while tracking is off.
+   */
+  isUnstable(body: SimBody): boolean {
+    const detector = this.detector;
+    return detector !== undefined && !detector.settled && detector.isMoving(body);
   }
 
   /** Measured simulated s per wall s; 0 while paused. */

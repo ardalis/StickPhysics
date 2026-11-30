@@ -103,6 +103,48 @@ describe('readContacts', () => {
     expect(NEAR_SLIP_UTILIZATION).toBeLessThan(1);
   });
 
+  it('turns the normal into the world frame when both bodies are rotated differently', () => {
+    const world = new PhysicsWorld();
+    worlds.push(world);
+    // A slab stood on its side (its top is its local +x face) and a box lying on its side.
+    const slab = world.addBox({
+      halfExtents: vec3(1, 50, 20),
+      position: vec3(0, 0, 0),
+      rotation: { x: 0, y: 0, z: Math.SQRT1_2, w: Math.SQRT1_2 },
+      motion: 'static',
+      friction: MU,
+    });
+    const box = world.addBox({
+      halfExtents: vec3(2, 1, 0.5),
+      position: vec3(0, 1.5, 0),
+      rotation: { x: Math.SQRT1_2, y: 0, z: 0, w: Math.SQRT1_2 },
+      motion: 'dynamic',
+      mass: MASS,
+      friction: MU,
+    });
+    stepFor(world, 0.5);
+    const [c] = readContacts(world);
+    expect(relativeError(c!.normalForce, MASS * GRAVITY_SIM)).toBeLessThan(STATICS_TOLERANCE);
+    const up = c!.body1 === slab ? 1 : -1;
+    expect(c!.body1 === box || c!.body2 === box).toBe(true);
+    expect(up * c!.normal.y).toBeCloseTo(1, 4);
+    for (const p of c!.points) expect(p.y).toBeCloseTo(1, 2);
+  });
+
+  it('reads twisting friction at its limit while a box spins on the ground', () => {
+    const { world, box } = boxOnIncline(0);
+    stepFor(world, 0.5);
+    const J = world.jolt;
+    const spin = new J.Vec3(0, 20, 0);
+    world.bodyInterface.SetAngularVelocity(box.jolt.GetID(), spin);
+    J.destroy(spin);
+    world.step();
+    const [c] = readContacts(world);
+    expect(c!.angularUtilization).toBeGreaterThan(0.99);
+    expect(c!.angularUtilization).toBeLessThan(1.01);
+    expect(c!.frictionTorque).toBeGreaterThan(0);
+  });
+
   it('skips unloaded contacts in the summary', () => {
     expect(summarizeFriction([])).toEqual({
       loadedContacts: 0,

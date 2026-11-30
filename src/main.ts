@@ -182,8 +182,8 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
   sceneControls.showPressPoints(demo.pressPoints?.list());
   try {
     for (const s of demo.sticks) {
-      // Glows while one of its contacts is near slipping and the scene has not settled (#13).
-      const highlight = () => s.stick.segments.some((b) => controller.stability()?.slipping.has(b));
+      // Glows while it moves and the scene has not settled, with the overlay shown (#13).
+      const highlight = () => s.stick.segments.some((b) => controller.isUnstable(b));
       view?.addStickView(s.stick, s.stick.params, STICK_COLOR, { highlight });
     }
     addPressPointViews(demo);
@@ -302,6 +302,13 @@ function simHook(demo: DemoScene, controller: SimController): SimTestHook {
     },
     get pressRampComplete() {
       return demo.pressPoints?.rampComplete ?? true;
+    },
+    get sticks() {
+      return demo.sticks.map((s) => ({
+        name: s.name,
+        elasticEnergy: s.stick.elasticEnergy(),
+        maxStressRatio: Math.max(0, ...s.stick.jointStressRatios()),
+      }));
     },
     get stability() {
       const s = controller.stability();

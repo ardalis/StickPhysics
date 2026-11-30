@@ -28,5 +28,10 @@ test('the debug overlay shows when the scene has settled and how close contacts 
   // Inside the friction cone. A dropped stick lands slightly bent and friction holds that
   // residual bend, so some of its ground contacts sit right at the limit (≈ 1) without moving.
   expect(stability.maxFrictionUtilization).toBeLessThanOrEqual(1.01);
+  // Per-stick stored energy: the demo's one stick, at rest.
+  const sticks = await page.evaluate(() => window.__stickPhysics!.sim!.sticks);
+  expect(sticks).toHaveLength(1);
+  expect(sticks[0]!.elasticEnergy).toBeGreaterThanOrEqual(0);
+  expect(sticks[0]!.maxStressRatio).toBeLessThan(1);
   expect(errors).toEqual([]);
 });

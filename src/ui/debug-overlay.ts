@@ -62,10 +62,14 @@ export function formatOverlayRows(
   ];
 }
 
-/** "yes (2.3 s)", or "no (1.2 mm/s)" with the fastest body's speed. */
+/**
+ * "yes (2.3 s)" once settled; "settling" while everything is slow but not yet for the settle
+ * time (or before the first tracked step); "no (1.2 mm/s)" with the fastest body's speed.
+ */
 export function formatSettled(stability: StabilityReport | undefined): string {
   if (!stability) return '—';
   if (stability.settled) return `yes (${stability.restingFor.toFixed(1)} s)`;
+  if (stability.maxSpeed <= stability.restSpeed) return 'settling';
   return `no (${formatSpeed(stability.maxSpeed)})`;
 }
 
@@ -78,10 +82,10 @@ export function formatFriction(stability: StabilityReport | undefined): string {
   return `max ${f.maxUtilization.toFixed(2)}${near}`;
 }
 
-/** Sim speed (cm/s) → "1.2 mm/s" (three significant figures). */
+/** Sim speed (cm/s) → "1.2 mm/s" (two significant figures) or "0.310 m/s" (three). */
 function formatSpeed(cmPerSecond: number): string {
   const mm = cmPerSecond * 10;
-  return mm >= 100 ? `${(mm / 1000).toPrecision(3)} m/s` : `${Number(mm.toPrecision(2))} mm/s`;
+  return mm >= 100 ? `${(mm / 1000).toPrecision(3)} m/s` : `${mm.toPrecision(2)} mm/s`;
 }
 
 /** Smallest energy shown as a number, mJ; below it (e.g. resting jitter) shows "< 0.001 mJ". */

@@ -264,16 +264,18 @@ describe('SimController stability (#13)', () => {
   });
 
   it('settles a dropped box and reads its contact; reset starts settling over', () => {
-    const { controller } = setup({ paused: true, trackStability: true });
-    stepFrames(controller, 24); // falling
+    const { box, controller } = setup({ paused: true, trackStability: true });
+    stepFrames(controller, 12); // falling (lands at ≈ 0.096 s)
     expect(controller.stability()).toMatchObject({ settled: false });
-    stepFrames(controller, 480); // landed, then at rest for well over 0.5 s
+    expect(controller.isUnstable(box)).toBe(true);
+    stepFrames(controller, 492); // landed, then at rest for well over 0.5 s
     const settled = controller.stability()!;
     expect(settled.settled).toBe(true);
     expect(settled.restingFor).toBeGreaterThan(0.5);
     expect(settled.friction.loadedContacts).toBe(1);
     expect(settled.friction.maxUtilization).toBeLessThan(0.01);
-    expect(settled.slipping.size).toBe(0);
+    expect(settled.restSpeed).toBeGreaterThan(0);
+    expect(controller.isUnstable(box)).toBe(false);
     // Cached per frame: the same object until the next step.
     expect(controller.stability()).toBe(settled);
 
@@ -281,7 +283,7 @@ describe('SimController stability (#13)', () => {
     expect(controller.stability()!.settled).toBe(false);
   });
 
-  it('flags a box sliding on the ground as slipping', () => {
+  it('flags a box sliding on the ground as unstable, and its contact as at the limit', () => {
     const { world, box, controller } = setup({ paused: true, trackStability: true });
     stepFrames(controller, 240); // resting
     const J = world.jolt;
@@ -292,6 +294,6 @@ describe('SimController stability (#13)', () => {
     const report = controller.stability()!;
     expect(report.settled).toBe(false);
     expect(report.friction.nearSlipping).toBe(1);
-    expect([...report.slipping]).toEqual([box]);
+    expect(controller.isUnstable(box)).toBe(true);
   });
 });

@@ -284,7 +284,7 @@ export function buildWeave(
   design: WeaveDesign,
   options: BuildWeaveOptions = {},
 ): Weave {
-  const sim: StickSimOptions = { torsion: true, ...options.sim };
+  const sim: StickSimOptions = { ...options.sim, torsion: options.sim?.torsion ?? true };
   const sticks: SegmentedStick[] = [];
   try {
     for (const spec of design.sticks) {
@@ -327,6 +327,7 @@ function createWeave(
   builtAngles: readonly (readonly number[])[],
 ): Weave {
   let tensioned = false;
+  let stopRamp: (() => void) | undefined;
   return {
     design,
     plan,
@@ -338,8 +339,14 @@ function createWeave(
       if (!(seconds >= 0) || !Number.isFinite(seconds)) {
         throw new RangeError(`tension: seconds must be a finite number ≥ 0, got ${seconds}`);
       }
+      stopRamp?.(); // one ramp at a time: a new one restarts from the built shape
+      tensioned = false;
       let elapsed = 0;
       const stop = world.onBeforeSubstep((h) => {
+        if (sticks.some((s) => s.isRemoved)) {
+          stop();
+          return;
+        }
         elapsed += h;
         const f = seconds > 0 ? Math.min(1, elapsed / seconds) : 1;
         const keep = 1 - f * f * (3 - 2 * f);
@@ -349,7 +356,11 @@ function createWeave(
           stop();
         }
       });
-      return stop;
+      stopRamp = () => {
+        stop();
+        stopRamp = undefined;
+      };
+      return stopRamp;
     },
     setDampingRatio(dampingRatio: number) {
       for (const stick of sticks) stick.setDampingRatio(dampingRatio);

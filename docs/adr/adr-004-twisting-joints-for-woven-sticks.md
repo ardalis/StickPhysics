@@ -78,7 +78,7 @@ With × 10, the same floor ADR 002 uses for bending, it came to rest.
 The fluttering segments are the free tips beyond the outer crossings, and they touch nothing; the
 weave stays tensioned (stored energy within 0.1%) while they flap. A single twisting-joint stick
 held by three press points is stable at ζ = 0.05, so the joint alone is not unstable. The cause is
-not yet known; it is tracked as a follow-up issue (see Open Issues).
+not yet known; it is tracked in [#61](https://github.com/ardalis/StickPhysics/issues/61).
 
 **Friction readout.** Jolt 1.1.2's contact cache keeps, per manifold, the solver's accumulated
 non-penetration impulse per point and the linear and angular friction impulses, and
@@ -111,7 +111,7 @@ listener?
    segment lengths apart, so each lands on a segment centre.
 4. **The headline hold uses the settling damping ratio** (ζ = 0.5, `STICK_SIM_TUNING`). Joint
    damping only resists joints bending relative to each other; it cannot hold a stick against
-   sliding, so friction is still what holds the weave. Holding at the play ratio is a follow-up.
+   sliding, so friction is still what holds the weave. Holding at the play ratio is #61.
 5. **Friction is read from Jolt's contact cache** (`readContacts` in
    `src/sim/contact-forces.ts`), not from a contact listener. `ContactCounter` keeps the one
    listener Jolt allows.
@@ -127,7 +127,7 @@ edge contacts is geometric, so no friction value or weave layout we found fixes 
 
 **Rejected for now because:** it changes the model behind every validated preset (ADR 001's
 release numbers, ADR 002's rule, #9's and #21's tests), and the play-damping flutter is not
-understood yet. Making it the default needs those re-measured. That is a follow-up decision.
+understood yet. Making it the default needs those re-measured: #62.
 
 ### Option 3: A `SwingTwistConstraint` per joint
 
@@ -173,7 +173,8 @@ impulses gives a utilization that is exact by construction and needs no listener
 
 - **The hold is proven at ζ = 0.5, not the play ratio 0.05.** At ζ ≤ 0.3 the free tips flutter.
   Explosion work (#15) at play damping will hit this. Mitigation: settle at ζ = 0.5
-  (`Weave.setDampingRatio` / `SegmentedStick.setDampingRatio` switch later); follow-up issue.
+  (`Weave.setDampingRatio` / `SegmentedStick.setDampingRatio` switch later);
+  [#61](https://github.com/ardalis/StickPhysics/issues/61).
 - **The readout depends on Jolt's binary state layout.** A Jolt upgrade could change it.
   Mitigation: the parser bounds-checks, and the statics tests fail loudly if the layout moves.
 - **Statically indeterminate contacts read high.** A stick lying on the ground can sit at a
@@ -189,8 +190,9 @@ impulses gives a utilization that is exact by construction and needs no listener
 ## Open Issues
 
 - The play-damping tip flutter (cause unknown: not the joint alone, not the timestep, not
-  inertia). Follow-up issue.
-- Whether twisting joints should become the default for all sticks (Option 2).
+  inertia): [#61](https://github.com/ardalis/StickPhysics/issues/61).
+- Whether twisting joints should become the default for all sticks (Option 2):
+  [#62](https://github.com/ardalis/StickPhysics/issues/62).
 
 ## Future Considerations
 

@@ -25,7 +25,7 @@ import {
   type Quat,
   type Vec3,
 } from './math';
-import type { StickDefinition } from './stick-definition';
+import { MAX_DAMPING_RATIO, type StickDefinition } from './stick-definition';
 import {
   jointAnglesFromRotations,
   stressRatioPerRadian,
@@ -147,8 +147,10 @@ export class SegmentedStick {
    * with the same formula as `mapStickToSim`. {@link params} keeps the ratio it was built with.
    */
   setDampingRatio(dampingRatio: number): void {
-    if (!(dampingRatio >= 0) || !Number.isFinite(dampingRatio)) {
-      throw new RangeError(`setDampingRatio: ζ must be a finite number ≥ 0, got ${dampingRatio}`);
+    if (!(dampingRatio >= 0 && dampingRatio <= MAX_DAMPING_RATIO)) {
+      throw new RangeError(
+        `setDampingRatio: ζ must be between 0 and ${MAX_DAMPING_RATIO}, got ${dampingRatio}`,
+      );
     }
     const p = this.params;
     // c = ζ·2·√(k·I/2) with the solver inertia (as in mapStickToSim).

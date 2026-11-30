@@ -8,7 +8,7 @@
 // moves by millimetres. Doubling the substep rate or the bend inertia does not cure it. Joint
 // damping only resists joints bending relative to each other; it cannot hold a stick against
 // sliding, so friction is still what holds the weave. ADR 004 has the measurements; the flutter is
-// a follow-up issue.
+// #61.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readContacts, type ContactReading } from './contact-forces';
 import { EquilibriumDetector } from './equilibrium';
@@ -44,9 +44,11 @@ const MAX_VERTICAL_SETTLING = 0.01;
 const MAX_HOLD_KE = energyToSim(1e-9);
 /**
  * Contacts carrying at least this force bear the weave's load (the nine crossings carry
- * 6–26 N). Below it are slivers where a crossing straddles a segment boundary (< 0.03 N, < 0.2%
- * of the load): these may sit at the friction limit and shear by micrometres without moving any
- * stick, so they are counted but not required to be inside the cone.
+ * 5–26 N). Below it are incidental contacts: a stick's edge or tip grazing a neighbour or the
+ * ground (< 0.05 N, < 0.2% of the load). Those may sit at the friction limit without moving any
+ * stick (a statically indeterminate share of almost nothing), so they are counted, not required
+ * to be inside the cone. This is the same cut as the overlay's `LOAD_BEARING_SHARE` (1% of the
+ * largest contact force, ≈ 0.26 N here), rounded up.
  */
 const LOAD_BEARING_FORCE = forceToSim(0.5);
 /** Load-bearing contacts must keep this much friction in reserve: |F_t| ≤ 0.8·μ·F_n. */
@@ -210,7 +212,9 @@ describe('BASKET_WEAVE: a six-stick bomb held by friction', () => {
     expect(BODY_DEFAULTS.allowSleeping).toBe(false);
     for (const body of world.allBodies()) {
       expect(body.jolt.IsKinematic()).toBe(false);
-      if (body.jolt.IsDynamic()) expect(body.jolt.GetMotionProperties().GetLinearDamping()).toBe(0);
+      if (!body.jolt.IsDynamic()) continue;
+      expect(body.jolt.GetMotionProperties().GetLinearDamping()).toBe(0);
+      expect(body.jolt.GetMotionProperties().GetAngularDamping()).toBe(0);
     }
     expect(allSegments(weave).every((s) => s.jolt.IsDynamic() && s.jolt.IsActive())).toBe(true);
   });
@@ -237,6 +241,8 @@ describe('BASKET_WEAVE: a six-stick bomb held by friction', () => {
   it('keeps every load-bearing contact inside its friction cone, with margin', () => {
     expect(result.loadBearingContacts).toBeGreaterThanOrEqual(9); // the nine crossings
     expect(result.maxLoadBearingUtilization).toBeLessThan(MAX_LOAD_BEARING_UTILIZATION);
+    // At most one or two incidental contacts (measured: 1) carry almost nothing at the limit.
+    expect(result.lightContactsAtLimit).toBeLessThanOrEqual(2);
   });
 });
 

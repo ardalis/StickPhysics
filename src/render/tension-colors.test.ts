@@ -53,11 +53,13 @@ describe('TensionColorizer', () => {
     // 5 per radian: the joint is at 0.5, the half stop.
     const colorizer = new TensionColorizer(ringS, vertexRing, 1, 5, STOPS);
     const out = new Float32Array(vertexRing.length * 3);
-    colorizer.colorize(poses, out);
+    expect(colorizer.colorize(poses, out)).toBe(true);
     expect(colorizer.jointRatios[0]).toBeCloseTo(0.5, 9);
     expect([...out.slice(0, 3)]).toEqual([1, 1, 1]);
     expect([...out.slice(3, 6)].map((v) => Number(v.toFixed(6)))).toEqual([1, 0.5, 0]);
     expect([...out.slice(6, 9)]).toEqual([...out.slice(3, 6)]);
     expect([...out.slice(9, 12)]).toEqual([1, 1, 1]);
+    // Unchanged poses: nothing to upload.
+    expect(colorizer.colorize(poses, out)).toBe(false);
   });
 });

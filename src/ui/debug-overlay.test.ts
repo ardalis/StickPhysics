@@ -70,14 +70,15 @@ describe('stability rows (#13)', () => {
     settled: false,
     restingFor: 0,
     maxSpeed: 0.123,
+    restSpeed: 0.05,
     friction: { loadedContacts: 9, maxUtilization: 0.374, nearSlipping: 0 },
-    slipping: new Set(),
   };
 
   it('shows whether the structure has settled', () => {
     expect(formatSettled(report)).toBe('no (1.2 mm/s)');
     expect(formatSettled({ ...report, maxSpeed: 31 })).toBe('no (0.310 m/s)');
     expect(formatSettled({ ...report, settled: true, restingFor: 2.34 })).toBe('yes (2.3 s)');
+    expect(formatSettled({ ...report, maxSpeed: 0.01 })).toBe('settling');
   });
 
   it('shows the highest friction use and the contacts near slipping', () => {

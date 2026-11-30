@@ -60,6 +60,7 @@ export class EquilibriumDetector {
     kineticEnergy: 0,
   };
   private readonly radii = new WeakMap<SimBody, number>();
+  private readonly moving = new Set<SimBody>();
 
   /**
    * Watches `bodies` (a list, or a function returning the current list); static and kinematic
@@ -95,8 +96,10 @@ export class EquilibriumDetector {
     );
     let maxSpeed = 0;
     let fastest: SimBody | undefined;
+    this.moving.clear();
     for (const body of bodies) {
       const speed = peakPointSpeed(body, this.radius(body));
+      if (speed > this.restSpeed) this.moving.add(body);
       if (speed > maxSpeed || fastest === undefined) {
         maxSpeed = speed;
         fastest = body;
@@ -118,9 +121,15 @@ export class EquilibriumDetector {
     return this.last;
   }
 
+  /** Whether `body` was faster than the rest speed in the last {@link update}. */
+  isMoving(body: SimBody): boolean {
+    return this.moving.has(body);
+  }
+
   /** Forgets the rest so far (e.g. after a reset or a poke): settling starts again. */
   reset(): void {
     this.restingSince = undefined;
+    this.moving.clear();
     this.last = { ...this.last, settled: false, restingFor: 0 };
   }
 

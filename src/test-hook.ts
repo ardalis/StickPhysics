@@ -59,8 +59,16 @@ export interface SimTestHook {
   readonly pressPoints: readonly PressPointSnapshot[];
   /** True once every remaining press point has ramped in (always true without press points). */
   readonly pressRampComplete: boolean;
+  /** Per-stick stored bending energy (sim units) and peak stress / modulus of rupture (#13). */
+  readonly sticks: readonly StickSnapshot[];
   /** Stability readout (#13); tracked only while the debug overlay is shown. */
   readonly stability: StabilitySnapshot | undefined;
+}
+
+export interface StickSnapshot {
+  readonly name: string;
+  readonly elasticEnergy: number;
+  readonly maxStressRatio: number;
 }
 
 export interface StabilitySnapshot {

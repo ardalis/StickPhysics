@@ -150,8 +150,9 @@ export interface StickSimParameters {
   /** Twist spring damping c_t = ζ·2·√(k_t·I_x/2), sim angular damping. */
   readonly twistDamping: number;
   /**
-   * Long-axis (x) inertia multiplier applied to `segmentInertia.x` (1 without torsion): the
-   * smallest scale ≥ 1 that keeps the twist joint at or below {@link MAX_JOINT_FREQUENCY}.
+   * Long-axis (x) inertia multiplier applied to `segmentInertia.x` (1 without torsion):
+   * max(`STICK_SIM_TUNING.bendInertiaScale`, the scale that keeps the twist joint at or below
+   * {@link MAX_JOINT_FREQUENCY}). A smaller scale left woven sticks moving (ADR 004).
    */
   readonly twistInertiaScale: number;
 
@@ -206,8 +207,8 @@ export function mapStickToSim(
   const effectiveInertia = bendInertia / 2;
   const damping = dampingRatio * 2 * Math.sqrt(stiffness * effectiveInertia); // N·m·s/rad
 
-  // Twist (ADR 004): k_t = G·J/ℓ; the long-axis inertia is scaled only as far as the joint
-  // frequency ceiling needs (twist inertia also slows a stick's roll, so keep it small).
+  // Twist (ADR 004): k_t = G·J/ℓ; the long-axis inertia gets the same × 10 floor as bending, or
+  // more if the joint frequency ceiling needs it.
   const torsion = options.torsion === true;
   const twistStiffness = torsion
     ? (STICK_TORSION.shearModulusRatio *

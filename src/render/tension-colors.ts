@@ -56,9 +56,13 @@ export function stressRatioAt(
   return at(k) * (1 - u) + at(k + 1) * u;
 }
 
+/** Stress-ratio change below which a stick's colours are left as they are (invisible). */
+export const COLOR_EPSILON = 1e-3;
+
 /** Colours a stick mesh by tension, reusing its buffers every frame. One per stick view. */
 export class TensionColorizer {
   private ratios = new Float64Array(0);
+  private written = false;
   private readonly ringColors: Float32Array;
 
   constructor(
@@ -77,14 +81,26 @@ export class TensionColorizer {
     return this.ratios;
   }
 
-  /** Writes per-vertex colours (3 floats each) for the stick in `poses` into `colors`. */
-  colorize(poses: readonly PoseLike[], colors: Float32Array): void {
+  /**
+   * Writes per-vertex colours (3 floats each) for the stick in `poses` into `colors`. Returns
+   * false (and writes nothing) when no joint's stress ratio moved by more than
+   * {@link COLOR_EPSILON} since the last call, so the caller can skip the GPU upload.
+   */
+  colorize(poses: readonly PoseLike[], colors: Float32Array): boolean {
     const joints = Math.max(0, poses.length - 1);
-    if (this.ratios.length !== joints) this.ratios = new Float64Array(joints);
+    let changed = !this.written;
+    if (this.ratios.length !== joints) {
+      this.ratios = new Float64Array(joints);
+      changed = true;
+    }
     for (let j = 0; j < joints; j++) {
       const bend = bendAngle(poses[j]!.rotation, poses[j + 1]!.rotation);
-      this.ratios[j] = Math.abs(bend) * this.perRadian;
+      const ratio = Math.abs(bend) * this.perRadian;
+      if (Math.abs(ratio - this.ratios[j]!) > COLOR_EPSILON) changed = true;
+      this.ratios[j] = ratio;
     }
+    if (!changed) return false;
+    this.written = true;
     for (let r = 0; r < this.ringS.length; r++) {
       tensionColor(
         stressRatioAt(this.ringS[r]!, this.segmentLength, this.ratios),
@@ -99,5 +115,6 @@ export class TensionColorizer {
       colors[3 * v + 1] = this.ringColors[r + 1]!;
       colors[3 * v + 2] = this.ringColors[r + 2]!;
     }
+    return true;
   }
 }

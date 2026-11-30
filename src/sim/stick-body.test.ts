@@ -2,10 +2,16 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { multiplyQuat, quatFromAxisAngle, rotateVec3, vec3 } from './math';
 import { createStick, jointAnglesFromRotations } from './stick-body';
 import { DEFAULT_STICK, stickDefinitionToSI } from './stick-definition';
-import { MAX_SEGMENT_COUNT, STICK_SIM_TUNING, mapStickToSim } from './stick-mapping';
+import {
+  MAX_SEGMENT_COUNT,
+  STICK_SIM_TUNING,
+  STICK_TORSION,
+  mapStickToSim,
+  torsionConstant,
+} from './stick-mapping';
 import { stepFor } from './testing/helpers';
 import { addRoundedSupport, applyForce } from './testing/stick-fixtures';
-import { forceToSim, massToSim } from './units';
+import { angularStiffnessFromSim, forceToSim, massToSim } from './units';
 import { MAX_CHAIN_LINKS, PhysicsWorld } from './world';
 
 const worlds: PhysicsWorld[] = [];
@@ -190,6 +196,128 @@ describe('jointAnglesFromRotations', () => {
     const [q0, q1] = bend(-0.2);
     const negated = { x: -q1!.x, y: -q1!.y, z: -q1!.z, w: -q1!.w };
     expect(jointAnglesFromRotations([q0!, negated])[0]).toBeCloseTo(-0.2, 9);
+  });
+});
+
+describe('twisting joints (torsion, ADR 004)', () => {
+  it('maps k_t = G·J/ℓ and scales the long-axis inertia only when asked', () => {
+    const hinge = mapStickToSim(DEFAULT_STICK);
+    expect(hinge).toMatchObject({ torsion: false, twistStiffness: 0, twistInertiaScale: 1 });
+    expect(hinge.segmentInertia.x).toBe(hinge.segmentInertiaPhysical.x);
+
+    const twist = mapStickToSim(DEFAULT_STICK, { torsion: true });
+    const si = twist.si;
+    const g = si.youngsModulus * STICK_TORSION.shearModulusRatio;
+    const kt = (g * torsionConstant(si.width, si.thickness)) / (si.length / twist.segmentCount);
+    expect(angularStiffnessFromSim(twist.twistStiffness)).toBeCloseTo(kt, 12);
+    // A 10 × 2 mm plank: J = w·t³·(1/3 − 0.21·0.2·(1 − 0.2⁴/12)) ≈ 2.331e-11 m⁴; with G = E/16
+    // that makes k_t ≈ 0.22·k (GJ/EI).
+    expect(torsionConstant(0.01, 0.002)).toBeCloseTo(2.3307e-11, 14);
+    expect(twist.twistStiffness / twist.jointStiffness).toBeCloseTo(0.2185, 3);
+    expect(twist.twistInertiaScale).toBe(STICK_SIM_TUNING.bendInertiaScale);
+    expect(twist.segmentInertia.x).toBeCloseTo(10 * twist.segmentInertiaPhysical.x, 12);
+    expect(twist.twistDamping).toBeGreaterThan(0);
+  });
+
+  it('bends a twisting-joint stick to its rest angles', () => {
+    const world = createWorld({ gravity: vec3(0, 0, 0) });
+    const stick = createStick(world, DEFAULT_STICK, {
+      position: vec3(0, 0, 0),
+      sim: { torsion: true, dampingRatio: STICK_SIM_TUNING.settlingDampingRatio },
+    });
+    expect(stick.joints).toHaveLength(8);
+    // A rest bend of 0.02 rad per joint: the free stick curls to it (energies are measured from
+    // straight, so it reads ½·k·θ² per joint).
+    stick.setRestAngles(stick.joints.map(() => 0.02));
+    stepFor(world, 0.5);
+    for (const angle of stick.jointAngles()) expect(angle).toBeCloseTo(0.02, 4);
+    for (const twist of stick.twistAngles()) expect(Math.abs(twist)).toBeLessThan(1e-4);
+    const expected = 8 * 0.5 * stick.params.jointStiffness * 0.02 ** 2;
+    expect(Math.abs(stick.elasticEnergy() / expected - 1)).toBeLessThan(1e-4);
+  });
+
+  it('twists by T/k_t at every joint under an end torque, and stores ½·k_t·φ²', () => {
+    const world = createWorld({ gravity: vec3(0, 0, 0) });
+    const stick = createStick(world, DEFAULT_STICK, {
+      position: vec3(0, 0, 0),
+      sim: { torsion: true, dampingRatio: STICK_SIM_TUNING.settlingDampingRatio },
+    });
+    const J = world.jolt;
+    world.bodyInterface.SetMotionType(
+      stick.segments[0]!.jolt.GetID(),
+      J.EMotionType_Kinematic,
+      J.EActivation_DontActivate,
+    );
+    const kt = stick.params.twistStiffness;
+    const torque = 0.02 * kt; // 0.02 rad of twist per joint
+    const tmp = new J.Vec3(torque, 0, 0);
+    const stop = world.onBeforeSubstep(() =>
+      world.bodyInterface.AddTorque(
+        stick.segments.at(-1)!.jolt.GetID(),
+        tmp,
+        J.EActivation_Activate,
+      ),
+    );
+    stepFor(world, 1);
+    stop();
+    J.destroy(tmp);
+    for (const twist of stick.twistAngles()) expect(twist).toBeCloseTo(0.02, 3);
+    for (const bend of stick.jointAngles()) expect(Math.abs(bend)).toBeLessThan(1e-4);
+    const expected = 8 * 0.5 * kt * 0.02 ** 2;
+    expect(Math.abs(stick.elasticEnergy() / expected - 1)).toBeLessThan(0.02);
+  });
+
+  it('changes the damping ratio at run time and rejects bad input', () => {
+    const world = createWorld();
+    for (const torsion of [false, true]) {
+      const stick = createStick(world, DEFAULT_STICK, {
+        position: vec3(0, 5, 0),
+        sim: { torsion },
+      });
+      expect(() => stick.setDampingRatio(0.5)).not.toThrow();
+      expect(() => stick.setDampingRatio(-1)).toThrow(RangeError);
+      expect(() => stick.setRestAngles([0])).toThrow(RangeError);
+      expect(() => stick.setRestAngles(stick.joints.map(() => Number.NaN))).toThrow(RangeError);
+    }
+    const J = world.jolt;
+    const twisting = createStick(world, DEFAULT_STICK, {
+      position: vec3(0, 12, 0),
+      sim: { torsion: true },
+    });
+    twisting.setDampingRatio(0.5);
+    const expected = mapStickToSim(DEFAULT_STICK, { torsion: true, dampingRatio: 0.5 });
+    const six = J.castObject(twisting.joints[0]!.jolt, J.SixDOFConstraint);
+    const axisDamping = (axis: number) =>
+      six.GetMotorSettings(axis as typeof J.SixDOFConstraintSettings_EAxis_RotationX)
+        .mSpringSettings.mDamping;
+    expect(axisDamping(J.SixDOFConstraintSettings_EAxis_RotationZ)).toBeCloseTo(
+      expected.jointDamping,
+      6,
+    );
+    expect(axisDamping(J.SixDOFConstraintSettings_EAxis_RotationX)).toBeCloseTo(
+      expected.twistDamping,
+      6,
+    );
+    expect(() => twisting.setDampingRatio(11)).toThrow(RangeError);
+    const hinge = createStick(world, DEFAULT_STICK, { position: vec3(0, 9, 0) });
+    hinge.setDampingRatio(0.5);
+    const damping = J.castObject(hinge.joints[0]!.jolt, J.HingeConstraint).GetMotorSettings()
+      .mSpringSettings.mDamping;
+    expect(damping).toBeCloseTo(
+      mapStickToSim(DEFAULT_STICK, { dampingRatio: 0.5 }).jointDamping,
+      6,
+    );
+  });
+
+  it('reports joint bending stress against the modulus of rupture', () => {
+    const world = createWorld({ gravity: vec3(0, 0, 0) });
+    const stick = createStick(world, DEFAULT_STICK, { position: vec3(0, 0, 0) });
+    stick.setRestAngles(stick.joints.map(() => 0.01));
+    stepFor(world, 0.5);
+    // The hinge's rest angle has the same sign as jointAngles().
+    for (const angle of stick.jointAngles()) expect(angle).toBeCloseTo(0.01, 4);
+    // σ = E·θ·(t/2)/ℓ = 12 GPa · 0.01 · 1 mm / 12.67 mm ≈ 9.5 MPa ≈ 0.095 of 100 MPa.
+    for (const r of stick.jointStressRatios()) expect(r).toBeCloseTo(0.0947, 3);
   });
 });
 

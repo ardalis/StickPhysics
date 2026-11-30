@@ -26,6 +26,7 @@ import { GROUND_COLORS, bindControls } from './ui/controls';
 import { createDebugOverlay } from './ui/debug-overlay';
 import { createHelp } from './ui/help';
 import { bindPanelDrawer } from './ui/panel-drawer';
+import { bindPanelLayout } from './ui/panel-layout';
 import { bindQuickBar } from './ui/quick-bar';
 import { bindSceneControls } from './ui/scene-controls';
 import { bindSceneFilePanel } from './ui/scene-file-panel';
@@ -163,6 +164,8 @@ const pressLayout = bindPressLayoutEditor({
 });
 // Phones (#111): the panels in a drawer, and the core actions on a bar below the view.
 const drawer = bindPanelDrawer();
+// Wide screens (#115): the scene settings panel stops above the simulation controls.
+bindPanelLayout();
 const quickBar = bindQuickBar();
 const help = createHelp({
   // Before the engine is ready nothing builds yet; the first scene it builds is this preset.

@@ -146,3 +146,21 @@ Findings and what was done:
 - [x] `npm run verify` passes (28 files, 374 unit tests, build)
 - [x] `npm run test:e2e` passes (26 tests)
 - [x] Merge origin/main, re-verify (417 unit, 29 e2e), open PR with `Closes #44`; comment on #13 about the API
+
+## Phase 7: Merge #13 (stability, tension colours) from main
+
+#13 merged while this PR was open. Its sticks carry per-vertex tension colours and a cyan
+"moving" glow while the debug overlay is shown.
+
+- [x] Merge origin/main; resolve `src/render/scene.ts` and `src/ui/debug-overlay.ts`
+- [x] `setColor` now sets the colorizer's relaxed colour. It keeps change detection (no-op for the
+      same colour) and requests a redraw rather than syncing at once. The next draw repaints.
+- [x] Tension colours follow the segment poses, so the sim state key covers them. `colorize`
+      runs only on draws.
+- [x] The glow (`StickViewOptions.highlight`) can change without a sim step: hiding the overlay
+      turns stability tracking off. `render()` reads each stick's highlight every frame (cheap)
+      and redraws only when one changed.
+- [x] E2E: on the three-point bend, Steps while paused bend the stick further (the stress ratio
+      rises) and are drawn. Hiding the overlay while a stick glows as moving is drawn; without the
+      highlight check, that test fails.
+- [x] `npm run verify` and `npm run test:e2e` pass after the merge

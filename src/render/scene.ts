@@ -3,8 +3,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Quat, Vec3 } from '../sim/math';
 import type { StickSimParameters } from '../sim/stick-mapping';
 import { lengthFromSim } from '../sim/units';
+import { stressRatioPerRadian } from '../sim/tension';
 import { RenderGate } from './render-gate';
 import { StickMeshDeformer, buildStickMeshTemplate, type PoseLike } from './stick-curve';
+import { TensionColorizer, type Rgb } from './tension-colors';
 
 /**
  * The Three.js scene: ground, lights with shadows, an orbit camera, and meshes that mirror
@@ -47,18 +49,26 @@ export interface PressPointViewShape {
   readonly halfLength: number;
 }
 
-/** The parts of the stick mapping (#8) a stick mesh needs. */
+/** The parts of the stick mapping (#8) a stick mesh needs (stiffness and SI data for #13's colours). */
 export type StickViewParameters = Pick<
   StickSimParameters,
-  'length' | 'segmentLength' | 'segmentHalfExtents' | 'endRadius'
+  'length' | 'segmentLength' | 'segmentHalfExtents' | 'endRadius' | 'jointStiffness' | 'si'
 >;
+
+export interface StickViewOptions {
+  /**
+   * Read on every {@link SceneHandle.render}: true highlights the stick (a cyan glow) as slipping
+   * or unstable (#13). A change redraws by itself (#44); keep it cheap, it runs every frame.
+   */
+  readonly highlight?: () => boolean;
+}
 
 /** Changes a stick view after it was added (#12: the builder highlights the selected stick). */
 export interface StickViewHandle {
   /**
-   * Recolours the stick (selection, #13's tension colours). Redraws on the next frame by itself,
-   * and only if the colour changed, so calling it every frame with an unchanged colour keeps an
-   * idle page idle.
+   * The stick's unstressed colour (the tension map blends from it, #13; the builder's selection
+   * uses it, #12). Redraws on the next frame by itself, and only if the colour changed, so
+   * calling it every frame with an unchanged colour keeps an idle page idle (#44).
    */
   setColor(color: THREE.ColorRepresentation): void;
 }
@@ -67,7 +77,8 @@ export interface StickViewHandle {
  * The scene renders on demand (#44): a frame draws only when something visible changed. Every
  * method here that changes what is visible (adding or clearing views, `setColor`,
  * `setGroundColor`, `resetView`) and every camera move, resize or WebGL context restore asks for
- * the redraw itself. Simulation state is not owned here, so the caller passes a key for it to
+ * the redraw itself, and so does a change in a stick's highlight. Tension colours follow the
+ * segment poses, which change only with the simulation state. Simulation state is not owned here, so the caller passes a key for it to
  * {@link SceneHandle.render}. **Any other change that should show (a new kind of view, a
  * material tweak outside these methods) must call {@link SceneHandle.requestRender}**, or it
  * stays invisible until something else redraws.
@@ -77,14 +88,17 @@ export interface SceneHandle {
   addBoxView(source: PoseSource, halfExtentsSim: Vec3, color?: THREE.ColorRepresentation): void;
   /**
    * Adds a smooth, rounded-end stick mesh that bends with `source`'s segments on every
-   * {@link render} (no segment seams). Sizes are sim units (cm), from `mapStickToSim`.
-   * `onPick` runs when the user clicks the stick (press points take precedence).
+   * {@link render} (no segment seams). Sizes are sim units (cm), from `mapStickToSim`. The mesh is
+   * coloured by bending stress (#13): `color` where it is straight, through orange to red at
+   * birch's modulus of rupture. `onPick` runs when the user clicks the stick (press points take
+   * precedence).
    */
   addStickView(
     source: StickPoseSource,
     params: StickViewParameters,
     color?: THREE.ColorRepresentation,
     onPick?: () => void,
+    options?: StickViewOptions,
   ): StickViewHandle;
   /**
    * Adds a press point (#10): a capsule and an arrow showing the force's direction, with a
@@ -136,6 +150,12 @@ const CAMERA_TARGET = new THREE.Vector3(0, 0.01, 0);
 const KEY_ZOOM_STEP = 1.15;
 
 export const STICK_COLOR = 0xd8b27c; // birch
+/** Tension colour map stops (#13): half and full modulus of rupture. */
+const TENSION_HALF_COLOR = 0xe67e22;
+const TENSION_FULL_COLOR = 0xc0392b;
+/** Glow of a stick flagged as unstable (#13): cyan, so it never reads as the tension map's red. */
+const SLIP_GLOW_COLOR = 0x00b7ff;
+const SLIP_GLOW_INTENSITY = 0.6;
 /** The builder's selected stick (#12): a clear blue against birch and the ground. */
 export const SELECTED_STICK_COLOR = 0x6f9fe0;
 const PRESS_POINT_COLOR = 0x3f6fb5;
@@ -241,7 +261,12 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   const stickViews: {
     source: StickPoseSource;
     deformer: StickMeshDeformer;
+    colorizer: TensionColorizer;
     geometry: THREE.BufferGeometry;
+    material: THREE.MeshStandardMaterial;
+    highlight: (() => boolean) | undefined;
+    /** The highlight as last read; `render()` reads it every frame and redraws on a change. */
+    glowing: boolean;
     mesh: THREE.Mesh;
     onPick: (() => void) | undefined;
   }[] = [];
@@ -280,14 +305,18 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       mesh.quaternion.set(q.x, q.y, q.z, q.w);
     }
     // Deformed in place, straight into the attribute arrays, with no per-frame objects (#31).
-    for (const { source, deformer, geometry } of stickViews) {
+    for (const { source, deformer, colorizer, geometry, material, glowing } of stickViews) {
       const position = geometry.getAttribute('position') as THREE.BufferAttribute;
       const normal = geometry.getAttribute('normal') as THREE.BufferAttribute;
-      deformer.setPoses(source.segmentPoses());
+      const colors = geometry.getAttribute('color') as THREE.BufferAttribute;
+      const poses = source.segmentPoses();
+      deformer.setPoses(poses);
       deformer.deform(simToRender(1), position.array as Float32Array, normal.array as Float32Array);
+      if (colorizer.colorize(poses, colors.array as Float32Array)) colors.needsUpdate = true;
       position.needsUpdate = true;
       normal.needsUpdate = true;
       geometry.computeBoundingSphere();
+      material.emissiveIntensity = glowing ? SLIP_GLOW_INTENSITY : 0;
     }
     for (const { read, radius, group, arrow } of pressViews) {
       const state = read();
@@ -362,6 +391,15 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     // Every frame, so damping keeps easing the camera.
     controls.update();
     if (cameraMovedSinceDraw()) gate.request();
+    // A highlight can change without a sim step (e.g. the debug overlay turns stability tracking
+    // on or off while paused). Reading it is cheap; drawing is not, so compare first.
+    for (const view of stickViews) {
+      const glowing = view.highlight?.() ?? false;
+      if (glowing !== view.glowing) {
+        view.glowing = glowing;
+        gate.request();
+      }
+    }
     if (simStateKey !== undefined) gate.noteState(simStateKey);
     if (!gate.consume()) return false;
     syncViews();
@@ -404,7 +442,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       viewDisposables.push(geometry, material);
       requestRender();
     },
-    addStickView(source, params, color = STICK_COLOR, onPick) {
+    addStickView(source, params, color = STICK_COLOR, onPick, options = {}) {
       const template = buildStickMeshTemplate({
         length: params.length,
         segmentLength: params.segmentLength,
@@ -415,26 +453,61 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       const geometry = new THREE.BufferGeometry();
       const position = new THREE.BufferAttribute(new Float32Array(template.vertexCount * 3), 3);
       const normal = new THREE.BufferAttribute(new Float32Array(template.vertexCount * 3), 3);
+      const colors = new THREE.BufferAttribute(new Float32Array(template.vertexCount * 3), 3);
       position.setUsage(THREE.DynamicDrawUsage);
       normal.setUsage(THREE.DynamicDrawUsage);
+      colors.setUsage(THREE.DynamicDrawUsage);
       geometry.setAttribute('position', position);
       geometry.setAttribute('normal', normal);
+      geometry.setAttribute('color', colors);
       geometry.setIndex(new THREE.BufferAttribute(template.indices, 1));
-      const material = new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
+      // The vertex colours carry the stick colour (tension-mapped); the material stays white.
+      const material = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.7,
+        emissive: SLIP_GLOW_COLOR,
+        emissiveIntensity: 0,
+      });
       const mesh = new THREE.Mesh(geometry, material);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       scene.add(mesh);
       const deformer = new StickMeshDeformer(template, params.segmentLength);
-      stickViews.push({ source, deformer, geometry, mesh, onPick });
+      const relaxedColor = new THREE.Color(color);
+      const colorizer = new TensionColorizer(
+        template.ringS,
+        template.vertexRing,
+        params.segmentLength,
+        stressRatioPerRadian(params),
+        {
+          relaxed: linearRgb(color),
+          half: linearRgb(TENSION_HALF_COLOR),
+          full: linearRgb(TENSION_FULL_COLOR),
+        },
+      );
+      stickViews.push({
+        source,
+        deformer,
+        colorizer,
+        geometry,
+        material,
+        highlight: options.highlight,
+        glowing: options.highlight?.() ?? false,
+        mesh,
+        onPick,
+      });
       viewObjects.push(mesh);
       viewDisposables.push(geometry, material);
       syncViews(); // valid geometry (and bounds) before the first frame
       requestRender();
       return {
         setColor(c) {
-          if (material.color.equals(scratchColor.set(c))) return;
-          material.color.copy(scratchColor);
+          // The material stays white; the vertex colours carry the stick colour. The next
+          // draw repaints them (`syncViews`).
+          if (relaxedColor.equals(scratchColor.set(c))) return;
+          relaxedColor.copy(scratchColor);
+          colorizer.setRelaxedColor(linearRgb(c));
           requestRender();
         },
       };
@@ -525,4 +598,10 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       renderer.dispose();
     },
   };
+}
+
+/** A colour as linear RGB (what vertex colours need under three.js colour management). */
+function linearRgb(color: THREE.ColorRepresentation): Rgb {
+  const c = new THREE.Color(color);
+  return [c.r, c.g, c.b];
 }

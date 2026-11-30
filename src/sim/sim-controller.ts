@@ -11,10 +11,12 @@
  * `WorldSnapshot` for what a snapshot does and does not include, and
  * `docs/plans/2026-11-29-issue-011-sim-controls.md` for why.
  */
+import { readContacts, summarizeFriction, type FrictionSummary } from './contact-forces';
 import { ContactCounter } from './contacts';
+import { EquilibriumDetector, type EquilibriumOptions } from './equilibrium';
 import { totalKineticEnergy, type ElasticEnergySource } from './energy';
 import { FixedStepLoop, type FixedStepLoopOptions } from './loop';
-import type { PhysicsWorld, WorldSnapshot } from './world';
+import type { PhysicsWorld, SimBody, WorldSnapshot } from './world';
 
 /** Slow-motion range for {@link SimController.timeScale} (simulated s per real s). */
 export const MIN_TIME_SCALE = 0.05;
@@ -33,6 +35,28 @@ export interface SimControllerOptions {
    */
   readonly countContacts?: boolean;
   readonly elasticEnergySource?: ElasticEnergySource;
+  /**
+   * Track stability (#13): equilibrium after every frame, and contact friction on demand, for
+   * {@link SimController.stability}. Reads every body each frame, so turn it on only while it is
+   * shown. Default false; can change later.
+   */
+  readonly trackStability?: boolean;
+  /** Thresholds for the equilibrium detector. */
+  readonly equilibrium?: EquilibriumOptions;
+}
+
+/** Stability readout (#13), from {@link SimController.stability}. Sim units. */
+export interface StabilityReport {
+  /** Every dynamic body has stayed below the rest speed for the settle time. */
+  readonly settled: boolean;
+  /** How long everything has been below the rest speed, s. */
+  readonly restingFor: number;
+  /** The fastest body's peak point speed, cm/s. */
+  readonly maxSpeed: number;
+  /** The rest speed the detector uses, cm/s. */
+  readonly restSpeed: number;
+  /** Per-contact friction utilization, summarised. */
+  readonly friction: FrictionSummary;
 }
 
 /** What the debug overlay shows. Energies are in sim units (see `energyFromSim`). */
@@ -54,6 +78,8 @@ export interface SimStats {
   readonly kineticEnergy: number;
   /** Undefined until an {@link ElasticEnergySource} is set (#9). */
   readonly elasticEnergy: number | undefined;
+  /** Undefined unless stability tracking is on (#13). */
+  readonly stability: StabilityReport | undefined;
 }
 
 export class SimController {
@@ -65,6 +91,9 @@ export class SimController {
   private initial: WorldSnapshot;
   private saved: WorldSnapshot | undefined;
   private contacts: ContactCounter | undefined;
+  private detector: EquilibriumDetector | undefined;
+  private readonly equilibriumOptions: EquilibriumOptions | undefined;
+  private cachedStability: { frame: number; report: StabilityReport } | undefined;
   private readonly resetListeners = new Set<(target: ResetTarget) => void>();
   private readonly saveListeners = new Set<() => void>();
   private disposed = false;
@@ -77,12 +106,14 @@ export class SimController {
     this.loop = new FixedStepLoop({
       ...loopOptions,
       timeScale: clampTimeScale(timeScale),
-      step: () => world.step(),
+      step: () => this.stepWorld(),
       frameDt: world.frameDt,
     });
     this.running = !options.paused;
     this.elasticEnergySource = options.elasticEnergySource;
     if (options.countContacts !== false) this.contacts = new ContactCounter(world);
+    this.equilibriumOptions = options.equilibrium;
+    if (options.trackStability) this.trackStability = true;
     this.initial = world.saveState();
   }
 
@@ -104,6 +135,53 @@ export class SimController {
       this.contacts?.dispose();
       this.contacts = undefined;
     }
+  }
+
+  /** Whether {@link stability} is tracked. Turn off while nobody looks: it slows stepping. */
+  get trackStability(): boolean {
+    return this.detector !== undefined;
+  }
+
+  set trackStability(on: boolean) {
+    if (on === this.trackStability) return;
+    this.cachedStability = undefined;
+    this.detector = on
+      ? new EquilibriumDetector(() => this.world.allBodies(), this.equilibriumOptions)
+      : undefined;
+  }
+
+  /**
+   * The stability readout (#13), or undefined while tracking is off. Settling is judged on every
+   * frame since tracking started (or the last reset); the friction readout is read now, from the
+   * solver's last step (one Jolt state save), and cached until the next step. Call it a few times
+   * a second (the overlay does), not every frame; {@link isUnstable} is the cheap per-frame check.
+   */
+  stability(): StabilityReport | undefined {
+    this.assertAlive();
+    const detector = this.detector;
+    if (!detector) return undefined;
+    const frame = this.world.frameCount;
+    if (this.cachedStability?.frame === frame) return this.cachedStability.report;
+    const state = detector.state;
+    const report: StabilityReport = {
+      settled: state.settled,
+      restingFor: state.restingFor,
+      maxSpeed: state.maxSpeed,
+      restSpeed: detector.restSpeed,
+      friction: summarizeFriction(readContacts(this.world)),
+    };
+    this.cachedStability = { frame, report };
+    return report;
+  }
+
+  /**
+   * Whether `body` was moving faster than the rest speed in the last tracked frame while the
+   * structure had not settled: slipping or otherwise unstable (#13). Cheap (no contact read), for
+   * highlighting every frame. False while tracking is off.
+   */
+  isUnstable(body: SimBody): boolean {
+    const detector = this.detector;
+    return detector !== undefined && !detector.settled && detector.isMoving(body);
   }
 
   /** Measured simulated s per wall s; 0 while paused. */
@@ -156,7 +234,7 @@ export class SimController {
   stepOnce(): boolean {
     this.assertAlive();
     if (this.running) return false;
-    this.world.step();
+    this.stepWorld();
     return true;
   }
 
@@ -219,6 +297,8 @@ export class SimController {
     }
     this.loop.reset();
     this.contacts?.markStale();
+    this.detector?.reset();
+    this.cachedStability = undefined;
     for (const listener of this.resetListeners) listener(target);
     return target;
   }
@@ -246,7 +326,13 @@ export class SimController {
       contactCount: this.contacts?.count,
       kineticEnergy: totalKineticEnergy(world.allBodies()),
       elasticEnergy: this.elasticEnergySource?.(),
+      stability: this.stability(),
     };
+  }
+
+  private stepWorld(): void {
+    this.world.step();
+    this.detector?.update(this.world.time);
   }
 
   /** Frees the snapshots and the contact listener; the world itself stays the caller's. */

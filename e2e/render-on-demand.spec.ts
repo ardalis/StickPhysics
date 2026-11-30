@@ -124,6 +124,40 @@ test('removing a press point while paused is drawn', async ({ page }) => {
   );
 });
 
+test('a tension colour change while paused is drawn (#13)', async ({ page }) => {
+  // The three-point bend from its initial state: the press points ramp in, so each Step bends
+  // the stick further and its tension colours change with it.
+  await page.getByRole('combobox', { name: 'Scene' }).selectOption({ label: 'Three-point bend' });
+  await expect(page.getByRole('heading', { name: 'Press points' })).toBeVisible();
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await page.getByRole('button', { name: 'Reset simulation' }).click();
+  await expectIdle(page);
+  const stress = () => page.evaluate(() => window.__stickPhysics!.sim!.sticks[0]!.maxStressRatio);
+  const before = await stress();
+  await expectDrawn(page, 'the stick bending further', async () => {
+    for (let i = 0; i < 10; i++) await page.getByRole('button', { name: 'Step' }).click();
+  });
+  expect(await stress()).toBeGreaterThan(before);
+});
+
+test('the moving highlight turning off while paused is drawn (#13)', async ({ page }) => {
+  // With the overlay shown, a falling stick glows as moving. Hiding the overlay stops stability
+  // tracking, which turns the glow off without a sim step.
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await page.getByRole('checkbox', { name: 'Show debug overlay' }).check();
+  await page.getByRole('button', { name: 'Reset simulation' }).click(); // the stick in the air
+  for (let i = 0; i < 5; i++) await page.getByRole('button', { name: 'Step' }).click();
+  const stability = () => page.evaluate(() => window.__stickPhysics!.sim!.stability);
+  await expect.poll(async () => (await stability())?.settled).toBe(false);
+  expect((await stability())!.maxSpeed).toBeGreaterThan(0);
+  await expectIdle(page);
+
+  await expectDrawn(page, 'hiding the overlay (the glow turns off)', () =>
+    page.getByRole('checkbox', { name: 'Show debug overlay' }).uncheck(),
+  );
+  expect(await stability()).toBeUndefined();
+});
+
 test('a builder selection change while paused is drawn', async ({ page }) => {
   await page.getByRole('combobox', { name: 'Scene' }).selectOption({ label: 'Stick bomb builder' });
   await expect(page.getByRole('heading', { name: 'Build' })).toBeVisible();

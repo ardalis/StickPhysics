@@ -14,6 +14,8 @@ export { loadJolt, getJolt, type JoltModule, type LoadJoltOptions } from './jolt
 export { withTemps, readVec3, readQuat, type Temps } from './jolt-memory';
 export { vec3, IDENTITY_QUAT, type Vec3, type Quat } from './math';
 export * from './units';
+export * from './stick-definition';
+export * from './stick-mapping';
 export {
   PhysicsWorld,
   SimBody,

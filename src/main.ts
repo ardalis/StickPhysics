@@ -129,6 +129,13 @@ if (view) {
     },
     quality: v.quality.tier,
     renderer: v.quality.rendererName,
+    majorPerformanceCaveat: v.quality.majorPerformanceCaveat,
+    get antialias() {
+      return v.quality.antialias;
+    },
+    get shadowMapSize() {
+      return v.quality.shadowMapSize;
+    },
   };
 }
 

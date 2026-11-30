@@ -1,8 +1,10 @@
 /**
  * Rendering quality per renderer (#57). On software WebGL (SwiftShader in headless Chromium,
- * Mesa's llvmpipe, machines without GPU acceleration) a playing page drew an MSAA canvas with a
- * 2048² PCF shadow map every frame and used about 6 CPU cores. There the scene drops MSAA and
- * halves the shadow map; real GPUs keep the full settings.
+ * Mesa's llvmpipe, machines without GPU acceleration) every playing frame drew an MSAA canvas
+ * with a 2048² PCF shadow map. There the scene drops MSAA and halves the shadow map, which costs
+ * about a quarter less CPU per frame (about 30 % more frames for the same cores in headless
+ * Chromium); real GPUs keep the full settings. A software renderer this misses keeps the GPU
+ * settings, i.e. the behaviour before #57.
  *
  * No Three.js here, so Vitest covers the detection.
  */
@@ -39,11 +41,18 @@ export interface RendererInfo {
 
 /**
  * Software rasterisers by renderer string: SwiftShader (Chromium's fallback, also behind ANGLE),
- * Mesa's llvmpipe and softpipe, Windows' WARP ("Microsoft Basic Render Driver"), and Mesa's
- * generic "Software Rasterizer".
+ * Mesa's llvmpipe and softpipe, Windows' WARP ("Microsoft Basic Render Driver"), Mesa's generic
+ * "Software Rasterizer", and macOS's "Apple Software Renderer".
  */
-const SOFTWARE_RENDERER = /swiftshader|llvmpipe|softpipe|basic render driver|software rasterizer/i;
+const SOFTWARE_RENDERER =
+  /swiftshader|llvmpipe|softpipe|basic render driver|software rasterizer|apple software renderer/i;
 
+/**
+ * Software when the renderer string names a software rasteriser, or when the browser reported a
+ * major performance caveat. The caveat wins over a GPU-looking name on purpose: the browser knows
+ * better than a string (e.g. a blocklisted driver), and a wrong call costs only MSAA and shadow
+ * resolution.
+ */
 export function classifyRenderer(info: RendererInfo): QualityTier {
   if (info.majorPerformanceCaveat) return 'software';
   return info.rendererName !== undefined && SOFTWARE_RENDERER.test(info.rendererName)
@@ -53,10 +62,7 @@ export function classifyRenderer(info: RendererInfo): QualityTier {
 
 /** The parts of a canvas a probe uses (an `HTMLCanvasElement` fits; tests pass fakes). */
 export interface ProbeCanvas {
-  getContext(
-    type: 'webgl2' | 'webgl',
-    attributes?: WebGLContextAttributes,
-  ): ProbeContext | null | undefined;
+  getContext(type: 'webgl2', attributes?: WebGLContextAttributes): ProbeContext | null | undefined;
 }
 
 /** The parts of a WebGL context a probe uses. */
@@ -92,15 +98,23 @@ export function probeRenderer(createCanvas: () => ProbeCanvas): RendererInfo {
 }
 
 function openContext(canvas: ProbeCanvas, attributes: WebGLContextAttributes) {
-  // WebGL2 first, as three.js uses; a probe needs no depth, stencil or antialias buffers.
+  // WebGL2 only: three.js needs it, so it is the context whose renderer matters. A probe needs
+  // no depth, stencil or antialias buffers.
   const minimal = { ...attributes, antialias: false, depth: false, stencil: false };
-  return canvas.getContext('webgl2', minimal) ?? canvas.getContext('webgl', minimal) ?? undefined;
+  return canvas.getContext('webgl2', minimal) ?? undefined;
 }
+
+/** What Chromium and Safari report as `RENDERER` when they hide the real one. */
+const MASKED_RENDERER = /^webkit webgl$/i;
 
 function readAndRelease(gl: ProbeContext): string | undefined {
   try {
+    // `RENDERER` first: Firefox already gives the real name there and warns that the debug
+    // extension is deprecated. Chromium and Safari mask it, so ask the extension.
+    const plain = gl.getParameter(gl.RENDERER);
+    if (typeof plain === 'string' && !MASKED_RENDERER.test(plain)) return plain;
     const debug = gl.getExtension('WEBGL_debug_renderer_info') as DebugRendererInfo | null;
-    const name = gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+    const name = debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : plain;
     return typeof name === 'string' ? name : undefined;
   } finally {
     (gl.getExtension('WEBGL_lose_context') as LoseContext | null)?.loseContext();

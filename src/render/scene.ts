@@ -141,11 +141,25 @@ export interface SceneHandle {
   /** Frames drawn so far (for the debug overlay's render rate and the e2e test hook). */
   readonly renderedFrames: number;
   /**
-   * The quality tier chosen at startup (#57): `software` (no MSAA, smaller shadow map) on a
-   * software WebGL renderer, else `gpu`. `rendererName` is the probed WebGL renderer string.
+   * The quality tier chosen at startup (#57) and what it applied. Chosen once: a context restored
+   * on a different renderer keeps it.
    */
-  readonly quality: { readonly tier: QualityTier; readonly rendererName: string | undefined };
+  readonly quality: SceneQuality;
   dispose(): void;
+}
+
+/** Rendering quality (#57): the probed renderer, the tier, and the settings in effect. */
+export interface SceneQuality {
+  /** `software` (no MSAA, smaller shadow map) on a software WebGL renderer, else `gpu`. */
+  readonly tier: QualityTier;
+  /** The probed WebGL renderer string, if the browser gave one. */
+  readonly rendererName: string | undefined;
+  /** The browser refused a context with `failIfMajorPerformanceCaveat`. */
+  readonly majorPerformanceCaveat: boolean;
+  /** Whether the canvas's context really has MSAA (from its context attributes). */
+  readonly antialias: boolean;
+  /** The sun's shadow map size in effect, texels. */
+  readonly shadowMapSize: number;
 }
 
 /** Sim length (cm) → render length (m). */
@@ -187,7 +201,6 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   // `antialias` is fixed when the context is created, so probe the renderer first (#57).
   const rendererInfo = probeRenderer(() => document.createElement('canvas'));
   const tier = classifyRenderer(rendererInfo);
-  const quality = { tier, rendererName: rendererInfo.rendererName };
   const settings = QUALITY_SETTINGS[tier];
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: settings.antialias });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -603,7 +616,17 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     get renderedFrames() {
       return gate.drawnFrames;
     },
-    quality,
+    quality: {
+      tier,
+      rendererName: rendererInfo.rendererName,
+      majorPerformanceCaveat: rendererInfo.majorPerformanceCaveat,
+      get antialias() {
+        return renderer.getContext().getContextAttributes()?.antialias ?? false;
+      },
+      get shadowMapSize() {
+        return sun.shadow.mapSize.x;
+      },
+    },
     dispose() {
       observer.disconnect();
       canvas.removeEventListener('webglcontextrestored', requestRender);

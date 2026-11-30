@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { QUALITY_SETTINGS, classifyRenderer } from '../src/render/render-quality';
 import { waitForSim } from './support/sim';
 
 // Render on demand (#44): the scene draws only when something visible changed. These tests count
@@ -189,15 +190,30 @@ test('a builder selection change while paused is drawn', async ({ page }) => {
     .toBe(1);
 });
 
-test('software WebGL gets the low quality tier (#57)', async ({ page }) => {
-  const { quality, renderer } = await page.evaluate(() => {
+test('software WebGL gets the low quality tier, and the scene applies it (#57)', async ({
+  page,
+}) => {
+  const render = await page.evaluate(() => {
     const r = window.__stickPhysics!.render!;
-    return { quality: r.quality, renderer: r.renderer };
+    return {
+      quality: r.quality,
+      renderer: r.renderer,
+      majorPerformanceCaveat: r.majorPerformanceCaveat,
+      antialias: r.antialias,
+      shadowMapSize: r.shadowMapSize,
+    };
   });
-  // Headless Chromium renders with SwiftShader (locally and on CI). A run on a real GPU (headed,
-  // or with GPU flags) must keep the full quality tier instead.
-  expect(renderer).toBeTruthy();
-  const software = /swiftshader|llvmpipe/i.test(renderer ?? '');
-  expect(quality, `renderer: ${renderer}`).toBe(software ? 'software' : 'gpu');
-  test.info().annotations.push({ type: 'renderer', description: `${renderer} → ${quality}` });
+  test.info().annotations.push({ type: 'renderer', description: JSON.stringify(render) });
+  expect(render.renderer).toBeTruthy();
+  // Same rule as the app (unit-tested in render-quality.test.ts), so a run on a real GPU (headed,
+  // or with GPU flags) expects the full tier. CI's headless Chromium is always SwiftShader.
+  const expected = classifyRenderer({
+    rendererName: render.renderer,
+    majorPerformanceCaveat: render.majorPerformanceCaveat,
+  });
+  if (process.env.CI) expect(expected).toBe('software');
+  expect(render.quality).toBe(expected);
+  // The settings reach the WebGL context and the shadow map.
+  expect(render.antialias).toBe(QUALITY_SETTINGS[expected].antialias);
+  expect(render.shadowMapSize).toBe(QUALITY_SETTINGS[expected].shadowMapSize);
 });

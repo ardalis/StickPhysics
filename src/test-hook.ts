@@ -112,10 +112,15 @@ export interface CameraTestHook {
 export interface RenderTestHook {
   /** Frames drawn so far. Stays put while nothing visible changes. */
   readonly frames: number;
-  /** Quality tier (#57): `software` (no MSAA, 1024² shadows) on software WebGL, else `gpu`. */
+  /** Quality tier (#57): `software` on software WebGL (see `render/render-quality.ts`). */
   readonly quality: 'gpu' | 'software';
   /** The probed WebGL renderer string, if the browser gave one. */
   readonly renderer: string | undefined;
+  /** The browser refused a context with `failIfMajorPerformanceCaveat`. */
+  readonly majorPerformanceCaveat: boolean;
+  /** Whether the canvas really has MSAA, and the shadow map size in effect (texels). */
+  readonly antialias: boolean;
+  readonly shadowMapSize: number;
 }
 
 export interface StickPhysicsTestHook {

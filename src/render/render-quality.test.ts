@@ -18,6 +18,7 @@ describe('classifyRenderer', () => {
     'Mesa softpipe',
     'ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)',
     'Software Rasterizer',
+    'Apple Software Renderer',
   ])('treats %s as software', (name) => {
     expect(gpu(name)).toBe('software');
   });
@@ -64,8 +65,6 @@ interface FakeOptions {
   readonly caveat?: boolean;
   /** No WebGL at all. */
   readonly noWebGL?: boolean;
-  /** Only WebGL 1. */
-  readonly webgl1Only?: boolean;
   /** No `WEBGL_debug_renderer_info` (the masked renderer string is what `RENDERER` gives). */
   readonly noDebugInfo?: boolean;
   readonly unmasked?: string;
@@ -76,9 +75,11 @@ interface FakeOptions {
 function fakeBrowser(options: FakeOptions = {}) {
   const requests: { type: string; attributes: WebGLContextAttributes | undefined }[] = [];
   let lost = 0;
+  const extensionsAsked: string[] = [];
   const context: ProbeContext = {
     RENDERER,
     getExtension(name) {
+      extensionsAsked.push(name);
       if (name === 'WEBGL_debug_renderer_info')
         return options.noDebugInfo ? null : { UNMASKED_RENDERER_WEBGL };
       if (name === 'WEBGL_lose_context') return { loseContext: () => lost++ };
@@ -94,12 +95,11 @@ function fakeBrowser(options: FakeOptions = {}) {
     getContext(type, attributes) {
       requests.push({ type, attributes });
       if (options.noWebGL) return null;
-      if (options.webgl1Only && type === 'webgl2') return null;
       if (options.caveat && attributes?.failIfMajorPerformanceCaveat) return null;
       return context;
     },
   });
-  return { createCanvas, requests, lostContexts: () => lost };
+  return { createCanvas, requests, extensionsAsked, lostContexts: () => lost };
 }
 
 describe('probeRenderer', () => {
@@ -115,15 +115,23 @@ describe('probeRenderer', () => {
     expect(browser.lostContexts()).toBe(1);
   });
 
-  it('falls back to RENDERER without the debug extension', () => {
-    const browser = fakeBrowser({ noDebugInfo: true, masked: 'llvmpipe' });
-    expect(probeRenderer(browser.createCanvas).rendererName).toBe('llvmpipe');
+  it('uses an unmasked RENDERER without asking the debug extension (Firefox)', () => {
+    const browser = fakeBrowser({ masked: 'llvmpipe (LLVM 15.0.7, 256 bits)' });
+    expect(probeRenderer(browser.createCanvas).rendererName).toBe(
+      'llvmpipe (LLVM 15.0.7, 256 bits)',
+    );
+    expect(browser.extensionsAsked).not.toContain('WEBGL_debug_renderer_info');
   });
 
-  it('falls back to WebGL 1', () => {
-    const browser = fakeBrowser({ webgl1Only: true, unmasked: 'Adreno (TM) 740' });
-    expect(probeRenderer(browser.createCanvas).rendererName).toBe('Adreno (TM) 740');
-    expect(browser.requests.map((r) => r.type)).toEqual(['webgl2', 'webgl']);
+  it('keeps the masked RENDERER without the debug extension', () => {
+    const browser = fakeBrowser({ noDebugInfo: true });
+    expect(probeRenderer(browser.createCanvas).rendererName).toBe('WebKit WebGL');
+  });
+
+  it('asks for WebGL2 only (what three.js uses)', () => {
+    const browser = fakeBrowser({ noWebGL: true });
+    probeRenderer(browser.createCanvas);
+    expect(browser.requests.map((r) => r.type)).toEqual(['webgl2', 'webgl2']);
   });
 
   it('reports a caveat when only a context without failIfMajorPerformanceCaveat is given', () => {

@@ -152,7 +152,10 @@ restitution 1) set the Young's modulus, density and restitution limits.
   the longest, thinnest sticks is more than half the span and pushes the stick through its
   supports. [#50](https://github.com/ardalis/StickPhysics/issues/50) caps that depth at 10% of
   the span (`BEND_MAX_DEPTH_FRACTION` in `src/sim/demo-scene.ts`), and
-  `src/sim/bend-limits.test.ts` checks the bend scene at the size corners.
+  `src/sim/bend-limits.test.ts` checks the bend scene at the size corners. μ = 0 is the friction
+  corner: a frictionless stick twists off the rollers (turning lowers its stored energy), so
+  [#55](https://github.com/ardalis/StickPhysics/issues/55) makes the centre press a guide that
+  holds the stick's centre against sliding and turning, and the same test file checks μ = 0.
 
 ## Future Considerations
 

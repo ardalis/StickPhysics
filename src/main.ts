@@ -1,12 +1,13 @@
 import { FpsMeter } from './app/fps-meter';
 import { nowSeconds, startFrameDriver } from './app/frame-driver';
-import { loadPhysics } from './physics-loader';
-import { STICK_COLOR, createScene, type SceneHandle } from './render/scene';
-import type { DemoScene, SimController } from './sim';
+import { loadPhysics, type SimModule } from './physics-loader';
+import { STICK_COLOR, createScene, type SceneHandle, type StickViewHandle } from './render/scene';
+import type { DemoScene, SimController, StickDefinition } from './sim';
 import { installTestHook, type SimTestHook } from './test-hook';
 import { GROUND_COLORS, bindControls } from './ui/controls';
 import { createDebugOverlay } from './ui/debug-overlay';
 import { bindSimControls } from './ui/sim-controls';
+import { bindStickPanel } from './ui/stick-panel';
 
 /**
  * Wall-clock time the physics loop may spend stepping per display frame. Together with the
@@ -40,6 +41,8 @@ try {
 
 let scene: DemoScene | undefined;
 let sim: SimController | undefined;
+let physicsModule: SimModule | undefined;
+let stickViews: (StickViewHandle | undefined)[] = [];
 
 const controls = bindControls({
   onSurfaceChange(surface) {
@@ -64,6 +67,18 @@ const overlay = createDebugOverlay(
 const simControls = bindSimControls({
   overlay,
   onError: (error) => failPhysics('the simulation stopped after an error', error),
+});
+const stickPanel = bindStickPanel({
+  onApply(definition) {
+    if (!physicsModule) return 'the physics engine has not loaded';
+    try {
+      startScene(physicsModule, definition);
+      return undefined;
+    } catch (error) {
+      console.error('StickPhysics: could not build the stick', error);
+      return error instanceof Error ? error.message : String(error);
+    }
+  },
 });
 const fps = new FpsMeter();
 if (view) {
@@ -96,28 +111,55 @@ startFrameDriver((dt) => {
 
 loadPhysics(hook)
   .then((physics) => {
-    const demo = new physics.DemoScene({
-      surface: controls.surface,
-      gravitySI: controls.gravitySI,
-    });
-    const controller = new physics.SimController(demo.world, {
-      loop: { budgetSeconds: STEP_BUDGET_SECONDS, now: nowSeconds },
+    physicsModule = physics;
+    startScene(physics, stickPanel.applied);
+    controls.enablePhysics();
+    stickPanel.enable();
+  })
+  .catch((error: unknown) => failPhysics('the physics engine failed to start', error));
+
+/**
+ * Builds the demo scene with `stick` and swaps it in for the current one (#24). The new scene is
+ * built first, so if that throws the old one keeps running. A rebuild changes the bodies, so no
+ * snapshot carries over: Reset goes to the new start. Play/pause and the time scale carry over.
+ */
+function startScene(physics: SimModule, stick: StickDefinition): void {
+  const demo = new physics.DemoScene({
+    surface: controls.surface,
+    gravitySI: controls.gravitySI,
+    stick,
+  });
+  let controller: SimController;
+  try {
+    controller = new physics.SimController(demo.world, {
+      loop: {
+        budgetSeconds: STEP_BUDGET_SECONDS,
+        now: nowSeconds,
+        timeScale: sim?.timeScale ?? physics.MAX_TIME_SCALE,
+      },
+      paused: sim ? !sim.playing : false,
       countContacts: overlay.visible,
       elasticEnergySource: () => demo.sticks.reduce((sum, s) => sum + s.stick.elasticEnergy(), 0),
     });
-    for (const s of demo.sticks) view?.addStickView(s.stick, s.stick.params, STICK_COLOR);
-    scene = demo;
-    sim = controller;
-    hook.sim = simHook(demo, controller);
-    controls.enablePhysics();
-    simControls.attach(controller);
-  })
-  .catch((error: unknown) => failPhysics('the physics engine failed to start', error));
+  } catch (error) {
+    demo.dispose();
+    throw error;
+  }
+  sim?.dispose();
+  for (const v of stickViews) v?.remove();
+  scene?.dispose();
+  stickViews = demo.sticks.map((s) => view?.addStickView(s.stick, s.stick.params, STICK_COLOR));
+  scene = demo;
+  sim = controller;
+  hook.sim = simHook(demo, controller);
+  simControls.attach(controller);
+}
 
 function failPhysics(what: string, error: unknown): void {
   console.error(`StickPhysics: ${what}`, error);
   sim = undefined;
   simControls.disable();
+  stickPanel.disable();
   hook.physics = 'error';
   controls.showError(`Sorry, ${what}. Reload the page to try again.`);
 }
@@ -159,6 +201,9 @@ function simHook(demo: DemoScene, controller: SimController): SimTestHook {
     },
     get groundFriction() {
       return demo.ground.friction;
+    },
+    get stick() {
+      return { ...demo.stickDefinition, segmentCount: demo.sticks[0]!.stick.params.segmentCount };
     },
     get bodies() {
       return demo.bodies.map((b) => ({

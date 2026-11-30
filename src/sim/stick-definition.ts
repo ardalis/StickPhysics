@@ -89,20 +89,31 @@ export function createStickDefinition(
   overrides: Partial<StickDefinition> = {},
   base: StickDefinition = DEFAULT_STICK,
 ): StickDefinition {
+  const def = mergeStickDefinition(overrides, base);
+  validateStickDefinition(def);
+  return def;
+}
+
+/**
+ * What {@link createStickDefinition} builds, without validating it: lets a form check a
+ * candidate with {@link stickDefinitionErrors} before applying it.
+ */
+export function mergeStickDefinition(
+  overrides: Partial<StickDefinition> = {},
+  base: StickDefinition = DEFAULT_STICK,
+): StickDefinition {
   const widthMm = overrides.widthMm ?? base.widthMm;
   const keepsRoundEnds = base.endRadiusMm === base.widthMm / 2;
   const endRadiusMm =
     overrides.endRadiusMm ??
     (keepsRoundEnds ? widthMm / 2 : Math.min(base.endRadiusMm, widthMm / 2));
-  const def: StickDefinition = Object.freeze({
+  return Object.freeze({
     ...base,
     name: 'Custom',
     ...overrides,
     widthMm,
     endRadiusMm,
   });
-  validateStickDefinition(def);
-  return def;
 }
 
 /** Returns a list of problems with `def`; empty when it is valid. */

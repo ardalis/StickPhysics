@@ -38,18 +38,25 @@ export type StickViewParameters = Pick<
   'length' | 'segmentLength' | 'segmentHalfExtents' | 'endRadius'
 >;
 
+export interface StickViewHandle {
+  /** Removes the mesh from the scene and disposes it. Safe to call more than once. */
+  remove(): void;
+}
+
 export interface SceneHandle {
   /** Adds a box mesh that follows `source` on every {@link render}. Sizes are sim units (cm). */
   addBoxView(source: PoseSource, halfExtentsSim: Vec3, color?: THREE.ColorRepresentation): void;
   /**
    * Adds a smooth, rounded-end stick mesh that bends with `source`'s segments on every
    * {@link render} (no segment seams). Sizes are sim units (cm), from `mapStickToSim`.
+   * Returns a handle that removes the mesh and frees its GPU resources (e.g. when the stick is
+   * rebuilt with a new definition, #24).
    */
   addStickView(
     source: StickPoseSource,
     params: StickViewParameters,
     color?: THREE.ColorRepresentation,
-  ): void;
+  ): StickViewHandle;
   /** Sets the ground's colour (e.g. per surface preset). */
   setGroundColor(color: THREE.ColorRepresentation): void;
   /** Returns the camera to its starting position and target. */
@@ -233,9 +240,22 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       scene.add(mesh);
-      stickViews.push({ source, segmentLength: params.segmentLength, template, geometry });
+      const view = { source, segmentLength: params.segmentLength, template, geometry };
+      stickViews.push(view);
       disposables.push(geometry, material);
       syncViews(); // valid geometry (and bounds) before the first frame
+      return {
+        remove() {
+          const index = stickViews.indexOf(view);
+          if (index < 0) return;
+          stickViews.splice(index, 1);
+          scene.remove(mesh);
+          for (const d of [geometry, material]) {
+            disposables.splice(disposables.indexOf(d), 1);
+            d.dispose();
+          }
+        },
+      };
     },
     setGroundColor(color) {
       groundMaterial.color.set(color);

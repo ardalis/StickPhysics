@@ -13,7 +13,7 @@ import {
 } from './ground';
 import { vec3, type Quat, type Vec3 } from './math';
 import { createStick, type SegmentedStick } from './stick-body';
-import { DEFAULT_STICK, stickDefinitionToSI } from './stick-definition';
+import { DEFAULT_STICK, stickDefinitionToSI, type StickDefinition } from './stick-definition';
 import { STANDARD_GRAVITY_SI, accelerationFromSim, accelerationToSim } from './units';
 import { PhysicsWorld, type SimBody, type WorldOptions } from './world';
 
@@ -31,13 +31,15 @@ export const DEMO_STICK = Object.freeze({
   rotation: Object.freeze(normalizedQuat(0.02, 0, 0.05, 1)),
 });
 
-/** The demo stick's Jolt coefficient (its static μ, as `mapStickToSim` maps it). */
-const stickFriction = stickDefinitionToSI(DEMO_STICK.definition).staticFriction;
-
 export interface DemoSceneOptions {
   /** Gravity magnitude, m/s², pointing down -y. Default 9.81. */
   readonly gravitySI?: number;
   readonly surface?: SurfaceId;
+  /**
+   * The demo stick's definition (#24: the stick panel's preset or custom stick). Default
+   * {@link DEMO_STICK}'s, the standard preset. Throws a `RangeError` if it is invalid.
+   */
+  readonly stick?: StickDefinition;
   /** Passed to {@link PhysicsWorld} (gravity is set from {@link gravitySI}). */
   readonly world?: Omit<WorldOptions, 'gravity'>;
 }
@@ -66,10 +68,16 @@ export class DemoScene {
   /** Every dynamic body: here, the stick's segments (`stick/segment-0` … from the −x end). */
   readonly bodies: readonly SceneBody[];
   readonly sticks: readonly SceneStick[];
+  /** The definition the demo stick was built from. */
+  readonly stickDefinition: StickDefinition;
   private currentSurface: SurfaceId;
+  /** The stick's Jolt coefficient (its static μ, as `mapStickToSim` maps it). */
+  private readonly stickFriction: number;
 
   constructor(options: DemoSceneOptions = {}) {
     const gravitySI = options.gravitySI ?? STANDARD_GRAVITY_SI;
+    this.stickDefinition = options.stick ?? DEMO_STICK.definition;
+    this.stickFriction = stickDefinitionToSI(this.stickDefinition).staticFriction; // validates
     this.world = new PhysicsWorld({
       ...options.world,
       gravity: vec3(0, -accelerationToSim(validGravity(gravitySI)), 0),
@@ -84,7 +92,7 @@ export class DemoScene {
       this.applySurface();
 
       const spawnPosition = vec3(0, DEMO_STICK.dropHeight, 0);
-      const stick = createStick(this.world, DEMO_STICK.definition, {
+      const stick = createStick(this.world, this.stickDefinition, {
         position: spawnPosition,
         rotation: DEMO_STICK.rotation,
       });
@@ -126,11 +134,11 @@ export class DemoScene {
   }
 
   private applySurface(): void {
-    // The ground's coefficient is solved against the stick's own μ (Jolt's √(μ₁μ₂) rule).
-    this.ground.friction = groundFrictionFor(
-      SURFACES[this.currentSurface].stickPairFriction,
-      stickFriction,
-    );
+    // The ground's coefficient is solved against the stick's own μ (Jolt's √(μ₁μ₂) rule). A
+    // frictionless stick sees μ = 0 on any ground, so any ground value will do there.
+    const pair = SURFACES[this.currentSurface].stickPairFriction;
+    this.ground.friction =
+      this.stickFriction > 0 ? groundFrictionFor(pair, this.stickFriction) : pair;
   }
 }
 

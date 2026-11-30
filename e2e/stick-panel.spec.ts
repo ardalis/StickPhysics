@@ -1,0 +1,101 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// Stick panel (#24). Assertions read the applied stick through `window.__stickPhysics` or the
+// visible UI, never canvas pixels (see the `physics-testing` skill). Each test pauses the
+// simulation first: a rebuild keeps play/pause, so the heavy stick physics does not slow the
+// clicks down. Segment counts come from the hook, never hard-coded (#21 may change them).
+
+const applied = (page: Page) =>
+  page.evaluate(() => {
+    const s = window.__stickPhysics!.sim!;
+    const segment = s.bodies[0]!;
+    return {
+      stick: s.stick,
+      frameCount: s.frameCount,
+      playing: s.playing,
+      bodyCount: s.bodies.length,
+      /** Overall length from the built segments, cm. */
+      builtLength: 2 * segment.halfExtents.x * s.bodies.length,
+      builtWidth: 2 * segment.halfExtents.z,
+    };
+  });
+
+let errors: string[] = [];
+
+test.beforeEach(async ({ page }) => {
+  errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  await page.goto('./');
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics?.physics), { timeout: 15_000 })
+    .toBe('ready');
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
+});
+
+test.afterEach(() => {
+  expect(errors).toEqual([]);
+});
+
+test('selecting each preset rebuilds the stick with it', async ({ page }) => {
+  const preset = page.getByRole('combobox', { name: 'Preset' });
+  await expect(preset).toBeEnabled();
+  await expect(preset).toHaveValue('standard');
+  const panel = page.getByRole('region', { name: 'Stick' });
+
+  for (const [id, name, dims] of [
+    ['jumbo', 'Jumbo', '150 × 18 × 1.8 mm'],
+    ['mini', 'Mini', '65 × 6 × 1.5 mm'],
+    ['standard', 'Standard', '114 × 10 × 2 mm'],
+  ] as const) {
+    await preset.selectOption(id);
+    await expect.poll(async () => (await applied(page)).stick.name).toBe(name);
+    const state = await applied(page);
+    expect(state.bodyCount).toBe(state.stick.segmentCount);
+    expect(state.builtLength).toBeCloseTo(state.stick.lengthMm / 10, 4); // mm → cm
+    expect(state.builtWidth).toBeCloseTo(state.stick.widthMm / 10, 4);
+    expect(state.frameCount).toBe(0); // a fresh scene
+    expect(state.playing).toBe(false); // play/pause carries over
+    await expect(panel.locator('#stick-dimensions')).toHaveText(dims);
+    // The fields (inside the closed "Edit values" disclosure) now hold the preset's values.
+    await expect(page.locator('#stick-lengthMm')).toHaveValue(String(state.stick.lengthMm));
+  }
+});
+
+test('an edited value applies as a custom stick; an invalid one shows an error', async ({
+  page,
+}) => {
+  await page.getByText('Edit values').click();
+  const length = page.getByRole('spinbutton', { name: 'Length (mm)' });
+  await length.fill('130');
+  await expect(page.getByText('Changes not applied yet.')).toBeVisible();
+  await length.press('Enter'); // keyboard submit, same as Apply
+
+  await expect.poll(async () => (await applied(page)).stick.lengthMm).toBe(130);
+  const custom = await applied(page);
+  expect(custom.stick).toMatchObject({ name: 'Custom', widthMm: 10, thicknessMm: 2 });
+  expect(custom.builtLength).toBeCloseTo(13, 4);
+  await expect(page.getByRole('combobox', { name: 'Preset' })).toHaveValue('custom');
+  await expect(
+    page.getByRole('status').filter({ hasText: /^Applied the custom stick/ }),
+  ).toBeVisible();
+
+  // Thicker than it is wide: rejected with a message next to the field, and not applied.
+  const thickness = page.getByRole('spinbutton', { name: 'Thickness (mm)' });
+  await thickness.fill('12');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(thickness).toHaveAttribute('aria-invalid', 'true');
+  await expect(thickness).toHaveAccessibleDescription(/Thickness must not exceed width/);
+  await expect(thickness).toBeFocused();
+  expect((await applied(page)).stick.thicknessMm).toBe(2);
+
+  // Fixing it clears the error as it is typed; Revert restores the applied values.
+  await thickness.fill('1.5');
+  await expect(thickness).toHaveAttribute('aria-invalid', 'false');
+  await page.getByRole('button', { name: 'Revert' }).click();
+  await expect(thickness).toHaveValue('2');
+  expect((await applied(page)).stick.thicknessMm).toBe(2);
+});

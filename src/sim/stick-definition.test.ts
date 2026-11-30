@@ -5,6 +5,7 @@ import {
   STICK_PRESETS,
   createStickDefinition,
   gpaToPascals,
+  mergeStickDefinition,
   mmToMetres,
   stickDefinitionErrors,
   stickDefinitionToSI,
@@ -122,6 +123,18 @@ describe('createStickDefinition', () => {
 
   it('throws on invalid values', () => {
     expect(() => createStickDefinition({ lengthMm: -1 })).toThrow(RangeError);
+  });
+});
+
+describe('mergeStickDefinition', () => {
+  it('builds what createStickDefinition builds, without validating', () => {
+    const overrides = { widthMm: 14, youngsModulusGPa: 10 };
+    expect(mergeStickDefinition(overrides, STICK_PRESETS.mini)).toEqual(
+      createStickDefinition(overrides, STICK_PRESETS.mini),
+    );
+    const invalid = mergeStickDefinition({ lengthMm: -1 });
+    expect(invalid.lengthMm).toBe(-1);
+    expect(stickDefinitionErrors(invalid)).not.toEqual([]);
   });
 });
 

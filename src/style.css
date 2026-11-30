@@ -136,6 +136,9 @@ body,
 }
 
 .debug-overlay {
+  /* The stick panel holds the top-right corner. */
+  top: auto;
+  bottom: 1rem;
   left: auto;
   right: 1rem;
   font-variant-numeric: tabular-nums;
@@ -145,6 +148,7 @@ body,
 @media (max-width: 40rem) {
   .debug-overlay {
     top: 50%;
+    bottom: auto;
     transform: translateY(-50%);
   }
 }
@@ -167,4 +171,150 @@ body,
 .debug-overlay dd {
   margin: 0;
   text-align: end;
+}
+
+/* The scene settings and stick panels sit in opposite top corners; see the narrow layout below. */
+.panel-stack {
+  display: contents;
+}
+
+/* Stick panel (#24): top-right, the same panel look as the scene settings. */
+.stick-panel {
+  left: auto;
+  right: 1rem;
+  width: 17rem;
+  max-height: calc(100% - 2rem);
+  overflow-y: auto;
+}
+
+.stick-panel h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.stick-figure {
+  margin: 0;
+}
+
+.stick-drawing {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.stick-shape {
+  fill: #d8b27c; /* birch, as rendered (STICK_COLOR) */
+  stroke: #9c7646;
+  stroke-width: 0.4;
+}
+
+.stick-figure figcaption {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.stick-derived {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.125rem 1rem;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.stick-derived dt {
+  opacity: 0.8;
+}
+
+.stick-derived dd {
+  margin: 0;
+  text-align: end;
+}
+
+.stick-edit summary {
+  cursor: pointer;
+}
+
+.stick-edit summary:focus-visible,
+.stick-panel fieldset:focus-within {
+  outline-offset: 2px;
+}
+
+.stick-edit form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.stick-panel fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin: 0 0 0.5rem;
+  padding: 0.375rem 0.5rem 0.5rem;
+  border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
+  border-radius: 0.375rem;
+}
+
+.stick-panel legend {
+  padding: 0 0.25rem;
+  font-weight: 600;
+}
+
+.stick-panel .field {
+  display: grid;
+  grid-template-columns: 1fr 5rem;
+  align-items: center;
+  gap: 0.125rem 0.5rem;
+}
+
+.stick-panel .field label {
+  display: block;
+}
+
+.stick-panel .field input {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.stick-panel .field .error {
+  grid-column: 1 / -1;
+}
+
+.stick-panel .unit {
+  opacity: 0.8;
+}
+
+.stick-panel .button-row {
+  display: flex;
+  gap: 0.375rem;
+}
+
+.stick-status:empty {
+  display: none;
+}
+
+/* Narrow screens: the scene settings and stick panels share one column at the top, above the
+   simulation controls, and scroll together if they do not fit. */
+@media (max-width: 40rem) {
+  .panel-stack {
+    position: absolute;
+    top: 1rem;
+    left: 1rem;
+    right: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-height: calc(100% - 18rem);
+    overflow-y: auto;
+  }
+
+  .panel-stack > .panel {
+    position: static;
+    flex-shrink: 0;
+    width: auto;
+    max-width: none;
+    max-height: none;
+    overflow: visible;
+  }
 }

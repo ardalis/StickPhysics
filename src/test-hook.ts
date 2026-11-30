@@ -3,6 +3,7 @@
 // Values are plain data in sim units (cm, kg, s) unless the name says otherwise.
 import type { Vec3 } from './sim/math';
 import type { SurfaceId } from './sim/ground';
+import type { StickDefinition } from './sim/stick-definition';
 
 export type PhysicsStatus = 'loading' | 'ready' | 'error';
 
@@ -36,6 +37,8 @@ export interface SimTestHook {
   readonly surface: SurfaceId;
   /** The ground body's Jolt coefficient (not the pair value; see `sim/ground.ts`). */
   readonly groundFriction: number;
+  /** The demo stick's definition (real-world units, as the stick panel applied it). */
+  readonly stick: StickDefinition & { readonly segmentCount: number };
   readonly bodies: readonly BodySnapshot[];
 }
 

@@ -10,11 +10,16 @@
  * weaves a plain scene's crossing sticks, or makes a woven scene plain again. In a woven scene
  * the weave sets each stick's height, tilt and bend, so those fields are read-only.
  *
+ * Overlaps (#49): sticks that start inside each other are listed in an "Overlapping sticks"
+ * group, each pair with a Raise button (plain scenes), and outlined in the top view. Settle
+ * reads "Settle anyway" once it has warned about them.
+ *
  * DOM only: it renders a {@link BuilderPanelView} and reports what the user did. `builder.ts`
  * owns the scene description and the simulation.
  */
 import type { SceneCrossing, SceneStickDescription } from '../sim/scene-description';
 import type { BuildPhase } from '../sim/scene-settler';
+import type { StickOverlap } from '../sim/scene-overlaps';
 import { formatSettling } from './settle-format';
 import { MAX_BEND_POINTS, MIN_BEND_POINT_SPACING } from '../sim/bend-profile';
 import {
@@ -48,6 +53,10 @@ export interface BuilderPanelView {
   readonly woven: boolean;
   /** A woven scene's crossings, where they are in plan view (description order). */
   readonly crossings: readonly CrossingView[];
+  /** Pairs of sticks that start inside each other (#49), description order. */
+  readonly overlaps: readonly StickOverlap[];
+  /** Settle has warned about the overlaps: the next press settles anyway. */
+  readonly settleConfirm: boolean;
 }
 
 /** A crossing of a woven scene, and where it is in plan view (cm). */
@@ -76,6 +85,8 @@ export interface BuilderPanelCallbacks {
   onFlip(a: string, b: string): void;
   /** Weave the scene (list its crossings) or make it plain again (#78). */
   onWeave(woven: boolean): void;
+  /** Raise the stick `id` clear of the sticks it overlaps (#49). */
+  onRaise(id: string): void;
   onUndo(): void;
   onRedo(): void;
   onSettle(): void;
@@ -103,6 +114,9 @@ const PLAN_MIN_SIZE = 16;
 const PLAN_GRID = 5;
 /** How far a crossing's upper stick is drawn past the lower one's edges, cm. */
 const CROSSING_OVERHANG = 0.25;
+/** How much wider a stick's outline is than the stick, cm; an overlapping stick's (#49). */
+const PLAN_OUTLINE = 0.15;
+const PLAN_OVERLAP_OUTLINE = 0.6;
 /** The pose fields a woven scene's weave sets (#14), read-only there. */
 const WEAVE_SET_FIELDS: ReadonlySet<PoseField> = new Set<PoseField>(['lift', 'tilt']);
 
@@ -141,6 +155,9 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
   const crossingList = requireElement('#builder-crossing-list', HTMLUListElement);
   const bendFieldset = requireElement('#builder-bend', HTMLFieldSetElement);
   const wovenHint = requireElement('#builder-woven-hint', HTMLParagraphElement);
+  const overlapsFieldset = requireElement('#builder-overlaps', HTMLFieldSetElement);
+  const overlapsHelp = requireElement('#builder-overlaps-help', HTMLParagraphElement);
+  const overlapList = requireElement('#builder-overlap-list', HTMLUListElement);
 
   let view: BuilderPanelView | undefined;
   const selected = () => view?.sticks.find((s) => s.id === view?.selectedId);
@@ -358,6 +375,54 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
     callbacks.onFlip(a!, b!);
   });
 
+  overlapList.addEventListener('click', (event) => {
+    const button = (event.target as Element | null)?.closest('button[data-raise]');
+    if (!button || button.getAttribute('aria-disabled') === 'true') return;
+    callbacks.onRaise(button.getAttribute('data-raise')!);
+  });
+
+  function renderOverlaps(v: BuilderPanelView): void {
+    const focused = document.activeElement;
+    const focusedRaise =
+      focused instanceof HTMLButtonElement && overlapList.contains(focused)
+        ? focused.getAttribute('data-raise')
+        : null;
+    // Settle parts them (or has): the warning is for building only.
+    overlapsFieldset.hidden = v.overlaps.length === 0 || v.phase !== 'building';
+    const building = v.enabled && v.phase === 'building';
+    overlapsHelp.textContent = v.woven
+      ? 'Settle would push them apart hard. The weave sets heights: move one apart.'
+      : 'Settle would push them apart hard. Raise one to rest on the other, or move it.';
+    overlapList.replaceChildren(
+      ...v.overlaps.map((o) => {
+        const item = document.createElement('li');
+        if (o.a === v.selectedId || o.b === v.selectedId) item.className = 'selected';
+        const text = document.createElement('span');
+        text.textContent =
+          `${stickLabel(o.a)} and ${stickLabel(o.b)} overlap by ` +
+          `${Math.max(0.1, o.depth * 10).toFixed(1)} mm`;
+        item.append(text);
+        if (o.raise) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = `Raise ${stickLabel(o.raise)}`;
+          button.setAttribute('data-raise', o.raise);
+          button.setAttribute('aria-disabled', String(!building));
+          item.append(button);
+        }
+        return item;
+      }),
+    );
+    if (focusedRaise) {
+      // The pair a Raise fixed leaves the list: go on to the next Raise, else to Settle.
+      const same = overlapList.querySelector<HTMLButtonElement>(
+        `button[data-raise="${CSS.escape(focusedRaise)}"]`,
+      );
+      const next = same ?? overlapList.querySelector<HTMLButtonElement>('button[data-raise]');
+      (overlapsFieldset.hidden || !next ? settleButton : next).focus();
+    }
+  }
+
   function renderCrossings(v: BuilderPanelView): void {
     const focused = document.activeElement;
     const focusedKey =
@@ -471,15 +536,25 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
     grid.setAttribute('d', d);
     grid.setAttribute('class', 'plan-grid');
     children.push(grid);
+    const overlapping = new Set(
+      v.phase === 'building' ? v.overlaps.flatMap((o) => [o.a, o.b]) : [],
+    );
     const stickClass = (stick: SceneStickDescription, extra?: string) => {
       const classes = ['plan-stick'];
       if (extra) classes.push(extra);
       if (stick.id === v.selectedId) classes.push('selected');
+      if (overlapping.has(stick.id)) classes.push('overlapping');
       if (!stick.held) classes.push('released');
       return classes.join(' ');
     };
-    /** A stick's outline and body along `from` → `to`, `width` cm wide. */
-    const drawLines = (group: SVGElement, from: Point, to: Point, width: number) => {
+    /** A stick's outline (`outline` cm wider) and body along `from` → `to`, `width` cm wide. */
+    const drawLines = (
+      group: SVGElement,
+      from: Point,
+      to: Point,
+      width: number,
+      outline = PLAN_OUTLINE,
+    ) => {
       for (const part of ['plan-stick-edge', 'plan-stick-body']) {
         const line = document.createElementNS(SVG_NS, 'line');
         line.setAttribute('x1', String(from.x));
@@ -487,7 +562,7 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
         line.setAttribute('x2', String(to.x));
         line.setAttribute('y2', String(to.z));
         line.setAttribute('class', part);
-        line.style.strokeWidth = String(part === 'plan-stick-edge' ? width + 0.15 : width);
+        line.style.strokeWidth = String(part === 'plan-stick-edge' ? width + outline : width);
         group.append(line);
       }
     };
@@ -501,7 +576,9 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
       const group = document.createElementNS(SVG_NS, 'g');
       group.setAttribute('data-stick', s.stick.id);
       group.setAttribute('class', stickClass(s.stick));
-      drawLines(group, { x: s.x1, z: s.z1 }, { x: s.x2, z: s.z2 }, s.width);
+      // An overlapping stick gets a broad warning outline (#49).
+      const outline = overlapping.has(s.stick.id) ? PLAN_OVERLAP_OUTLINE : PLAN_OUTLINE;
+      drawLines(group, { x: s.x1, z: s.z1 }, { x: s.x2, z: s.z2 }, s.width, outline);
       children.push(group);
       const label = document.createElementNS(SVG_NS, 'text');
       label.setAttribute('x', String(s.stick.pose.x));
@@ -572,6 +649,7 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
       renderList(v);
       renderPlan(v);
       renderCrossings(v);
+      renderOverlaps(v);
 
       editor.hidden = !stick;
       editor.disabled = !v.enabled;
@@ -617,7 +695,8 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
       for (const b of [undoButton, redoButton, settleButton]) b.disabled = !v.enabled;
       setApplicable(undoButton, v.canUndo);
       setApplicable(redoButton, v.canRedo);
-      settleButton.textContent = v.phase === 'building' ? 'Settle' : 'Back to building';
+      settleButton.textContent =
+        v.phase !== 'building' ? 'Back to building' : v.settleConfirm ? 'Settle anyway' : 'Settle';
       setApplicable(settleButton, v.phase !== 'building' || hasSticks);
       progress.hidden = v.phase !== 'settling';
       settleTime.hidden = v.phase !== 'settling';

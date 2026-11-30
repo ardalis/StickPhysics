@@ -10,6 +10,7 @@ import {
   MAX_JOINT_FREQUENCY,
   MAX_SEGMENT_COUNT,
   MIN_DEFAULT_SEGMENT_COUNT,
+  MIN_TWIST_SEGMENT_COUNT,
   SEGMENT_BEND_AXIS,
   SEGMENT_LONG_AXIS,
   STICK_SIM_TUNING,
@@ -411,5 +412,58 @@ describe('stickSimulationErrors: the stiffness ceiling (#41)', () => {
 
   it('gives no thickness limit to a stick soft or long enough for any thickness', () => {
     expect(maxThicknessFor({ ...standard, lengthMm: 300 })).toBe(Number.POSITIVE_INFINITY);
+  });
+});
+
+describe('twisting joints need at least MIN_TWIST_SEGMENT_COUNT segments (#86)', () => {
+  // A short, wide, stiff, light stick the default tuning gives three segments.
+  const short = createStickDefinition({
+    lengthMm: 40,
+    widthMm: 30,
+    thicknessMm: 0.7,
+    youngsModulusGPa: 30,
+    densityKgPerM3: 100,
+  });
+  // A long one at the ceiling with the fewest segments that keep twisting joints.
+  const five = createStickDefinition({
+    lengthMm: 150,
+    widthMm: 30,
+    thicknessMm: 3.5,
+    youngsModulusGPa: 30,
+    densityKgPerM3: 100,
+  });
+
+  it('is 5, above the fewest segments the default tuning picks', () => {
+    expect(MIN_TWIST_SEGMENT_COUNT).toBe(5);
+    expect(MIN_TWIST_SEGMENT_COUNT).toBeGreaterThan(MIN_DEFAULT_SEGMENT_COUNT);
+  });
+
+  it('builds hinges for a stick tuned to N = 3, even when twisting joints are asked for', () => {
+    expect(simTuningFor(short).segmentCount).toBe(3);
+    const asked = mapStickToSim(short, { torsion: true });
+    expect(asked).toMatchObject({ torsion: false, twistStiffness: 0, twistDamping: 0 });
+    expect(asked.twistInertiaScale).toBe(1);
+    expect(asked.segmentInertia.x).toBe(asked.segmentInertiaPhysical.x);
+    // Otherwise the same stick as on hinges.
+    expect(asked).toEqual(mapStickToSim(short, { torsion: false }));
+  });
+
+  it('applies to explicit segment counts too', () => {
+    for (const segmentCount of [2, 3, 4]) {
+      const p = mapStickToSim(STICK_PRESETS.standard, { segmentCount, torsion: true });
+      expect(p.torsion).toBe(false);
+    }
+    const p = mapStickToSim(STICK_PRESETS.standard, { segmentCount: 5, torsion: true });
+    expect(p.torsion).toBe(true);
+  });
+
+  it('keeps twisting joints from N = 5 up, and for every preset', () => {
+    const p = mapStickToSim(five, { torsion: true });
+    expect(p.segmentCount).toBe(5);
+    expect(p).toMatchObject({ torsion: true });
+    expect(p.twistStiffness).toBeGreaterThan(0);
+    for (const def of Object.values(STICK_PRESETS)) {
+      expect(mapStickToSim(def, { torsion: true }).torsion).toBe(true);
+    }
   });
 });

@@ -528,6 +528,20 @@ body,
   stroke: #6f9fe0; /* SELECTED_STICK_COLOR */
 }
 
+/*
+ * A stick that starts inside another (#49): the 3D view's OVERLAP_STICK_COLOR magenta, darkened
+ * (lightened in dark mode) for at least 3:1 against the top view's ground.
+ */
+.builder-plan .plan-stick.overlapping .plan-stick-edge {
+  stroke: #8e2a96;
+}
+
+@media (prefers-color-scheme: dark) {
+  .builder-plan .plan-stick.overlapping .plan-stick-edge {
+    stroke: #f0a0f5;
+  }
+}
+
 .builder-plan .plan-label {
   font-size: 0.8px;
   font-weight: 600;
@@ -549,6 +563,42 @@ body,
 
 .builder-plan .plan-crossing:hover .plan-crossing-marker {
   opacity: 1;
+}
+
+/* Overlapping sticks (#49): a warning, with the 3D view's overlap colour as its border. */
+.builder fieldset.builder-overlaps {
+  border-color: #8e2a96;
+  border-width: 2px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .builder fieldset.builder-overlaps {
+    border-color: #f0a0f5;
+  }
+}
+
+.builder-overlap-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  max-height: 9rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.builder-overlap-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.125rem 0.25rem;
+  border-radius: 0.25rem;
+}
+
+.builder-overlap-list li.selected {
+  background: color-mix(in srgb, #6f9fe0 28%, transparent);
 }
 
 .builder-crossing-list {

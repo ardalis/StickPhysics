@@ -103,12 +103,12 @@ test('an edited value applies as a custom stick; an invalid one shows an error',
     page.getByRole('status').filter({ hasText: /^Applied the custom stick/ }),
   ).toBeVisible();
 
-  // Thicker than it is wide: rejected with a message next to the field, and not applied.
+  // Past the 5 mm limit: rejected with a message next to the field, and not applied.
   const thickness = page.getByRole('spinbutton', { name: 'Thickness (mm)' });
   await thickness.fill('12');
   await page.getByRole('button', { name: 'Apply' }).click();
   await expect(thickness).toHaveAttribute('aria-invalid', 'true');
-  await expect(thickness).toHaveAccessibleDescription(/Thickness must not exceed width/);
+  await expect(thickness).toHaveAccessibleDescription('Thickness must be between 0.5 and 5 mm.');
   await expect(thickness).toBeFocused();
   expect((await applied(page)).stick.thicknessMm).toBe(2);
 
@@ -118,4 +118,48 @@ test('an edited value applies as a custom stick; an invalid one shows an error',
   await page.getByRole('button', { name: 'Revert' }).click();
   await expect(thickness).toHaveValue('2');
   expect((await applied(page)).stick.thicknessMm).toBe(2);
+});
+
+test('the fields carry the limits, and a stick too stiff to simulate is refused (#41)', async ({
+  page,
+}) => {
+  await page.getByText('Edit values').click();
+  const length = page.getByRole('spinbutton', { name: 'Length (mm)' });
+  const thickness = page.getByRole('spinbutton', { name: 'Thickness (mm)' });
+  await expect(length).toHaveAttribute('min', '40');
+  await expect(length).toHaveAttribute('max', '300');
+  await expect(thickness).toHaveAttribute('min', '0.5');
+  await expect(thickness).toHaveAttribute('max', '5');
+  await expect(page.getByRole('spinbutton', { name: 'Restitution' })).toHaveAttribute('max', '0.9');
+  // The end radius's max follows the width (r ≤ w/2).
+  const endRadius = page.getByRole('spinbutton', { name: 'End radius (mm)' });
+  await expect(endRadius).toHaveAttribute('max', '5');
+  await page.getByRole('spinbutton', { name: 'Width (mm)' }).fill('12');
+  await expect(endRadius).toHaveAttribute('max', '6');
+
+  // The issue's example: far out of range, refused with the limits stated.
+  await length.fill('1e9');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(length).toHaveAccessibleDescription('Length must be between 40 and 300 mm.');
+  await expect(
+    page.getByRole('status').filter({ hasText: /^Fix the highlighted value/ }),
+  ).toBeVisible();
+
+  // Every field in range, but a 40 mm birch stick 4 mm thick is too stiff for the 3840 Hz step.
+  await length.fill('40');
+  await thickness.fill('4');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  const tooStiff =
+    /^Thickness must be at most 3\.1 mm for this length, Young's modulus and density/;
+  await expect(length).toHaveAccessibleDescription(tooStiff);
+  await expect(thickness).toHaveAccessibleDescription(tooStiff);
+  expect((await applied(page)).stick.name).toBe('Standard');
+
+  // At the limit it offers, the stick applies.
+  await thickness.fill('3.1');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect.poll(async () => (await applied(page)).stick.thicknessMm).toBe(3.1);
+  const state = await applied(page);
+  expect(state.stick).toMatchObject({ name: 'Custom', lengthMm: 40 });
+  expect(state.bodyCount).toBe(state.stick.segmentCount);
 });

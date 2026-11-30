@@ -16,7 +16,9 @@
  */
 import {
   MAX_DAMPING_RATIO,
+  STICK_LIMITS,
   STICK_PRESETS,
+  stickDefinitionErrors,
   stickDefinitionToSI,
   type StickDefinition,
   type StickPropertiesSI,
@@ -252,7 +254,9 @@ export const MIN_DEFAULT_SEGMENT_COUNT = 3;
  *    scale ({@link bendInertiaScaleFor}) is at most `STICK_SIM_TUNING.maxBendInertiaScale` (20).
  *    Odd, so a segment sits at mid-span under a centred load or press.
  * 2. Use that scale: max(10, needed).
- * 3. If even N = 3 needs more than 20, use N = 3 with the needed scale (stability first).
+ * 3. If even N = 3 needs more than 20, the stick is too stiff to simulate: throw a `RangeError`
+ *    ({@link stickSimulationErrors} reports it up front). ADR 002 first fell back to N = 3 with
+ *    the needed scale, but that released more energy than it stored from × 80 up (#41).
  *
  * The presets get: standard and jumbo 9 × 10, mini 7 × 19.45.
  */
@@ -267,5 +271,57 @@ export function simTuningFor(def: StickDefinition): StickSimTuning {
     segmentCount -= 2;
     bendInertiaScale = bendInertiaScaleFor(def, segmentCount);
   }
+  if (bendInertiaScale > STICK_SIM_TUNING.maxBendInertiaScale) {
+    throw new RangeError(`Invalid stick definition "${def.name}": ${tooStiffError(def)}`);
+  }
   return Object.freeze({ segmentCount, bendInertiaScale });
+}
+
+/**
+ * The thickest `def` could be, its other values unchanged, for {@link simTuningFor} to find a
+ * tuning (mm); `Infinity` if any thickness would do. With ℓ = L/3 and no inertia scale, a joint
+ * runs at ω² = E·t²/(ρ·ℓ²·(ℓ² + t²)) (ADR 002). Allowing ω² ≤ C = s_max·ω_max² and solving for t:
+ * t_max = ℓ²·√(C·ρ / (E − C·ρ·ℓ²)), unbounded when E ≤ C·ρ·ℓ². Throws if `def` is invalid.
+ */
+export function maxThicknessFor(def: StickDefinition): number {
+  const si = stickDefinitionToSI(def);
+  const l = si.length / MIN_DEFAULT_SEGMENT_COUNT;
+  const allowed = STICK_SIM_TUNING.maxBendInertiaScale * MAX_JOINT_FREQUENCY ** 2;
+  const margin = si.youngsModulus - allowed * si.density * l * l;
+  if (margin <= 0) return Number.POSITIVE_INFINITY;
+  return l * l * Math.sqrt((allowed * si.density) / margin) * 1000;
+}
+
+function tooStiffError(def: StickDefinition): string {
+  // Rounded down to the panel's 0.1 mm step (less a rounding error), so the value shown is
+  // itself accepted.
+  const max = Math.floor(maxThicknessFor(def) * 10 - 1e-9) / 10;
+  return (
+    `thicknessMm must be at most ${max} mm for this lengthMm, youngsModulusGPa and ` +
+    `densityKgPerM3, or the stick is too stiff for the simulation to run stably`
+  );
+}
+
+/**
+ * Everything that keeps `def` from being simulated: {@link stickDefinitionErrors} (field ranges
+ * and relations), then the stiffness ceiling of {@link simTuningFor} (#41). Empty when the stick
+ * can be built. Use this, not `stickDefinitionErrors` alone, to check a stick before building it.
+ */
+export function stickSimulationErrors(def: StickDefinition): string[] {
+  const errors = stickDefinitionErrors(def);
+  // The ceiling depends on these four values only (not the width, ADR 002), so check it whenever
+  // they are valid, alongside any unrelated errors: a stick with only those four of `def`.
+  const core: StickDefinition = {
+    ...STICK_PRESETS.standard,
+    name: def.name,
+    lengthMm: def.lengthMm,
+    thicknessMm: def.thicknessMm,
+    youngsModulusGPa: def.youngsModulusGPa,
+    densityKgPerM3: def.densityKgPerM3,
+    widthMm: STICK_LIMITS.widthMm.max,
+    endRadiusMm: 0,
+  };
+  if (stickDefinitionErrors(core).length > 0) return errors;
+  const needed = bendInertiaScaleFor(core, MIN_DEFAULT_SEGMENT_COUNT);
+  return needed > STICK_SIM_TUNING.maxBendInertiaScale ? [...errors, tooStiffError(core)] : errors;
 }

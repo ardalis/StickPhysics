@@ -185,9 +185,14 @@ describe('version 2: bent builder sticks (#47)', () => {
     expect(SCENE_FILE_VERSION).toBe(2);
   });
 
-  it('round-trips a bend, and writes [] for a straight stick', () => {
+  it('round-trips a bend, to the micrometre, and writes none for a straight stick', () => {
     const text = serializeSceneFile(bent);
-    expect(JSON.parse(text).scene.sticks.map((s: any) => s.pose.bend)).toEqual([bend, []]);
+    expect(JSON.parse(text).scene.sticks.map((s: any) => s.pose.bend)).toEqual([bend, undefined]);
+    const noisy = updateStick(bent.description, 'stick-1', {
+      pose: { bend: bend.map((p) => ({ ...p, offset: p.offset + 1e-12 })) },
+    });
+    const written = JSON.parse(serializeSceneFile({ ...bent, description: noisy }));
+    expect(written.scene.sticks[0].pose.bend).toEqual(bend);
     const result = parseSceneFile(text);
     expect(result).toEqual({ ok: true, configuration: bent });
     expect(
@@ -205,11 +210,11 @@ describe('version 2: bent builder sticks (#47)', () => {
     expect(errorsFor(broken)).toEqual(['Builder stick 1 is not a stick.']);
   });
 
-  it('rejects a missing, malformed, oversized or invalid bend', () => {
-    const missing = doc();
-    delete missing.scene.sticks[0].pose.bend;
-    expect(errorsFor(missing)).toEqual([
-      'Stick 1: pose bend must be a list of points (got nothing).',
+  it('rejects a malformed, oversized or invalid bend', () => {
+    const malformed = doc();
+    malformed.scene.sticks[0].pose.bend = { at: 0 };
+    expect(errorsFor(malformed)).toEqual([
+      'Stick 1: pose bend must be a list of points (got an object).',
     ]);
     const huge = doc();
     huge.scene.sticks[0].pose.bend = Array.from({ length: 1000 }, () => ({ at: 0, offset: 0 }));

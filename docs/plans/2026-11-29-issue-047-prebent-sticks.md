@@ -22,7 +22,8 @@ Branch: `feat/47-prebent-sticks`.
   (thickness axis; up for an untilted stick). Absent or empty = straight. Optional so code that
   builds poses (presets, tests) keeps compiling.
 - **Shape:** the least-bending degree-5 polynomial through the points (weave.ts's bending
-  measure and penalty), so 0–2 points are a straight line through them and 3+ bend. New module
+  measure and penalty). Three or more points bend the stick; with fewer it stays straight on its
+  pose and is built with hinges (the points are kept for the next edit; see review below). New module
   `src/sim/bend-profile.ts` (Jolt-free, so the UI can use it); its profile has `WeaveProfile`'s
   shape and is laid out with weave.ts's `posesOnProfile`.
 - **Validation:** at most 6 points, |at| ≤ L/2, points ≥ 5 mm apart, |offset| ≤ 50 mm, slope
@@ -71,9 +72,31 @@ Branch: `feat/47-prebent-sticks`.
 
 ## Phase 5 — Independent review
 
-- [ ] Fresh-context agent reviews the full diff (correctness, AC, tests, security, performance,
+- [x] Fresh-context agent reviews the full diff (correctness, AC, tests, security, performance,
       accessibility)
-- [ ] Address significant findings (or record why not)
+- [x] Address significant findings (or record why not)
+
+Review findings and what was done:
+
+1. _Medium — 1–2 point bends skipped the slope check, moved/tilted the stick rigidly (up to an
+   84° line, 51 cm off the ground with Lift 0) and silently switched it to twisting joints._
+   Fixed: fewer than 3 points leave the stick straight on its pose with hinges
+   (`isStraight`), "Add bend point" puts new points on the straight line until the stick bends;
+   test added.
+2. _Low — the builder weave hold runs at settling damping; the app returns to play damping after
+   Settle._ Not changed: ADR 004's hold is proven at ζ = 0.5 and play-damping flutter is #61.
+   Stated in the test and the PR.
+3. _Low — the Settle ramp's interaction with Reset/snapshots was untested._ Fixed: a test resets
+   to a mid-ramp save and to the initial state, plus a no-ramp control.
+4. _Low — bends could crowd share links._ Fixed: a straight stick writes no `bend`, points are
+   written to 1 µm, and the largest-scene share test now bends all 40 sticks through 6 points
+   (4 194 of 8 000 characters).
+5. _Low — curve math duplicated from weave.ts._ Not changed: weave.ts imports Jolt and
+   `scene-description.ts` must not; folding weave.ts onto `bend-profile.ts` is a refactor of a file
+   other branches are editing. Noted in the PR.
+
+- Minor a11y, inherited from the pose fields: a bend rejected by validation is announced in the
+  status line but its input is not marked `aria-invalid`. Left as the existing fields behave.
 
 ## Phase 6 — Verification
 

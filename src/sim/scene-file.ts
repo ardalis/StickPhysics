@@ -23,8 +23,9 @@
  * version and adds a migration that fills the field's default.
  *
  * - Version 1 (#16): the first.
- * - Version 2 (#47): each builder stick's pose has a `bend`, a list of `{ at, offset }` points
- *   (cm, `bend-profile.ts`); `[]` is straight. Version 1 files load with straight sticks.
+ * - Version 2 (#47): a builder stick's pose may have a `bend`, a list of `{ at, offset }` points
+ *   (cm, written to 1 µm, `bend-profile.ts`); absent or `[]` is straight. Version 1 files load
+ *   with straight sticks.
  */
 import { MAX_BEND_POINTS, type BendPoint } from './bend-profile';
 import { SURFACES, isSurfaceId, type SurfaceId } from './ground';
@@ -162,7 +163,13 @@ export function serializeSceneFile(
           definition: definitionJson(s.definition),
           pose: {
             ...Object.fromEntries(POSE_KEYS.map((k) => [k, s.pose[k]])),
-            bend: (s.pose.bend ?? []).map((p) => ({ at: p.at, offset: p.offset })),
+            // Only when it has points, to 1 µm: it keeps share links short (#16's hash limit).
+            ...(s.pose.bend?.length && {
+              bend: s.pose.bend.map((p) => ({
+                at: micrometres(p.at),
+                offset: micrometres(p.offset),
+              })),
+            }),
           },
           held: s.held,
         })),
@@ -369,11 +376,12 @@ function readStick(
 }
 
 /**
- * A pose's bend points as fresh frozen objects: a list of at most {@link MAX_BEND_POINTS} (checked
+ * A pose's bend points as fresh frozen objects (none when it has no `bend`): a list of at most {@link MAX_BEND_POINTS} (checked
  * before reading it), each with numeric `at` and `offset`. Whether they make a valid bend for the
  * stick is `sceneDescriptionErrors`' job.
  */
 function readBend(value: unknown, label: string, errors: string[]): BendPoint[] | undefined {
+  if (value === undefined) return [];
   if (!Array.isArray(value)) {
     errors.push(`${label}: pose bend must be a list of points (got ${describe(value)}).`);
     return undefined;
@@ -403,6 +411,12 @@ function samePreset(def: StickDefinition): StickDefinition | undefined {
   return Object.values(STICK_PRESETS).find(
     (p) => p.name === def.name && DEFINITION_KEYS.every((k) => p[k] === def[k]),
   );
+}
+
+/** `cm` rounded to the micrometre (1e-4 cm), never "-0". */
+function micrometres(cm: number): number {
+  const rounded = Math.round(cm * 1e4) / 1e4;
+  return Object.is(rounded, -0) ? 0 : rounded;
 }
 
 function definitionJson(def: StickDefinition): Record<string, unknown> {

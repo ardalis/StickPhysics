@@ -109,6 +109,18 @@ describe('bendErrors', () => {
   });
 });
 
+describe('fewer than three points', () => {
+  it('leave the stick straight on its pose, however far they are offset', () => {
+    // Two points 5 mm apart with a 50 mm rise would be an 84° line: not a bend, and no move.
+    const steep = [
+      { at: 0, offset: 0 },
+      { at: 0.5, offset: 5 },
+    ];
+    expect(bendErrors(standard, steep)).toEqual([]);
+    expect(minimumHeight(standard, 0.2, steep)).toBe(minimumHeight(standard, 0.2));
+  });
+});
+
 describe('bentMinimumHeight', () => {
   it('matches the box corner for a straight stick', () => {
     for (const tilt of [0, 0.3, -0.7]) {

@@ -15,6 +15,7 @@ import {
   MIN_BEND_POINT_SPACING,
   bendHeightAt,
   bendProfileFor,
+  isStraight,
   stickHalfLength,
   type BendPoint,
 } from '../sim/bend-profile';
@@ -290,7 +291,9 @@ function newBendPoint(
   }
   if (!best || best.room < MIN_BEND_POINT_SPACING) return undefined;
   const at = Math.round(best.at * 1e4) / 1e4; // 0.1 µm: shows as the round mm value it is
-  const offset = Math.round(bendHeightAt(bendProfileFor(stick.definition, bend), at) * 1e4) / 1e4;
+  // On the stick as it is: its bent shape, or its straight line while it has too few points to bend.
+  const here = isStraight(bend) ? 0 : bendHeightAt(bendProfileFor(stick.definition, bend), at);
+  const offset = Math.round(here * 1e4) / 1e4;
   return { at, offset: Object.is(offset, -0) ? 0 : offset };
 }
 

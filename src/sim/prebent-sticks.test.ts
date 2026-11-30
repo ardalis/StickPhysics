@@ -198,6 +198,52 @@ describe('Settle with a stick held bent', () => {
     expect(stick.elasticEnergy()).toBeLessThan(0.02 * built);
   });
 
+  it('would spring straight within the same time without the ramp (control)', () => {
+    const scene = build(oneStick(arc(0.4), true));
+    const stick = scene.sticks[0]!.stick;
+    const built = stick.elasticEnergy();
+    stick.setDampingRatio(STICK_SIM_TUNING.settlingDampingRatio);
+    stick.setHeld(false);
+    stepFor(scene.world, 0.05);
+    expect(stick.elasticEnergy()).toBeLessThan(0.5 * built);
+  });
+
+  it('picks the ramp up again after Reset, from where the restored state was', () => {
+    const scene = build(oneStick(arc(0.4), true));
+    const stick = scene.sticks[0]!.stick;
+    const built = stick.elasticEnergy();
+    const controller = new SimController(scene.world, { paused: true, countContacts: false });
+    controllers.push(controller);
+    const settler = new SceneSettler(scene.world, [stick]);
+    settler.bind(controller);
+    const frames = (seconds: number) => {
+      for (let i = 0; i < Math.round(seconds / scene.world.frameDt); i++) controller.stepOnce();
+    };
+
+    // Saved 0.05 s into the ramp, then run until the stick is straight.
+    settler.startSettle();
+    frames(0.05);
+    controller.saveState();
+    frames(1);
+    expect(stick.elasticEnergy()).toBeLessThan(0.02 * built);
+    // Restored: still settling, and the rest shape is the ramp's at 0.05 s again (Jolt snapshots
+    // do not hold rest angles), so 0.05 s later the stick is still mostly bent.
+    expect(controller.reset()).toBe('saved');
+    expect(settler.phase).toBe('settling');
+    frames(0.05);
+    expect(stick.elasticEnergy()).toBeGreaterThan(0.5 * built);
+
+    // Back to the start: held on the bend; a new Settle ramps from the bend again.
+    controller.clearSavedState();
+    expect(controller.reset()).toBe('initial');
+    expect(settler.phase).toBe('building');
+    expect(stick.held).toBe(true);
+    expect(stick.elasticEnergy()).toBeCloseTo(built, 9);
+    settler.startSettle();
+    frames(0.05);
+    expect(stick.elasticEnergy()).toBeGreaterThan(0.5 * built);
+  });
+
   it('keeps the plain settle time for straight sticks', () => {
     const scene = build(addStick(EMPTY_SCENE, standard).scene);
     expect(new SceneSettler(scene.world, [scene.sticks[0]!.stick]).settleDuration).toBe(

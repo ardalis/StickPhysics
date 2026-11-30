@@ -6,8 +6,11 @@
  * A bend is a list of {@link BendPoint}s in the stick's own frame (x along the stick from its
  * centre, y through its thickness). The shape is the **least-bending** centreline through them:
  * the polynomial h(s) of degree {@link BEND_PROFILE_DEGREE} (the same as `weave.ts`'s planned
- * profiles) with the least ∫ h''² ds that passes through every point. Zero, one or two points give
- * a straight line through them (no bend); three or more bend the stick.
+ * profiles) with the least ∫ h''² ds that passes through every point. Three or more points bend
+ * the stick. With fewer, the least-bending curve would be a straight line through them, which
+ * would only move or tilt the stick; so a stick with fewer than {@link MIN_BENDING_POINTS} points
+ * stays straight on its pose (its points are kept, ready for the next one), and is built as any
+ * straight stick is. See {@link isStraight}.
  *
  * The profile has the shape of `weave.ts`'s `WeaveProfile`, so `posesOnProfile` lays a stick's
  * segments on it (see `createStickOnProfile`). This module needs no Jolt, so the UI can use it
@@ -51,11 +54,15 @@ const POINT_PENALTY = 1e6;
 /** Ridge on every coefficient: keeps the system positive definite. */
 const RIDGE = 1e-9;
 
-export const STRAIGHT: readonly BendPoint[] = Object.freeze([]);
+/** Fewest points that bend a stick (see the module comment). */
+export const MIN_BENDING_POINTS = 3;
 
-/** True when `bend` bends nothing (absent or no points). */
+/**
+ * True when `bend` leaves the stick straight on its pose: absent, or fewer than
+ * {@link MIN_BENDING_POINTS} points.
+ */
 export const isStraight = (bend: readonly BendPoint[] | undefined): boolean =>
-  bend === undefined || bend.length === 0;
+  bend === undefined || bend.length < MIN_BENDING_POINTS;
 
 /** Half the stick's length, cm. */
 export const stickHalfLength = (definition: StickDefinition): number =>
@@ -175,7 +182,7 @@ export function bendErrors(definition: StickDefinition, bend: readonly BendPoint
       return errors;
     }
   }
-  if (bend.length < 3) return errors; // a straight line through them
+  if (isStraight(bend)) return errors; // the stick stays straight
   const profile = fitBendProfile(half, bend);
   const steepest = Math.max(...stations(half).map((s) => Math.abs(bendSlopeAt(profile, s))));
   if (steepest > Math.tan(MAX_BEND_SLOPE)) {

@@ -33,7 +33,8 @@ export interface StickPose {
   readonly tilt: number;
   /**
    * The stick's starting bend (#47): points its centreline passes through, in the stick frame
-   * (`bend-profile.ts`), before the tilt and turn. Absent or empty: straight. A bent stick is
+   * (`bend-profile.ts`), before the tilt and turn. Absent, or fewer than three points: straight
+   * (the points are kept for the next edit). A bent stick is
    * built on that shape with straight rest angles, so it stores its bending energy from the start.
    */
   readonly bend?: readonly BendPoint[];
@@ -242,10 +243,10 @@ export function poseErrors(stick: Pick<SceneStickDescription, 'definition' | 'po
   return errors;
 }
 
-/** A frozen copy of `pose`, its bend points too; a straight bend is left out. */
+/** A frozen copy of `pose`, its bend points too; a bend with no points is left out. */
 function freezePose(pose: StickPose): StickPose {
   const { bend, ...rest } = pose;
-  if (isStraight(bend)) return Object.freeze(rest);
+  if (!bend || bend.length === 0) return Object.freeze(rest);
   return Object.freeze({
     ...rest,
     bend: Object.freeze(bend!.map((p) => Object.freeze({ at: p.at, offset: p.offset }))),

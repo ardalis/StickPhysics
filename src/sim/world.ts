@@ -142,6 +142,18 @@ export class SimBody {
     return readVec3(this.jolt.GetAngularVelocity());
   }
 
+  /** Jolt's per-body friction coefficient (pairs combine as √(μ₁μ₂), ADR 001 §4). */
+  get friction(): number {
+    return this.jolt.GetFriction();
+  }
+
+  set friction(value: number) {
+    if (!(value >= 0) || !Number.isFinite(value)) {
+      throw new RangeError(`friction must be a finite number ≥ 0, got ${value}`);
+    }
+    this.jolt.SetFriction(value);
+  }
+
   /** @internal */
   markRemoved(): void {
     this.removed = true;
@@ -184,9 +196,7 @@ export class PhysicsWorld {
     this.system = this.joltInterface.GetPhysicsSystem();
     this.bodyInterface = this.system.GetBodyInterface();
 
-    withTemps(jolt, (t) => {
-      this.system.SetGravity(t.vec3(options.gravity ?? vec3(0, -GRAVITY_SIM, 0)));
-    });
+    this.setGravity(options.gravity ?? vec3(0, -GRAVITY_SIM, 0));
 
     const s = { ...DEFAULT_PHYSICS_SETTINGS, ...options.physicsSettings };
     // GetPhysicsSettings returns a view of Jolt's settings; SetPhysicsSettings copies it back.
@@ -210,6 +220,21 @@ export class PhysicsWorld {
   /** Number of completed {@link step} calls. */
   get frameCount(): number {
     return this.frames;
+  }
+
+  /** Gravity in sim units (cm/s²). */
+  gravity(): Vec3 {
+    this.assertAlive();
+    return readVec3(this.system.GetGravity());
+  }
+
+  /** Sets gravity in sim units (cm/s²); convert from m/s² with `accelerationToSim`. */
+  setGravity(gravity: Vec3): void {
+    this.assertAlive();
+    if (![gravity.x, gravity.y, gravity.z].every(Number.isFinite)) {
+      throw new RangeError('setGravity: components must be finite numbers.');
+    }
+    withTemps(this.jolt, (t) => this.system.SetGravity(t.vec3(gravity)));
   }
 
   get bodyCount(): number {

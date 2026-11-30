@@ -1,0 +1,142 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// Assertions read simulation state through `window.__stickPhysics` (sim units: cm, s), never
+// canvas pixels (see the `physics-testing` skill).
+
+// Resting contacts sit within the penetration slop (0.01 cm); allow a little more.
+const REST_HEIGHT_TOLERANCE_CM = 0.02;
+const REST_SPEED_CM_PER_S = 0.05;
+// The browser sim runs at real time for one box, but CI machines may be slower: wait generously.
+const SETTLE_TIMEOUT_MS = 20_000;
+
+async function waitForSim(page: Page) {
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics?.physics), { timeout: 15_000 })
+    .toBe('ready');
+  await expect.poll(() => page.evaluate(() => window.__stickPhysics?.sim !== undefined)).toBe(true);
+}
+
+const placeholder = (page: Page) =>
+  page.evaluate(() => {
+    const sim = window.__stickPhysics!.sim!;
+    const body = sim.bodies[0]!;
+    return { time: sim.time, simSpeed: sim.simSpeed, ...body };
+  });
+
+let errors: string[] = [];
+
+test.beforeEach(async ({ page }) => {
+  errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  await page.goto('./');
+  await waitForSim(page);
+});
+
+test.afterEach(() => {
+  expect(errors).toEqual([]);
+});
+
+test('the placeholder box falls onto the ground and comes to rest', async ({ page }) => {
+  const start = await placeholder(page);
+  expect(start.name).toBe('placeholder-box');
+  expect(start.spawnPosition.y).toBeGreaterThan(5);
+
+  await expect
+    .poll(
+      async () => {
+        const b = await placeholder(page);
+        const speed = Math.hypot(b.linearVelocity.x, b.linearVelocity.y, b.linearVelocity.z);
+        return (
+          b.time > 1 &&
+          Math.abs(b.position.y - b.halfExtents.y) < REST_HEIGHT_TOLERANCE_CM &&
+          speed < REST_SPEED_CM_PER_S
+        );
+      },
+      { timeout: SETTLE_TIMEOUT_MS, intervals: [250] },
+    )
+    .toBe(true);
+
+  const rest = await placeholder(page);
+  expect(rest.position.y).toBeLessThan(rest.spawnPosition.y);
+  // The fixed-step loop is driven by the page: sim time keeps advancing at a measurable rate.
+  expect(rest.simSpeed).toBeGreaterThan(0);
+  await expect.poll(async () => (await placeholder(page)).time).toBeGreaterThan(rest.time);
+});
+
+test('gravity and surface settings update the running simulation', async ({ page }) => {
+  const gravity = page.getByRole('spinbutton', { name: 'Gravity (m/s²)' });
+  const surface = page.getByRole('combobox', { name: 'Surface' });
+  await expect(gravity).toBeEnabled();
+  await expect(gravity).toHaveValue('9.81');
+  await expect(surface).toHaveValue('table');
+
+  await gravity.fill('1.62');
+  await gravity.press('Enter');
+  await gravity.blur();
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.sim!.gravitySI))
+    .toBeCloseTo(1.62, 4);
+
+  const tableFriction = await page.evaluate(() => window.__stickPhysics!.sim!.groundFriction);
+  await surface.selectOption({ label: 'Carpet' });
+  await expect.poll(() => page.evaluate(() => window.__stickPhysics!.sim!.surface)).toBe('carpet');
+  const carpetFriction = await page.evaluate(() => window.__stickPhysics!.sim!.groundFriction);
+  expect(carpetFriction).toBeGreaterThan(tableFriction);
+
+  // Out-of-range input is flagged and not applied.
+  await gravity.fill('-5');
+  await gravity.blur();
+  await expect(gravity).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByRole('alert')).toHaveText(/between 0 and 100/);
+  expect(await page.evaluate(() => window.__stickPhysics!.sim!.gravitySI)).toBeCloseTo(1.62, 4);
+});
+
+test('the camera pans from the keyboard and Reset view restores it', async ({ page }) => {
+  const cameraTarget = () => page.evaluate(() => window.__stickPhysics!.camera!.target);
+  const start = await cameraTarget();
+
+  await page.getByRole('application', { name: '3D stick bomb simulation view' }).focus();
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
+  await expect
+    .poll(async () => Math.abs((await cameraTarget()).x - start.x))
+    .toBeGreaterThan(0.001);
+
+  await page.getByRole('button', { name: 'Reset view' }).click();
+  await expect
+    .poll(async () => {
+      const t = await cameraTarget();
+      return Math.hypot(t.x - start.x, t.y - start.y, t.z - start.z);
+    })
+    .toBeLessThan(1e-4);
+});
+
+test('the camera rotates and zooms from the keyboard', async ({ page }) => {
+  const camera = () => page.evaluate(() => window.__stickPhysics!.camera!);
+  const distance = (c: Awaited<ReturnType<typeof camera>>) =>
+    Math.hypot(c.position.x - c.target.x, c.position.y - c.target.y, c.position.z - c.target.z);
+  const start = await camera();
+
+  await page.getByRole('application', { name: '3D stick bomb simulation view' }).focus();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('+');
+  await expect.poll(async () => distance(await camera())).toBeLessThan(distance(start) * 0.9);
+
+  const beforeRotate = await camera();
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowLeft');
+  await expect
+    .poll(async () => {
+      const c = await camera();
+      return Math.hypot(
+        c.position.x - beforeRotate.position.x,
+        c.position.z - beforeRotate.position.z,
+      );
+    })
+    .toBeGreaterThan(0.001);
+  // Rotating orbits the target rather than panning it.
+  const after = await camera();
+  expect(Math.hypot(after.target.x - start.target.x, after.target.z - start.target.z)).toBeLessThan(
+    1e-6,
+  );
+});

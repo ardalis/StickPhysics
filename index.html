@@ -10,7 +10,42 @@
   <body>
     <main id="app">
       <h1 class="visually-hidden">StickPhysics</h1>
-      <canvas id="scene" aria-label="3D stick bomb simulation view" role="img"></canvas>
+      <canvas
+        id="scene"
+        aria-label="3D stick bomb simulation view"
+        aria-roledescription="interactive 3D view"
+        aria-describedby="camera-help"
+        role="application"
+        tabindex="0"
+      ></canvas>
+      <section class="panel" aria-label="Scene settings">
+        <label>
+          Surface
+          <select id="surface" disabled></select>
+        </label>
+        <label>
+          Gravity (m/s²)
+          <input
+            id="gravity"
+            aria-describedby="gravity-error"
+            type="number"
+            min="0"
+            max="100"
+            step="0.01"
+            inputmode="decimal"
+            disabled
+          />
+        </label>
+        <p id="gravity-error" class="error" role="alert" hidden>
+          Enter a gravity between 0 and 100 m/s².
+        </p>
+        <button id="reset-view" type="button">Reset view</button>
+        <p id="camera-help" class="hint">
+          Drag to rotate, right-drag to pan, scroll to zoom. With the view focused: arrow keys pan,
+          Shift + arrow keys rotate, + and − zoom.
+        </p>
+        <p id="status" class="hint" role="status">Loading physics engine…</p>
+      </section>
       <noscript>StickPhysics needs JavaScript and WebGL to run.</noscript>
     </main>
     <script type="module" src="/src/main.ts"></script>

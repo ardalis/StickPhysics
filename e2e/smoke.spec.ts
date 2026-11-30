@@ -7,7 +7,7 @@ test('app loads and shows the simulation canvas', async ({ page }) => {
   await page.goto('./');
 
   await expect(page).toHaveTitle('StickPhysics');
-  const canvas = page.getByRole('img', { name: '3D stick bomb simulation view' });
+  const canvas = page.getByRole('application', { name: '3D stick bomb simulation view' });
   await expect(canvas).toBeVisible();
   expect(errors).toEqual([]);
 });

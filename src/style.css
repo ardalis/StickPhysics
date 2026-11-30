@@ -300,15 +300,6 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* Narrow screens: the settings panel spans the top, so sit the overlay mid-right instead. */
-@media (max-width: 40rem) {
-  .debug-overlay {
-    top: 50%;
-    bottom: auto;
-    transform: translateY(-50%);
-  }
-}
-
 .debug-overlay[hidden] {
   display: none;
 }
@@ -329,7 +320,7 @@ body,
   text-align: end;
 }
 
-/* The scene settings and stick panels sit in opposite top corners; see the narrow layout below. */
+/* The scene settings and stick panels sit in opposite top corners (phones: mobile.css). */
 .panel-stack {
   display: contents;
 }
@@ -456,40 +447,13 @@ body,
   clip: rect(0 0 0 0);
 }
 
-/* Wide screens: leave room for the debug overlay below the stick panel while it shows. */
-@media (min-width: 40.0625rem) {
-  #app:has(.debug-overlay:not([hidden])) .stick-panel {
-    max-height: calc(100% - 16rem);
-  }
-}
-
-/* Narrow screens: the scene settings and stick panels share one column at the top, above the
-   simulation controls, and scroll together if they do not fit. */
-@media (max-width: 40rem) {
-  .panel-stack {
-    position: absolute;
-    top: 1rem;
-    left: 1rem;
-    right: 1rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    max-height: calc(100% - 18rem);
-    overflow-y: auto;
-  }
-
-  .panel-stack > .panel {
-    position: static;
-    flex-shrink: 0;
-    width: auto;
-    max-width: none;
-    max-height: none;
-    overflow: visible;
-  }
+/* Leave room for the debug overlay below the stick panel while it shows. */
+#app:has(.debug-overlay:not([hidden])) .stick-panel {
+  max-height: calc(100% - 16rem);
 }
 
 /* The settings panel grows with the builder; keep it clear of the simulation controls below.
-   (Narrow screens: `.panel-stack` scrolls instead.) */
+   (Phones: the panel drawer scrolls instead; mobile.css.) */
 .settings-panel {
   max-height: calc(100% - 17.5rem);
   overflow-y: auto;

@@ -102,7 +102,17 @@ export default defineConfig({
     baseURL: BASE_URL,
     trace: 'on-first-retry',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: /mobile\.spec\.ts$/ },
+    // Phones (#111): only the small mobile spec, in Chromium (the one browser CI installs) with
+    // each phone's viewport, touch and device scale. Portrait and landscape.
+    { name: 'mobile-portrait', use: { ...devices['Pixel 7'] }, testMatch: /mobile\.spec\.ts$/ },
+    {
+      name: 'mobile-landscape',
+      use: { ...devices['iPhone 13 landscape'], defaultBrowserType: 'chromium' },
+      testMatch: /mobile\.spec\.ts$/,
+    },
+  ],
   webServer: {
     command:
       `npm run build -- --outDir ${DIST_DIR}${BYPASS_LOCK} && ` +

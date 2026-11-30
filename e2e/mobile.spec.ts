@@ -1,0 +1,212 @@
+import { expect, test, type Page } from '@playwright/test';
+import { waitForSim } from './support/sim';
+
+// Phone layout and touch (#111). Runs only in the `mobile-*` projects (playwright.config.ts),
+// which emulate phones with touch; the desktop project ignores this file. Kept small on purpose:
+// the layout, the drawer, the quick bar and one tap of each kind.
+
+/** The three-point bend's stick is held in a few seconds; CI may be much slower. */
+const HELD_TIMEOUT_MS = 45_000;
+/** Released, the stick is off its supports within a few seconds. */
+const RELEASE_TIMEOUT_MS = 30_000;
+/** The held stick's centre is 10 cm up; off a support it drops to the ground. */
+const FALL_CM = 5;
+
+let errors: string[] = [];
+
+test.beforeEach(async ({ page }) => {
+  errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  await page.goto('./');
+  await waitForSim(page);
+});
+
+test.afterEach(() => {
+  expect(errors).toEqual([]);
+});
+
+const canvas = (page: Page) =>
+  page.getByRole('application', { name: '3D stick bomb simulation view' });
+const panelsButton = (page: Page) => page.getByRole('button', { name: 'Panels' });
+const closeButton = (page: Page) => page.getByRole('button', { name: 'Close controls' });
+
+/** Opens the drawer on a tab; leaves it open. */
+async function openPanel(page: Page, tab: 'Scene' | 'Stick' | 'Playback') {
+  if ((await panelsButton(page).getAttribute('aria-expanded')) !== 'true') {
+    await panelsButton(page).tap();
+  }
+  await page.getByRole('button', { name: tab, exact: true }).tap();
+}
+
+/** The share of the viewport that the elements matching `selector` cover (by their boxes). */
+async function coveredShare(page: Page, selector: string): Promise<number> {
+  return page.evaluate((sel) => {
+    const area = window.innerWidth * window.innerHeight;
+    let covered = 0;
+    for (const element of document.querySelectorAll(sel)) {
+      const r = element.getBoundingClientRect();
+      const w = Math.max(0, Math.min(r.right, window.innerWidth) - Math.max(r.left, 0));
+      const h = Math.max(0, Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0));
+      covered += w * h;
+    }
+    return covered / area;
+  }, selector);
+}
+
+test('@mobile loads with the panels closed and the view filling the screen', async ({ page }) => {
+  await expect(canvas(page)).toBeVisible();
+  await expect(panelsButton(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('region', { name: 'Scene settings' })).toBeHidden();
+  await expect(page.getByRole('region', { name: 'Simulation controls' })).toBeHidden();
+  await expect(page.getByRole('region', { name: 'Stick', exact: true })).toBeHidden();
+
+  // The canvas fills the viewport; only the quick bar sits over it.
+  const view = await canvas(page).boundingBox();
+  const viewport = page.viewportSize()!;
+  expect(view!.width * view!.height).toBeGreaterThanOrEqual(
+    0.99 * viewport.width * viewport.height,
+  );
+  expect(await coveredShare(page, '.panel:not(.debug-overlay)')).toBe(0);
+  expect(await coveredShare(page, '#quick-bar')).toBeLessThan(0.2);
+
+  // No sideways scrolling.
+  const overflow = await page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    width: window.innerWidth,
+  }));
+  expect(overflow.scroll).toBeLessThanOrEqual(overflow.width);
+  await expect(page.locator('meta[name="viewport"]')).toHaveAttribute(
+    'content',
+    /width=device-width, initial-scale=1/,
+  );
+});
+
+test('@mobile the drawer opens, switches panels and closes with a 44 px control', async ({
+  page,
+}) => {
+  await openPanel(page, 'Scene');
+  await expect(page.getByRole('region', { name: 'Scene settings' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Simulation controls' })).toBeHidden();
+  await expect(panelsButton(page)).toHaveAttribute('aria-expanded', 'true');
+
+  // The close control is in view, touch sized, and not covered by the panel it closes.
+  const close = closeButton(page);
+  await expect(close).toBeInViewport();
+  const box = (await close.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  // Scroll the panel to its end: the close control stays put.
+  await page.locator('#settings-panel').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(close).toBeInViewport();
+
+  // Fields are 16 px or larger, so focusing one does not zoom the page.
+  const gravityFont = await page
+    .getByRole('spinbutton', { name: 'Gravity (m/s²)' })
+    .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  expect(gravityFont).toBeGreaterThanOrEqual(16);
+
+  await openPanel(page, 'Playback');
+  await expect(page.getByRole('region', { name: 'Simulation controls' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Scene settings' })).toBeHidden();
+  await openPanel(page, 'Stick');
+  await expect(page.getByRole('region', { name: 'Stick', exact: true })).toBeVisible();
+
+  await close.tap();
+  await expect(panelsButton(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('region', { name: 'Stick', exact: true })).toBeHidden();
+  expect(await coveredShare(page, '.panel:not(.debug-overlay)')).toBe(0);
+
+  // And back again from the quick bar.
+  await panelsButton(page).tap();
+  await expect(page.getByRole('region', { name: 'Stick', exact: true })).toBeVisible();
+  await panelsButton(page).tap();
+  await expect(page.getByRole('region', { name: 'Stick', exact: true })).toBeHidden();
+});
+
+test('@mobile the quick bar plays, pauses and slows the simulation', async ({ page }) => {
+  const play = page.locator('#quick-play');
+  await expect(play).toBeEnabled();
+  await expect(play).toHaveText('Pause');
+  await play.tap();
+  await expect(play).toHaveText('Play');
+  await expect.poll(() => page.evaluate(() => window.__stickPhysics!.sim!.playing)).toBe(false);
+  await play.tap();
+  await expect.poll(() => page.evaluate(() => window.__stickPhysics!.sim!.playing)).toBe(true);
+
+  const slow = page.getByRole('button', { name: 'Slow' });
+  await slow.tap();
+  await expect(slow).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => page.evaluate(() => window.__stickPhysics!.sim!.timeScale)).toBe(0.25);
+  await slow.tap();
+  await expect(slow).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => page.evaluate(() => window.__stickPhysics!.sim!.timeScale)).toBe(1);
+});
+
+test('@mobile tapping Release lets the bent stick go', async ({ page }) => {
+  test.setTimeout(HELD_TIMEOUT_MS + RELEASE_TIMEOUT_MS + 30_000);
+  await openPanel(page, 'Scene');
+  await page.getByRole('combobox', { name: 'Scene' }).selectOption({ label: 'Three-point bend' });
+  await closeButton(page).tap();
+
+  const pressPoints = () =>
+    page.evaluate(() => {
+      const s = window.__stickPhysics!.sim!;
+      const ys = s.bodies.map((b) => b.position.y);
+      return {
+        held:
+          s.preset === 'three-point-bend' &&
+          s.pressRampComplete &&
+          s.pressPoints.length === 3 &&
+          s.pressPoints.every((p) => !p.removed && p.touching),
+        removed: s.pressPoints.map((p) => p.removed),
+        centreY: ys.reduce((a, b) => a + b, 0) / ys.length,
+      };
+    });
+  await expect
+    .poll(async () => (await pressPoints()).held, { timeout: HELD_TIMEOUT_MS })
+    .toBe(true);
+  const heldY = (await pressPoints()).centreY;
+
+  const release = page.getByRole('button', { name: 'Release Left support' });
+  await expect(release).toBeVisible();
+  await release.tap();
+  await expect.poll(async () => (await pressPoints()).removed).toEqual([true, false, false]);
+  // Off its left support, the bent stick springs free and falls (its centre is held 10 cm up).
+  await expect
+    .poll(async () => (await pressPoints()).centreY, { timeout: RELEASE_TIMEOUT_MS })
+    .toBeLessThan(heldY - FALL_CM);
+  // The next press point is next in line.
+  await expect(page.getByRole('button', { name: 'Release Right support' })).toBeVisible();
+});
+
+test('@mobile with Poke on, a tap on a stick pokes it', async ({ page }) => {
+  const poke = page.getByRole('button', { name: 'Poke', exact: true });
+  await expect(poke).toBeEnabled();
+  await poke.tap();
+  await expect(poke).toHaveAttribute('aria-pressed', 'true');
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.triggers!.pokeToolOn))
+    .toBe(true);
+
+  // Aim at the middle of the scene's first stick.
+  const target = await page.evaluate(() => {
+    const h = window.__stickPhysics!;
+    const names = [...new Set(h.sim!.bodies.map((b) => b.name.split('/')[0]!))];
+    for (const name of names) {
+      const position = h.triggers!.segmentPosition(name, 4);
+      if (position) return { name, ...h.camera!.project(position) };
+    }
+    return undefined;
+  });
+  expect(target).toBeDefined();
+  const viewport = page.viewportSize()!;
+  expect(target!.x).toBeGreaterThan(0);
+  expect(target!.x).toBeLessThan(viewport.width);
+  await page.touchscreen.tap(target!.x, target!.y);
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke?.stick))
+    .toBe(target!.name);
+});

@@ -24,6 +24,8 @@ import { installTestHook, type SimTestHook } from './test-hook';
 import { createBuilder } from './ui/builder';
 import { GROUND_COLORS, bindControls } from './ui/controls';
 import { createDebugOverlay } from './ui/debug-overlay';
+import { bindPanelDrawer } from './ui/panel-drawer';
+import { bindQuickBar } from './ui/quick-bar';
 import { bindSceneControls } from './ui/scene-controls';
 import { bindSceneFilePanel } from './ui/scene-file-panel';
 import { bindPressLayoutEditor } from './ui/press-layout-editor';
@@ -163,6 +165,9 @@ const sceneFile = bindSceneFilePanel({
   }),
   apply: applyConfiguration,
 });
+// Phones (#111): the panels in a drawer, and the core actions on a bar below the view.
+bindPanelDrawer();
+const quickBar = bindQuickBar();
 const fps = new FpsMeter();
 if (view) {
   const v = view;
@@ -444,6 +449,7 @@ function removePressPoint(index: number): void {
 function refreshPanel(): void {
   sincePanelRefresh = 0;
   sceneControls.updatePressPoints(scene?.pressPoints?.list());
+  quickBar.refresh();
 }
 
 function failPhysics(what: string, error: unknown): void {

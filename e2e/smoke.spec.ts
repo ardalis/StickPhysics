@@ -31,3 +31,17 @@ test('loads the Jolt physics WASM from under the /StickPhysics/ base', async ({ 
   await waitForEngine(page);
   expect(errors).toEqual([]);
 });
+
+test('wide screens keep the corner panels and show no phone chrome (#111)', async ({ page }) => {
+  await page.goto('./');
+  await expect(page.getByRole('region', { name: 'Scene settings' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Simulation controls' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Stick', exact: true })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Quick controls' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Close controls' })).toBeHidden();
+  // Opposite corners, as before the drawer existed.
+  const settings = (await page.locator('#settings-panel').boundingBox())!;
+  const stick = (await page.locator('#stick-panel').boundingBox())!;
+  expect(settings.x).toBeLessThan(40);
+  expect(stick.x + stick.width).toBeGreaterThan(page.viewportSize()!.width - 40);
+});

@@ -2,10 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="description" content="Simulate popsicle stick bombs in your browser." />
     <title>StickPhysics</title>
     <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/mobile.css" />
   </head>
   <body>
     <main id="app">
@@ -20,376 +21,448 @@
       ></canvas>
       <!-- Replay mode (#29): visible over the view while a recording is shown, not live. -->
       <p id="replay-badge" class="replay-badge" aria-hidden="true" hidden>Replay</p>
-      <!-- Narrow screens stack these two panels in one scrolling column (style.css). -->
-      <div class="panel-stack">
-        <section class="panel settings-panel" aria-label="Scene settings">
-          <label>
-            Scene
-            <select id="scene-preset" disabled></select>
-          </label>
-          <section
-            id="press-points"
-            class="press-points"
-            aria-labelledby="press-points-heading"
-            hidden
-          >
-            <h2 id="press-points-heading">Press points</h2>
-            <ul id="press-point-list"></ul>
-            <p class="hint">
-              Remove one to release the stick: click it in the view, press its number key, or use
-              its Remove button. Reset simulation bends it again; Save state first to return to the
-              held bend directly.
-            </p>
-            <fieldset id="press-layout" class="press-layout" disabled>
-              <legend>Layout</legend>
-              <p id="press-layout-help" class="hint">
-                Along is from the stick's centre; a point above presses down, one below pushes up.
-                Up and down arrows nudge a field, Shift nudges further. Each valid change bends the
-                stick again and clears a saved state.
-              </p>
-              <div id="press-layout-rows" class="press-layout-rows"></div>
-              <p id="press-layout-error" class="error" aria-live="polite"></p>
-              <div class="button-row">
-                <button id="press-layout-add" type="button">Add point</button>
-                <button id="press-layout-reset" type="button">Reset layout</button>
-              </div>
-              <p id="press-layout-status" class="hint" role="status"></p>
-            </fieldset>
-          </section>
-          <section id="builder" class="builder" aria-labelledby="builder-heading" hidden>
-            <h2 id="builder-heading">Build</h2>
-            <div class="builder-add">
-              <button id="builder-add" type="button" aria-describedby="builder-add-help">
-                Add stick
-              </button>
-              <span id="builder-add-help" class="hint"></span>
-            </div>
-            <div class="button-row">
-              <button id="builder-undo" type="button" aria-keyshortcuts="Control+Z Meta+Z">
-                Undo
-              </button>
-              <button
-                id="builder-redo"
-                type="button"
-                aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y"
-              >
-                Redo
-              </button>
-              <button id="builder-settle" type="button">Settle</button>
-            </div>
-            <progress
-              id="builder-progress"
-              class="builder-progress"
-              aria-label="Settling"
-              aria-describedby="builder-settle-time"
-              hidden
-            ></progress>
-            <p id="builder-settle-time" class="hint" hidden></p>
-            <p id="builder-status" class="hint" role="status"></p>
-            <fieldset
-              id="builder-overlaps"
-              class="builder-overlaps"
-              aria-describedby="builder-overlaps-help"
-              hidden
+      <!--
+        The panels (#111). Wide screens: the drawer and its header take no box (mobile.css), so the
+        panels sit in the corners. Phones: a sheet opened from the quick bar, one panel at a time.
+      -->
+      <div id="panel-drawer" class="panel-drawer" data-tab="scene">
+        <div class="drawer-header">
+          <div class="drawer-tabs" role="group" aria-label="Show panel">
+            <button
+              type="button"
+              class="drawer-tab"
+              data-tab="scene"
+              aria-pressed="true"
+              aria-controls="settings-panel"
             >
-              <legend>Overlapping sticks</legend>
-              <p id="builder-overlaps-help" class="hint"></p>
-              <ul id="builder-overlap-list" class="builder-overlap-list"></ul>
-            </fieldset>
-            <svg id="builder-plan" class="builder-plan" aria-hidden="true"></svg>
-            <p id="builder-empty" class="hint">No sticks yet. Add one to start building.</p>
-            <fieldset id="builder-sticks" class="builder-sticks">
-              <legend>Sticks</legend>
-              <div id="builder-list" class="builder-list"></div>
-            </fieldset>
-            <fieldset
-              id="builder-crossings"
-              class="builder-crossings"
-              aria-describedby="builder-crossings-help"
-              hidden
+              Scene
+            </button>
+            <button
+              type="button"
+              class="drawer-tab"
+              data-tab="stick"
+              aria-pressed="false"
+              aria-controls="stick-panel"
             >
-              <legend>Crossings</legend>
-              <label class="checkbox">
-                <input id="builder-woven" type="checkbox" />
-                Weave crossing sticks over and under
-              </label>
-              <p id="builder-crossings-help" class="hint"></p>
-              <ul id="builder-crossing-list" class="builder-crossing-list"></ul>
-            </fieldset>
-            <fieldset
-              id="builder-editor"
-              class="builder-editor"
-              aria-describedby="builder-nudge-help"
+              Stick
+            </button>
+            <button
+              type="button"
+              class="drawer-tab"
+              data-tab="playback"
+              aria-pressed="false"
+              aria-controls="sim-panel"
             >
-              <legend id="builder-editor-legend">Stick</legend>
-              <div id="builder-fields" class="builder-fields"></div>
-              <p id="builder-field-error" class="error" aria-live="polite" hidden></p>
-              <p id="builder-woven-hint" class="hint" hidden>
-                Woven: the weave sets this stick’s lift, tilt and bend.
-              </p>
-              <fieldset id="builder-bend" class="builder-bend" aria-describedby="builder-bend-help">
-                <legend>Bend</legend>
-                <p id="builder-bend-help" class="hint">
-                  Points the stick passes through, so it starts bent over and under its neighbours.
-                  Three or more bend it.
-                </p>
-                <div id="builder-bend-points" class="builder-bend-points"></div>
-                <button id="builder-bend-add" type="button">Add bend point</button>
-              </fieldset>
-              <label class="checkbox">
-                <input id="builder-held" type="checkbox" />
-                Hold in place
-              </label>
-              <div class="button-row">
-                <button id="builder-duplicate" type="button">Duplicate</button>
-                <button id="builder-delete" type="button" aria-keyshortcuts="Delete">Delete</button>
-              </div>
-            </fieldset>
-            <p id="builder-nudge-help" class="hint">
-              Up and down arrows nudge a field, Shift nudges further. Click a stick in the view or
-              the top view to select it.
-            </p>
-            <label class="checkbox">
-              <input
-                id="builder-snap"
-                type="checkbox"
-                checked
-                aria-describedby="builder-drag-help"
-              />
-              Snap drags to 10 mm, 5 mm of lift and 15°
-            </label>
-            <p id="builder-drag-help" class="hint">
-              In the view, drag the selected held stick to slide it, the dark arrow to lift it, the
-              blue ring to turn it and the yellow arc to tilt it. Hold Shift to drag freely; Escape
-              cancels.
-            </p>
-          </section>
-          <section class="triggers" aria-labelledby="triggers-heading">
-            <h2 id="triggers-heading">Explosion triggers</h2>
-            <label>
-              Friction of
-              <select id="friction-target" disabled>
-                <option value="">All sticks</option>
-              </select>
-            </label>
-            <div class="slider-row">
-              <span id="friction-label">Stick friction μ</span>
-              <input
-                id="friction"
-                aria-labelledby="friction-label"
-                aria-describedby="friction-help"
-                type="range"
-                min="0.005"
-                max="2"
-                step="0.005"
-                value="0.4"
-                disabled
-              />
-              <output id="friction-value" for="friction" aria-hidden="true">0.40</output>
-              <button id="friction-restore" type="button" disabled>Restore</button>
-            </div>
-            <p id="friction-help" class="hint">
-              “All sticks” changes the friction between sticks; the surface keeps its own grip. One
-              stick's own value also changes its grip on the surface.
-              <span id="friction-holding"></span>
-            </p>
-            <label class="checkbox">
-              <input id="poke-tool" type="checkbox" aria-describedby="poke-help" disabled />
-              Poke tool
-            </label>
-            <div class="slider-row">
-              <span id="poke-label">Poke impulse</span>
-              <input
-                id="poke-impulse"
-                aria-labelledby="poke-label"
-                type="range"
-                min="1"
-                max="50"
-                step="1"
-                value="10"
-                disabled
-              />
-              <output id="poke-value" for="poke-impulse" aria-hidden="true">10 mN·s</output>
-            </div>
-            <p id="poke-help" class="hint">
-              Click a stick to push it away from you, or drag from a stick to push it that way. Poke
-              where sticks cross to set a bomb off.
-            </p>
-            <button id="poke-selected" type="button" disabled>Poke selected stick</button>
-            <label class="checkbox">
-              <input id="auto-slow-motion" type="checkbox" checked />
-              Slow motion on explosion
-            </label>
-            <p id="trigger-status" class="hint" role="status"></p>
-          </section>
-          <label>
-            Surface
-            <select id="surface" disabled></select>
-          </label>
-          <label>
-            Gravity (m/s²)
-            <input
-              id="gravity"
-              aria-describedby="gravity-error"
-              type="number"
-              min="0"
-              max="100"
-              step="0.01"
-              inputmode="decimal"
-              disabled
-            />
-          </label>
-          <p id="gravity-error" class="error" role="alert" hidden>
-            Enter a gravity between 0 and 100 m/s².
-          </p>
-          <button id="reset-view" type="button">Reset view</button>
-          <p id="camera-help" class="hint">
-            Drag to rotate, right-drag to pan, scroll to zoom. With the view focused: arrow keys
-            pan, Shift + arrow keys rotate, + and − zoom.
-          </p>
-          <section class="scene-file" aria-labelledby="scene-file-heading">
-            <h2 id="scene-file-heading">Save and share</h2>
-            <div class="button-row">
-              <button id="scene-export" type="button" disabled>Export file</button>
-              <button id="scene-import" type="button" disabled>Import file</button>
-              <button id="scene-share" type="button" disabled>Copy share link</button>
-            </div>
-            <input
-              id="scene-import-file"
-              type="file"
-              accept=".json,application/json"
-              aria-label="Scene file to import"
-              tabindex="-1"
-              hidden
-            />
-            <label id="scene-share-row" class="share-row" hidden>
-              Share link
-              <input id="scene-share-url" type="text" readonly spellcheck="false" />
-            </label>
-            <div class="scene-file-messages">
-              <p id="scene-file-status" class="hint" role="status"></p>
-              <div
-                id="scene-file-error"
-                class="error"
-                aria-live="assertive"
-                aria-atomic="true"
-              ></div>
-            </div>
-            <p class="hint">
-              Saves the scene, the stick, the builder's sticks and the surface and gravity, not the
-              motion: loading starts the scene again.
-            </p>
-          </section>
-          <p id="status" class="hint" role="status">Loading physics engine…</p>
-        </section>
-        <section class="panel stick-panel" aria-labelledby="stick-panel-title">
-          <h2 id="stick-panel-title">Stick</h2>
-          <figure class="stick-figure">
-            <svg
-              class="stick-drawing"
-              viewBox="0 0 160 29"
-              role="img"
-              aria-labelledby="stick-drawing-label stick-dimensions"
-            >
-              <rect id="stick-plan" class="stick-shape" />
-              <rect id="stick-edge" class="stick-shape" />
-            </svg>
-            <figcaption>
-              <span id="stick-drawing-label" class="visually-hidden"
-                >To-scale top and side view,</span
-              >
-              <span id="stick-dimensions"></span>
-            </figcaption>
-          </figure>
-          <label>
-            Preset
-            <select id="stick-preset" disabled></select>
-          </label>
-          <dl class="stick-derived">
-            <dt>Mass</dt>
-            <dd data-derived="mass"></dd>
-            <dt>Bending stiffness EI</dt>
-            <dd data-derived="bendingStiffness"></dd>
-            <dt>Segments</dt>
-            <dd data-derived="segments"></dd>
-          </dl>
-          <details class="stick-edit">
-            <summary>Edit values</summary>
-            <form id="stick-form" novalidate>
-              <div id="stick-fields"></div>
-              <p id="stick-pending" class="hint" hidden>Changes not applied yet.</p>
-              <div class="button-row">
-                <button id="stick-apply" type="submit" disabled>Apply</button>
-                <button id="stick-revert" type="button" disabled>Revert</button>
-              </div>
-            </form>
-          </details>
-          <p id="stick-status" class="hint stick-status" role="status"></p>
-        </section>
-      </div>
-      <section class="panel sim-panel" aria-label="Simulation controls">
-        <div class="button-row">
-          <button id="play-pause" type="button" disabled>Pause</button>
-          <button id="step" type="button" disabled>Step</button>
-          <button id="save-state" type="button" disabled>Save state</button>
-          <button id="reset-sim" type="button" disabled>Reset simulation</button>
-          <button id="clear-save" type="button" disabled>Clear saved state</button>
-        </div>
-        <p id="reset-target" class="hint">Reset returns to the start.</p>
-        <div class="slider-row">
-          <span id="time-scale-label">Time scale</span>
-          <input
-            id="time-scale"
-            aria-labelledby="time-scale-label"
-            type="range"
-            min="0.05"
-            max="1"
-            step="0.05"
-            value="1"
-            disabled
-          />
-          <output id="time-scale-value" for="time-scale" aria-hidden="true">1.00×</output>
-        </div>
-        <div class="replay" role="group" aria-labelledby="replay-heading">
-          <h2 id="replay-heading" class="visually-hidden">Replay</h2>
-          <div class="button-row">
-            <button id="replay-toggle" type="button" disabled>Replay last 10 s</button>
-            <button id="replay-play" type="button" hidden disabled>Pause replay</button>
+              Playback
+            </button>
           </div>
-          <div id="replay-scrub-row" class="slider-row" hidden>
-            <span id="replay-scrubber-label">Replay time</span>
+          <button id="drawer-close" type="button" class="drawer-close" aria-label="Close controls">
+            <span aria-hidden="true">✕</span>
+          </button>
+        </div>
+        <div class="panel-stack">
+          <section id="settings-panel" class="panel settings-panel" aria-label="Scene settings">
+            <label>
+              Scene
+              <select id="scene-preset" disabled></select>
+            </label>
+            <section
+              id="press-points"
+              class="press-points"
+              aria-labelledby="press-points-heading"
+              hidden
+            >
+              <h2 id="press-points-heading">Press points</h2>
+              <ul id="press-point-list"></ul>
+              <p class="hint">
+                Remove one to release the stick: click it in the view, press its number key, or use
+                its Remove button. Reset simulation bends it again; Save state first to return to
+                the held bend directly.
+              </p>
+              <fieldset id="press-layout" class="press-layout" disabled>
+                <legend>Layout</legend>
+                <p id="press-layout-help" class="hint">
+                  Along is from the stick's centre; a point above presses down, one below pushes up.
+                  Up and down arrows nudge a field, Shift nudges further. Each valid change bends
+                  the stick again and clears a saved state.
+                </p>
+                <div id="press-layout-rows" class="press-layout-rows"></div>
+                <p id="press-layout-error" class="error" aria-live="polite"></p>
+                <div class="button-row">
+                  <button id="press-layout-add" type="button">Add point</button>
+                  <button id="press-layout-reset" type="button">Reset layout</button>
+                </div>
+                <p id="press-layout-status" class="hint" role="status"></p>
+              </fieldset>
+            </section>
+            <section id="builder" class="builder" aria-labelledby="builder-heading" hidden>
+              <h2 id="builder-heading">Build</h2>
+              <div class="builder-add">
+                <button id="builder-add" type="button" aria-describedby="builder-add-help">
+                  Add stick
+                </button>
+                <span id="builder-add-help" class="hint"></span>
+              </div>
+              <div class="button-row">
+                <button id="builder-undo" type="button" aria-keyshortcuts="Control+Z Meta+Z">
+                  Undo
+                </button>
+                <button
+                  id="builder-redo"
+                  type="button"
+                  aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y"
+                >
+                  Redo
+                </button>
+                <button id="builder-settle" type="button">Settle</button>
+              </div>
+              <progress
+                id="builder-progress"
+                class="builder-progress"
+                aria-label="Settling"
+                aria-describedby="builder-settle-time"
+                hidden
+              ></progress>
+              <p id="builder-settle-time" class="hint" hidden></p>
+              <p id="builder-status" class="hint" role="status"></p>
+              <fieldset
+                id="builder-overlaps"
+                class="builder-overlaps"
+                aria-describedby="builder-overlaps-help"
+                hidden
+              >
+                <legend>Overlapping sticks</legend>
+                <p id="builder-overlaps-help" class="hint"></p>
+                <ul id="builder-overlap-list" class="builder-overlap-list"></ul>
+              </fieldset>
+              <svg id="builder-plan" class="builder-plan" aria-hidden="true"></svg>
+              <p id="builder-empty" class="hint">No sticks yet. Add one to start building.</p>
+              <fieldset id="builder-sticks" class="builder-sticks">
+                <legend>Sticks</legend>
+                <div id="builder-list" class="builder-list"></div>
+              </fieldset>
+              <fieldset
+                id="builder-crossings"
+                class="builder-crossings"
+                aria-describedby="builder-crossings-help"
+                hidden
+              >
+                <legend>Crossings</legend>
+                <label class="checkbox">
+                  <input id="builder-woven" type="checkbox" />
+                  Weave crossing sticks over and under
+                </label>
+                <p id="builder-crossings-help" class="hint"></p>
+                <ul id="builder-crossing-list" class="builder-crossing-list"></ul>
+              </fieldset>
+              <fieldset
+                id="builder-editor"
+                class="builder-editor"
+                aria-describedby="builder-nudge-help"
+              >
+                <legend id="builder-editor-legend">Stick</legend>
+                <div id="builder-fields" class="builder-fields"></div>
+                <p id="builder-field-error" class="error" aria-live="polite" hidden></p>
+                <p id="builder-woven-hint" class="hint" hidden>
+                  Woven: the weave sets this stick’s lift, tilt and bend.
+                </p>
+                <fieldset
+                  id="builder-bend"
+                  class="builder-bend"
+                  aria-describedby="builder-bend-help"
+                >
+                  <legend>Bend</legend>
+                  <p id="builder-bend-help" class="hint">
+                    Points the stick passes through, so it starts bent over and under its
+                    neighbours. Three or more bend it.
+                  </p>
+                  <div id="builder-bend-points" class="builder-bend-points"></div>
+                  <button id="builder-bend-add" type="button">Add bend point</button>
+                </fieldset>
+                <label class="checkbox">
+                  <input id="builder-held" type="checkbox" />
+                  Hold in place
+                </label>
+                <div class="button-row">
+                  <button id="builder-duplicate" type="button">Duplicate</button>
+                  <button id="builder-delete" type="button" aria-keyshortcuts="Delete">
+                    Delete
+                  </button>
+                </div>
+              </fieldset>
+              <p id="builder-nudge-help" class="hint">
+                Up and down arrows nudge a field, Shift nudges further. Click a stick in the view or
+                the top view to select it.
+              </p>
+              <label class="checkbox">
+                <input
+                  id="builder-snap"
+                  type="checkbox"
+                  checked
+                  aria-describedby="builder-drag-help"
+                />
+                Snap drags to 10 mm, 5 mm of lift and 15°
+              </label>
+              <p id="builder-drag-help" class="hint">
+                In the view, drag the selected held stick to slide it, the dark arrow to lift it,
+                the blue ring to turn it and the yellow arc to tilt it. Hold Shift to drag freely;
+                Escape cancels.
+              </p>
+            </section>
+            <section class="triggers" aria-labelledby="triggers-heading">
+              <h2 id="triggers-heading">Explosion triggers</h2>
+              <label>
+                Friction of
+                <select id="friction-target" disabled>
+                  <option value="">All sticks</option>
+                </select>
+              </label>
+              <div class="slider-row">
+                <span id="friction-label">Stick friction μ</span>
+                <input
+                  id="friction"
+                  aria-labelledby="friction-label"
+                  aria-describedby="friction-help"
+                  type="range"
+                  min="0.005"
+                  max="2"
+                  step="0.005"
+                  value="0.4"
+                  disabled
+                />
+                <output id="friction-value" for="friction" aria-hidden="true">0.40</output>
+                <button id="friction-restore" type="button" disabled>Restore</button>
+              </div>
+              <p id="friction-help" class="hint">
+                “All sticks” changes the friction between sticks; the surface keeps its own grip.
+                One stick's own value also changes its grip on the surface.
+                <span id="friction-holding"></span>
+              </p>
+              <label class="checkbox">
+                <input id="poke-tool" type="checkbox" aria-describedby="poke-help" disabled />
+                Poke tool
+              </label>
+              <div class="slider-row">
+                <span id="poke-label">Poke impulse</span>
+                <input
+                  id="poke-impulse"
+                  aria-labelledby="poke-label"
+                  type="range"
+                  min="1"
+                  max="50"
+                  step="1"
+                  value="10"
+                  disabled
+                />
+                <output id="poke-value" for="poke-impulse" aria-hidden="true">10 mN·s</output>
+              </div>
+              <p id="poke-help" class="hint">
+                Click a stick to push it away from you, or drag from a stick to push it that way.
+                Poke where sticks cross to set a bomb off.
+              </p>
+              <button id="poke-selected" type="button" disabled>Poke selected stick</button>
+              <label class="checkbox">
+                <input id="auto-slow-motion" type="checkbox" checked />
+                Slow motion on explosion
+              </label>
+              <p id="trigger-status" class="hint" role="status"></p>
+            </section>
+            <label>
+              Surface
+              <select id="surface" disabled></select>
+            </label>
+            <label>
+              Gravity (m/s²)
+              <input
+                id="gravity"
+                aria-describedby="gravity-error"
+                type="number"
+                min="0"
+                max="100"
+                step="0.01"
+                inputmode="decimal"
+                disabled
+              />
+            </label>
+            <p id="gravity-error" class="error" role="alert" hidden>
+              Enter a gravity between 0 and 100 m/s².
+            </p>
+            <button id="reset-view" type="button">Reset view</button>
+            <p id="camera-help" class="hint">
+              Drag to rotate, right-drag to pan, scroll to zoom. With the view focused: arrow keys
+              pan, Shift + arrow keys rotate, + and − zoom.
+            </p>
+            <section class="scene-file" aria-labelledby="scene-file-heading">
+              <h2 id="scene-file-heading">Save and share</h2>
+              <div class="button-row">
+                <button id="scene-export" type="button" disabled>Export file</button>
+                <button id="scene-import" type="button" disabled>Import file</button>
+                <button id="scene-share" type="button" disabled>Copy share link</button>
+              </div>
+              <input
+                id="scene-import-file"
+                type="file"
+                accept=".json,application/json"
+                aria-label="Scene file to import"
+                tabindex="-1"
+                hidden
+              />
+              <label id="scene-share-row" class="share-row" hidden>
+                Share link
+                <input id="scene-share-url" type="text" readonly spellcheck="false" />
+              </label>
+              <div class="scene-file-messages">
+                <p id="scene-file-status" class="hint" role="status"></p>
+                <div
+                  id="scene-file-error"
+                  class="error"
+                  aria-live="assertive"
+                  aria-atomic="true"
+                ></div>
+              </div>
+              <p class="hint">
+                Saves the scene, the stick, the builder's sticks and the surface and gravity, not
+                the motion: loading starts the scene again.
+              </p>
+            </section>
+            <p id="status" class="hint" role="status">Loading physics engine…</p>
+          </section>
+          <section id="stick-panel" class="panel stick-panel" aria-labelledby="stick-panel-title">
+            <h2 id="stick-panel-title">Stick</h2>
+            <figure class="stick-figure">
+              <svg
+                class="stick-drawing"
+                viewBox="0 0 160 29"
+                role="img"
+                aria-labelledby="stick-drawing-label stick-dimensions"
+              >
+                <rect id="stick-plan" class="stick-shape" />
+                <rect id="stick-edge" class="stick-shape" />
+              </svg>
+              <figcaption>
+                <span id="stick-drawing-label" class="visually-hidden"
+                  >To-scale top and side view,</span
+                >
+                <span id="stick-dimensions"></span>
+              </figcaption>
+            </figure>
+            <label>
+              Preset
+              <select id="stick-preset" disabled></select>
+            </label>
+            <dl class="stick-derived">
+              <dt>Mass</dt>
+              <dd data-derived="mass"></dd>
+              <dt>Bending stiffness EI</dt>
+              <dd data-derived="bendingStiffness"></dd>
+              <dt>Segments</dt>
+              <dd data-derived="segments"></dd>
+            </dl>
+            <details class="stick-edit">
+              <summary>Edit values</summary>
+              <form id="stick-form" novalidate>
+                <div id="stick-fields"></div>
+                <p id="stick-pending" class="hint" hidden>Changes not applied yet.</p>
+                <div class="button-row">
+                  <button id="stick-apply" type="submit" disabled>Apply</button>
+                  <button id="stick-revert" type="button" disabled>Revert</button>
+                </div>
+              </form>
+            </details>
+            <p id="stick-status" class="hint stick-status" role="status"></p>
+          </section>
+        </div>
+        <section id="sim-panel" class="panel sim-panel" aria-label="Simulation controls">
+          <div class="button-row">
+            <button id="play-pause" type="button" disabled>Pause</button>
+            <button id="step" type="button" disabled>Step</button>
+            <button id="save-state" type="button" disabled>Save state</button>
+            <button id="reset-sim" type="button" disabled>Reset simulation</button>
+            <button id="clear-save" type="button" disabled>Clear saved state</button>
+          </div>
+          <p id="reset-target" class="hint">Reset returns to the start.</p>
+          <div class="slider-row">
+            <span id="time-scale-label">Time scale</span>
             <input
-              id="replay-scrubber"
-              aria-labelledby="replay-scrubber-label"
+              id="time-scale"
+              aria-labelledby="time-scale-label"
               type="range"
-              min="0"
+              min="0.05"
               max="1"
-              value="0"
+              step="0.05"
+              value="1"
               disabled
             />
-            <output id="replay-time" for="replay-scrubber" aria-hidden="true">0.00 s</output>
+            <output id="time-scale-value" for="time-scale" aria-hidden="true">1.00×</output>
+          </div>
+          <div class="replay" role="group" aria-labelledby="replay-heading">
+            <h2 id="replay-heading" class="visually-hidden">Replay</h2>
+            <div class="button-row">
+              <button id="replay-toggle" type="button" disabled>Replay last 10 s</button>
+              <button id="replay-play" type="button" hidden disabled>Pause replay</button>
+            </div>
+            <div id="replay-scrub-row" class="slider-row" hidden>
+              <span id="replay-scrubber-label">Replay time</span>
+              <input
+                id="replay-scrubber"
+                aria-labelledby="replay-scrubber-label"
+                type="range"
+                min="0"
+                max="1"
+                value="0"
+                disabled
+              />
+              <output id="replay-time" for="replay-scrubber" aria-hidden="true">0.00 s</output>
+            </div>
+            <label class="checkbox">
+              <input id="replay-record" type="checkbox" checked disabled />
+              Record for replay
+            </label>
+            <p id="replay-announcer" class="visually-hidden" role="status"></p>
           </div>
           <label class="checkbox">
-            <input id="replay-record" type="checkbox" checked disabled />
-            Record for replay
+            <input id="show-overlay" type="checkbox" />
+            Show debug overlay
           </label>
-          <p id="replay-announcer" class="visually-hidden" role="status"></p>
+          <label class="checkbox">
+            <input
+              id="shortcuts-enabled"
+              type="checkbox"
+              checked
+              aria-describedby="shortcut-help"
+            />
+            Keyboard shortcuts
+          </label>
+          <p id="shortcut-help" class="hint">
+            Space or K play/pause, . step, S save state, R reset, [ and ] slower/faster, D debug
+            overlay, 1–9 remove a press point, Escape exit replay. The time scale also sets the
+            replay speed.
+          </p>
+          <p id="sim-announcer" class="visually-hidden" role="status"></p>
+        </section>
+      </div>
+      <!-- Phones only (#111): the core actions without opening the drawer. -->
+      <div id="quick-bar" class="quick-bar" role="group" aria-label="Quick controls">
+        <p id="quick-status" class="quick-status" aria-hidden="true" hidden></p>
+        <div class="quick-buttons">
+          <button
+            id="quick-drawer"
+            type="button"
+            aria-expanded="false"
+            aria-controls="panel-drawer"
+          >
+            Panels
+          </button>
+          <button id="quick-play" type="button" disabled>Pause</button>
+          <button id="quick-slow" type="button" aria-pressed="false" disabled>Slow</button>
+          <button id="quick-poke" type="button" aria-pressed="false" disabled>Poke</button>
+          <button id="quick-friction" type="button" aria-label="Lower friction" disabled>
+            Lower μ
+          </button>
+          <button id="quick-reset" type="button" disabled>Reset</button>
+          <button id="quick-release" type="button" hidden>Release</button>
         </div>
-        <label class="checkbox">
-          <input id="show-overlay" type="checkbox" />
-          Show debug overlay
-        </label>
-        <label class="checkbox">
-          <input id="shortcuts-enabled" type="checkbox" checked aria-describedby="shortcut-help" />
-          Keyboard shortcuts
-        </label>
-        <p id="shortcut-help" class="hint">
-          Space or K play/pause, . step, S save state, R reset, [ and ] slower/faster, D debug
-          overlay, 1–9 remove a press point, Escape exit replay. The time scale also sets the replay
-          speed.
-        </p>
-        <p id="sim-announcer" class="visually-hidden" role="status"></p>
-      </section>
+      </div>
       <section
         id="debug-overlay"
         class="panel debug-overlay"

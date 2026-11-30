@@ -29,6 +29,7 @@ import {
   multiplyQuat,
   quatFromAxisAngle,
   rotateVec3,
+  toUnitQuat,
   vec3,
   type Quat,
   type Vec3,
@@ -624,7 +625,8 @@ export function createStickOnProfile(
 ): SegmentedStick {
   const stick = createStick(world, def, options);
   try {
-    const rotation = options.rotation ?? headingRotation(0);
+    // createStick checked this rotation; normalize it here too, for the poses placed below.
+    const rotation = toUnitQuat(options.rotation ?? headingRotation(0), 'createStickOnProfile');
     const local = posesOnProfile(
       stick,
       { name: '', center: { x: 0, z: 0 }, heading: 0 },

@@ -16,11 +16,13 @@
  * scale is a solver tweak and stays out of energy accounting (ADR 001).
  */
 import { withTemps } from './jolt-memory';
+import { SEGMENT_POSE_STRIDE } from './pose-buffer';
 import {
   IDENTITY_QUAT,
   addVec3,
   conjugateQuat,
   rotateVec3,
+  toUnitQuat,
   vec3,
   type Quat,
   type Vec3,
@@ -58,7 +60,10 @@ const CONVEX_RADIUS_FRACTION = 0.1;
 export interface StickPlacement {
   /** Centre of the stick, cm. */
   readonly position: Vec3;
-  /** Orientation of the stick frame (x along the stick, y thickness, z width). */
+  /**
+   * Orientation of the stick frame (x along the stick, y thickness, z width): a unit quaternion
+   * (see `toUnitQuat`; a non-unit one throws).
+   */
   readonly rotation?: Quat;
 }
 
@@ -178,6 +183,43 @@ export class SegmentedStick {
     return this.segments.map((s) => ({ position: s.position(), rotation: s.rotation() }));
   }
 
+  /** Number of segments (the length of {@link segmentPoses}). */
+  get segmentCount(): number {
+    return this.segments.length;
+  }
+
+  /**
+   * Writes the same poses as {@link segmentPoses} into `out`, {@link SEGMENT_POSE_STRIDE} doubles
+   * per segment in order, without creating any objects (#36: the render loop calls this every
+   * frame). Returns the segment count. `out` needs at least `segmentCount × SEGMENT_POSE_STRIDE`
+   * elements; it is reused by the caller, so the values are only valid until the next call.
+   */
+  readSegmentPoses(out: Float64Array): number {
+    this.assertAlive();
+    const n = this.segments.length;
+    if (out.length < n * SEGMENT_POSE_STRIDE) {
+      throw new RangeError(
+        `readSegmentPoses: need ${n * SEGMENT_POSE_STRIDE} elements, got ${out.length}`,
+      );
+    }
+    const stride = SEGMENT_POSE_STRIDE; // read once: the loop touches no imports
+    for (let i = 0; i < n; i++) {
+      const body = this.segments[i]!.jolt;
+      const o = i * stride;
+      // Jolt getters return views into its memory (jolt-memory.ts): read them right away.
+      const p = body.GetPosition();
+      out[o] = p.GetX();
+      out[o + 1] = p.GetY();
+      out[o + 2] = p.GetZ();
+      const q = body.GetRotation();
+      out[o + 3] = q.GetX();
+      out[o + 4] = q.GetY();
+      out[o + 5] = q.GetZ();
+      out[o + 6] = q.GetW();
+    }
+    return n;
+  }
+
   /**
    * Bend angle at each joint, rad: the rotation of segment i + 1 relative to segment i about the
    * bend axis (the swing part, if the joint also twists). Positive bends the +x end towards +y.
@@ -291,7 +333,7 @@ export class SegmentedStick {
   }
 }
 
-export { jointAnglesFromRotations, twistAnglesFromRotations };
+export { SEGMENT_POSE_STRIDE, jointAnglesFromRotations, twistAnglesFromRotations };
 
 /** Builds a straight segmented stick from `def` at `options.position`. */
 export function createStick(
@@ -301,7 +343,7 @@ export function createStick(
 ): SegmentedStick {
   const params = mapStickToSim(def, options.sim);
   const J = world.jolt;
-  const rotation = options.rotation ?? IDENTITY_QUAT;
+  const rotation = toUnitQuat(options.rotation ?? IDENTITY_QUAT, 'createStick');
   const n = params.segmentCount;
   const l = params.segmentLength;
   const h = params.segmentHalfExtents;
@@ -342,7 +384,7 @@ export function createStick(
           settings.mCollisionGroup.SetGroupFilter(filter);
           settings.mCollisionGroup.SetGroupID(group);
           settings.mCollisionGroup.SetSubGroupID(i);
-          return world.addBodyFromSettings(settings);
+          return world.addBodyFromSettings(settings, `stick ${group} segment ${i}`);
         }),
       );
     }

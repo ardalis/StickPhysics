@@ -103,7 +103,7 @@ export function formatHolding(stability: StabilityReport | undefined): string {
 }
 
 /** Sim speed (cm/s) → "1.2 mm/s" (two significant figures) or "0.310 m/s" (three). */
-function formatSpeed(cmPerSecond: number): string {
+export function formatSpeed(cmPerSecond: number): string {
   const mm = cmPerSecond * 10;
   return mm >= 100 ? `${(mm / 1000).toPrecision(3)} m/s` : `${mm.toPrecision(2)} mm/s`;
 }

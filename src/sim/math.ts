@@ -48,10 +48,44 @@ export function multiplyQuat(a: Quat, b: Quat): Quat {
 
 export const conjugateQuat = (q: Quat): Quat => ({ x: -q.x, y: -q.y, z: -q.z, w: q.w });
 
-/** Unit quaternion for a rotation of `angle` radians about the unit vector `axis`. */
+/**
+ * Unit quaternion for a rotation of `angle` radians about `axis`. The axis is normalized, so any
+ * non-zero length works: an unnormalized axis used to give a non-unit quaternion, which Jolt
+ * accepts silently and which blew up the sticks built with it (#87).
+ */
 export function quatFromAxisAngle(axis: Vec3, angle: number): Quat {
-  const s = Math.sin(angle / 2);
+  const n = lengthVec3(axis);
+  if (!(n > 1e-12) || !Number.isFinite(n) || !Number.isFinite(angle)) {
+    throw new RangeError(
+      `quatFromAxisAngle: axis must be finite and non-zero and angle finite, got axis (${axis.x}, ${axis.y}, ${axis.z}), angle ${angle}`,
+    );
+  }
+  const s = Math.sin(angle / 2) / n;
   return { x: axis.x * s, y: axis.y * s, z: axis.z * s, w: Math.cos(angle / 2) };
+}
+
+/**
+ * How far a rotation's norm may be from 1 and still count as a unit quaternion
+ * ({@link toUnitQuat}). Float32 round trips through Jolt and chains of float64 products stay
+ * well under 1e-6; 1e-4 leaves room, while any real mistake (an unnormalized axis or a
+ * hand-typed quaternion) is far outside it.
+ */
+export const UNIT_QUAT_TOLERANCE = 1e-4;
+
+/**
+ * Returns `q` normalized, for code that hands a rotation to Jolt. Throws a `RangeError` naming
+ * `context` if `q` is not finite or its norm is off 1 by more than {@link UNIT_QUAT_TOLERANCE}:
+ * Jolt would take a non-unit rotation as is, and constraints and contacts on that body then blow
+ * up (#87).
+ */
+export function toUnitQuat(q: Quat, context: string): Quat {
+  const n = Math.hypot(q.x, q.y, q.z, q.w);
+  if (!Number.isFinite(n) || !(Math.abs(n - 1) <= UNIT_QUAT_TOLERANCE)) {
+    throw new RangeError(
+      `${context}: rotation must be a unit quaternion, got (${q.x}, ${q.y}, ${q.z}, ${q.w}) with norm ${n}`,
+    );
+  }
+  return n === 1 ? q : { x: q.x / n, y: q.y / n, z: q.z / n, w: q.w / n };
 }
 
 /** Rotates `v` by the unit quaternion `q`. */

@@ -1,6 +1,7 @@
 /**
  * The "Build" section of the settings panel (#12): add sticks, pick one, edit its pose with
- * number fields and keyboard nudges, hold or release it, duplicate, delete, undo/redo, and
+ * number fields and keyboard nudges, bend it (#47: up to six over/under points, each an "Along"
+ * and an "Offset" field), hold or release it, duplicate, delete, undo/redo, and
  * Settle. A to-scale top view shows the layout, with higher sticks drawn over lower ones.
  *
  * DOM only: it renders a {@link BuilderPanelView} and reports what the user did. `builder.ts`
@@ -8,12 +9,18 @@
  */
 import type { SceneStickDescription } from '../sim/scene-description';
 import type { BuildPhase } from '../sim/scene-settler';
+import { MAX_BEND_POINTS, MIN_BEND_POINT_SPACING } from '../sim/bend-profile';
 import {
+  BEND_FIELDS,
   POSE_FIELDS,
+  bendDisplayValue,
+  canAddBendPoint,
   displayValue,
   formatDisplay,
   nudgedValue,
   parseDisplay,
+  type BendField,
+  type BendFieldSpec,
   type PoseField,
   type PoseFieldSpec,
 } from './builder-format';
@@ -38,6 +45,11 @@ export interface BuilderPanelCallbacks {
   onSelect(id: string): void;
   /** `display` is in the field's display unit (mm or °) and within its range. */
   onEdit(id: string, field: PoseField, display: number): void;
+  /** Bend point `index`'s field (#47); `display` is in mm and within the field's range. */
+  onBendEdit(id: string, index: number, field: BendField, display: number): void;
+  /** Add a bend point where it fits (`addBendPointPatch`). */
+  onBendAdd(id: string): void;
+  onBendRemove(id: string, index: number): void;
   /** The user left a field: its edits so far are one undo step. */
   onFieldDone(): void;
   onHeld(id: string, held: boolean): void;
@@ -81,6 +93,8 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
   const legend = requireElement('#builder-editor-legend', HTMLLegendElement);
   const fieldsBox = requireElement('#builder-fields', HTMLDivElement);
   const fieldError = requireElement('#builder-field-error', HTMLParagraphElement);
+  const bendBox = requireElement('#builder-bend-points', HTMLDivElement);
+  const bendAdd = requireElement('#builder-bend-add', HTMLButtonElement);
   const heldBox = requireElement('#builder-held', HTMLInputElement);
   const duplicateButton = requireElement('#builder-duplicate', HTMLButtonElement);
   const deleteButton = requireElement('#builder-delete', HTMLButtonElement);
@@ -152,6 +166,111 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
     fieldError.hidden = true;
     callbacks.onEdit(stick.id, spec.key, value);
   }
+
+  /**
+   * The bend point rows (#47), built once ({@link MAX_BEND_POINTS} of them) and shown as the
+   * selected stick needs, so a re-render never replaces a field being typed in.
+   */
+  const bendRows = Array.from({ length: MAX_BEND_POINTS }, (_, index) => {
+    const row = document.createElement('div');
+    row.className = 'bend-point';
+    row.hidden = true;
+    const head = document.createElement('div');
+    head.className = 'bend-point-head';
+    const name = document.createElement('span');
+    name.textContent = `Point ${index + 1}`;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = 'Remove';
+    remove.setAttribute('aria-label', `Remove bend point ${index + 1}`);
+    head.append(name, remove);
+    const grid = document.createElement('div');
+    grid.className = 'builder-fields';
+    row.append(head, grid);
+    const fields = new Map<BendField, HTMLInputElement>();
+    for (const spec of BEND_FIELDS) {
+      const id = `builder-bend-${index}-${spec.key}`;
+      const label = document.createElement('label');
+      label.htmlFor = id;
+      label.textContent = spec.label;
+      label.title = spec.hint;
+      const input = document.createElement('input');
+      input.id = id;
+      input.type = 'number';
+      input.inputMode = 'decimal';
+      input.step = 'any';
+      input.min = String(spec.min);
+      input.max = String(spec.max);
+      input.setAttribute('aria-label', `Bend point ${index + 1} ${spec.label.toLowerCase()} (mm)`);
+      input.setAttribute('aria-describedby', 'builder-field-error');
+      input.title = spec.hint;
+      const unit = document.createElement('span');
+      unit.className = 'unit';
+      unit.textContent = spec.unit;
+      unit.setAttribute('aria-hidden', 'true');
+      grid.append(label, input, unit);
+      fields.set(spec.key, input);
+
+      const applied = () => {
+        const stick = selected();
+        return stick ? bendDisplayValue(stick, index, spec.key) : undefined;
+      };
+      input.addEventListener('input', () =>
+        submitBend(spec, index, input, parseDisplay(input.value)),
+      );
+      input.addEventListener('change', () => {
+        callbacks.onFieldDone();
+        const value = applied();
+        if (value !== undefined && input.getAttribute('aria-invalid') !== 'true') {
+          input.value = formatDisplay(value);
+        }
+      });
+      input.addEventListener('keydown', (event) => {
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        const value = applied();
+        if (value === undefined) return;
+        event.preventDefault();
+        const current = parseDisplay(input.value) ?? value;
+        const next = nudgedValue(spec, current, event.key === 'ArrowUp' ? 1 : -1, event.shiftKey);
+        input.value = formatDisplay(next);
+        submitBend(spec, index, input, next);
+      });
+    }
+    remove.addEventListener('click', () => {
+      const stick = selected();
+      if (!stick) return;
+      callbacks.onBendRemove(stick.id, index);
+      // Removing the last point hides its row: keep focus in the bend group.
+      if (row.hidden || !(document.activeElement instanceof HTMLElement)) bendAdd.focus();
+    });
+    bendBox.append(row);
+    return { row, fields };
+  });
+
+  function submitBend(
+    spec: BendFieldSpec,
+    index: number,
+    input: HTMLInputElement,
+    value: number | undefined,
+  ): void {
+    const stick = selected();
+    if (!stick) return;
+    const valid = value !== undefined && value >= spec.min && value <= spec.max;
+    input.setAttribute('aria-invalid', String(!valid));
+    if (!valid) {
+      fieldError.textContent = `Enter a bend point ${spec.label.toLowerCase()} from ${spec.min} to ${spec.max} ${spec.unit}.`;
+      fieldError.hidden = false;
+      return;
+    }
+    fieldError.hidden = true;
+    callbacks.onBendEdit(stick.id, index, spec.key, value);
+  }
+
+  bendAdd.addEventListener('click', () => {
+    const stick = selected();
+    if (stick && bendAdd.getAttribute('aria-disabled') !== 'true') callbacks.onBendAdd(stick.id);
+  });
 
   addButton.addEventListener('click', () => callbacks.onAdd());
   heldBox.addEventListener('change', () => {
@@ -316,6 +435,21 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
           input.value = formatDisplay(displayValue(stick, key));
           input.removeAttribute('aria-invalid');
         }
+        const bend = stick.pose.bend ?? [];
+        bendRows.forEach(({ row, fields }, index) => {
+          row.hidden = index >= bend.length;
+          if (row.hidden) return;
+          for (const [key, input] of fields) {
+            if (document.activeElement === input) continue;
+            input.value = formatDisplay(bendDisplayValue(stick, index, key));
+            input.removeAttribute('aria-invalid');
+          }
+        });
+        const canAdd = canAddBendPoint(stick);
+        setApplicable(bendAdd, canAdd);
+        bendAdd.title = canAdd
+          ? ''
+          : `At most ${MAX_BEND_POINTS} points, ${MIN_BEND_POINT_SPACING * 10} mm apart`;
         if (!editor.contains(document.activeElement)) fieldError.hidden = true;
         heldBox.checked = stick.held;
         duplicateButton.setAttribute('aria-label', `Duplicate ${stickLabel(stick.id)}`);

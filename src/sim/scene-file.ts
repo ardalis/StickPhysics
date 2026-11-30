@@ -19,9 +19,15 @@
  *
  * Versions: {@link SCENE_FILE_VERSION} is the version written. Older versions are migrated
  * forward one step at a time ({@link MIGRATIONS}) before validation, so old files keep loading;
- * a newer version is refused with a message saying so. Adding a field to the format (e.g. a
- * stick's pre-bend) bumps the version and adds a migration that fills the field's default.
+ * a newer version is refused with a message saying so. Adding a field to the format bumps the
+ * version and adds a migration that fills the field's default.
+ *
+ * - Version 1 (#16): the first.
+ * - Version 2 (#47): a builder stick's pose may have a `bend`, a list of `{ at, offset }` points
+ *   (cm, written to 1 µm, `bend-profile.ts`); absent or `[]` is straight. Version 1 files load
+ *   with straight sticks.
  */
+import { MAX_BEND_POINTS, type BendPoint } from './bend-profile';
 import { SURFACES, isSurfaceId, type SurfaceId } from './ground';
 import {
   MAX_SCENE_STICKS,
@@ -38,7 +44,7 @@ import { stickSimulationErrors } from './stick-mapping';
 /** The `format` field: tells a StickPhysics configuration from other JSON. */
 export const SCENE_FILE_FORMAT = 'stick-physics-scene';
 /** The version this app writes, and the newest it reads. */
-export const SCENE_FILE_VERSION = 1;
+export const SCENE_FILE_VERSION = 2;
 /**
  * Longest configuration text accepted, characters. A 40-stick scene, pretty-printed, is about
  * 20 000; the cap leaves room while keeping a hostile file or link from costing much to parse.
@@ -84,6 +90,7 @@ const DEFINITION_KEYS = [
   'kineticFriction',
   'restitution',
 ] as const satisfies readonly (keyof typeof STICK_LIMITS)[];
+/** The pose's numbers; its `bend` (version 2) is read separately. */
 const POSE_KEYS = [
   'x',
   'z',
@@ -94,11 +101,29 @@ const POSE_KEYS = [
 const STICK_ID = /^stick-[1-9]\d{0,5}$/;
 
 /**
- * Upgrades a document of version N to N + 1, indexed by N. Version 1 is the first, so there are
- * none yet. A migration receives a plain JSON object and returns one; validation happens after
- * the last step.
+ * Upgrades a document of version N to N + 1, indexed by N. A migration receives a plain JSON
+ * object (untrusted: it has not been validated yet) and returns one; validation happens after the
+ * last step, so a migration leaves anything it does not recognise for validation to report.
  */
-const MIGRATIONS: Migrations = Object.freeze({});
+const MIGRATIONS: Migrations = Object.freeze({
+  /** 1 → 2 (#47): every builder stick starts straight. */
+  1: (doc: Record<string, unknown>) => {
+    const scene = doc.scene;
+    if (!isRecord(scene) || !Array.isArray(scene.sticks)) return doc;
+    const sticks: unknown[] = scene.sticks;
+    return {
+      ...doc,
+      scene: {
+        ...scene,
+        sticks: sticks.map((stick) =>
+          isRecord(stick) && isRecord(stick.pose)
+            ? { ...stick, pose: { ...stick.pose, bend: [] } }
+            : stick,
+        ),
+      },
+    };
+  },
+});
 
 export type Migrations = Readonly<
   Record<number, (doc: Record<string, unknown>) => Record<string, unknown>>
@@ -136,7 +161,16 @@ export function serializeSceneFile(
         sticks: description.sticks.map((s) => ({
           id: s.id,
           definition: definitionJson(s.definition),
-          pose: Object.fromEntries(POSE_KEYS.map((k) => [k, s.pose[k]])),
+          pose: {
+            ...Object.fromEntries(POSE_KEYS.map((k) => [k, s.pose[k]])),
+            // Only when it has points, to 1 µm: it keeps share links short (#16's hash limit).
+            ...(s.pose.bend?.length && {
+              bend: s.pose.bend.map((p) => ({
+                at: micrometres(p.at),
+                offset: micrometres(p.offset),
+              })),
+            }),
+          },
           held: s.held,
         })),
       },
@@ -316,6 +350,7 @@ function readStick(
   const label = typeof id === 'string' && STICK_ID.test(id) ? readableIds(id) : at;
   if (typeof held !== 'boolean') errors.push(`${label}: held must be true or false.`);
   const readPose: Record<string, number> = {};
+  let bend: readonly BendPoint[] = [];
   if (!isRecord(pose)) {
     errors.push(`${label}: the pose is missing.`);
   } else {
@@ -327,15 +362,45 @@ function readStick(
         readPose[key] = v;
       }
     }
+    bend = readBend(pose.bend, label, errors) ?? [];
   }
   const definition = readDefinition(entry.definition, label, errors);
   if (errors.length > before || !definition) return undefined;
+  const frozenPose = bend.length > 0 ? { ...readPose, bend: Object.freeze(bend) } : readPose;
   return Object.freeze({
     id: id as string,
     definition,
-    pose: Object.freeze(readPose) as unknown as StickPose,
+    pose: Object.freeze(frozenPose) as unknown as StickPose,
     held: held as boolean,
   });
+}
+
+/**
+ * A pose's bend points as fresh frozen objects (none when it has no `bend`): a list of at most {@link MAX_BEND_POINTS} (checked
+ * before reading it), each with numeric `at` and `offset`. Whether they make a valid bend for the
+ * stick is `sceneDescriptionErrors`' job.
+ */
+function readBend(value: unknown, label: string, errors: string[]): BendPoint[] | undefined {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    errors.push(`${label}: pose bend must be a list of points (got ${describe(value)}).`);
+    return undefined;
+  }
+  const raw: unknown[] = value;
+  if (raw.length > MAX_BEND_POINTS) {
+    errors.push(`${label}: a bend has at most ${MAX_BEND_POINTS} points (got ${raw.length}).`);
+    return undefined;
+  }
+  const points: BendPoint[] = [];
+  const before = errors.length;
+  raw.forEach((p, i) => {
+    if (!isRecord(p) || !isFiniteNumber(p.at) || !isFiniteNumber(p.offset)) {
+      errors.push(`${label}: bend point ${i + 1} must have numbers at and offset.`);
+      return;
+    }
+    points.push(Object.freeze({ at: p.at, offset: p.offset }));
+  });
+  return errors.length > before ? undefined : points;
 }
 
 /**
@@ -346,6 +411,12 @@ function samePreset(def: StickDefinition): StickDefinition | undefined {
   return Object.values(STICK_PRESETS).find(
     (p) => p.name === def.name && DEFINITION_KEYS.every((k) => p[k] === def[k]),
   );
+}
+
+/** `cm` rounded to the micrometre (1e-4 cm), never "-0". */
+function micrometres(cm: number): number {
+  const rounded = Math.round(cm * 1e4) / 1e4;
+  return Object.is(rounded, -0) ? 0 : rounded;
 }
 
 function definitionJson(def: StickDefinition): Record<string, unknown> {

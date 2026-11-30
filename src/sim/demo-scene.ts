@@ -55,7 +55,8 @@ export const DEMO_STICK = Object.freeze({
  * The stick is held 10 cm above the ground. Lower, a released end hits the ground within a few
  * milliseconds and jams the stick against the remaining supports instead of flipping it.
  *
- * Other sticks (#24) get the same layout scaled to them by {@link threePointBendFor}.
+ * Other sticks (#24) get the same layout scaled to them by {@link threePointBendFor}, with the
+ * press depth capped for long, thin ones (#50).
  */
 export const THREE_POINT_BEND = Object.freeze({
   /** Height of the straight stick's centre above the ground, cm. */
@@ -74,17 +75,34 @@ const BEND_SPAN_FRACTION = 100 / 114;
  * standard stick's 5 mm press, i.e. 72 MPa at E = 12 GPa.
  */
 const BEND_PEAK_STRAIN = 0.006;
+/**
+ * Deepest press, as a fraction of the span (#50). The constant-strain depth grows as span²/t, and
+ * at `STICK_LIMITS`' longest, thinnest stick (300 × 0.5 mm) it is 13.9 cm on a 26.3 cm span,
+ * which pushes the stick through its supports. At δ = 0.1·span:
+ * - the slope at the supports, 3δ/span = 0.3 rad, is still small (tan θ is 3% above θ), so the
+ *   Euler–Bernoulli formulas the scene is checked against still hold;
+ * - the supports' contact forces tilt by ±θ, symmetrically, so they cancel sideways and the
+ *   stick stays centred while its ends slide in over them;
+ * - the bend draws the ends in by ≈ 2.4·δ²/span in all, 1.2% of the span each, well inside the
+ *   overhang past each support (6% of the length).
+ * Every preset is under it (standard 5.0%, jumbo 7.3%, mini 3.8%), so they keep the strain.
+ */
+export const BEND_MAX_DEPTH_FRACTION = 0.1;
 
 /**
  * {@link THREE_POINT_BEND}'s press points for `def`: supports at the same fraction of its length,
- * and a press deep enough for the same peak strain, δ = ε·span²/(6·t). So a mini stick is bent
- * as hard (relative to its strength) as the standard one, and the standard stick gets exactly
- * {@link THREE_POINT_BEND}'s values.
+ * and a press deep enough for the same peak strain, δ = ε·span²/(6·t), but at most
+ * {@link BEND_MAX_DEPTH_FRACTION} of the span. So a mini stick is bent as hard (relative to its
+ * strength) as the standard one, a long, thin custom stick less hard (it stays on its supports),
+ * and the standard stick gets exactly {@link THREE_POINT_BEND}'s values.
  */
 export function threePointBendFor(def: StickDefinition): readonly PressPointSpec[] {
   const span = lengthToSim(mmToMetres(def.lengthMm)) * BEND_SPAN_FRACTION;
   const thickness = lengthToSim(mmToMetres(def.thicknessMm));
-  const depth = (BEND_PEAK_STRAIN * span * span) / (6 * thickness);
+  const depth = Math.min(
+    (BEND_PEAK_STRAIN * span * span) / (6 * thickness),
+    BEND_MAX_DEPTH_FRACTION * span,
+  );
   // Rounded to 0.1 µm, so the standard stick's layout is exactly the documented one.
   const round = (cm: number) => Math.round(cm * 1e5) / 1e5;
   const [left, right, centre] = THREE_POINT_BEND.pressPoints;

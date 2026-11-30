@@ -25,7 +25,7 @@ Real sticks vary by ±5%; use the table values as defaults.
 | Restitution                 | 0.3        | 0.2–0.5         |
 
 - Mass of a standard stick ≈ ρ·L·w·t ≈ 1.5 g.
-- A stick bends easily about its **thin** axis (the one through its thickness) and is about 25× stiffer across its width. Only bending about the thin axis matters here; treat twisting as secondary.
+- A stick bends easily about its **thin** axis (the one through its thickness) and is about 25× stiffer across its width. Only bending about the thin axis matters here; treat twisting as secondary. The sim locks twist (hinge joints, ADR 001) except for sticks that cross other sticks: weaves and the builder's bent sticks use twisting joints (ADR 004). ADR 005 keeps hinges as the default.
 
 ## Bending formulas (Euler–Bernoulli)
 

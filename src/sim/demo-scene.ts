@@ -320,7 +320,7 @@ function buildWovenBomb(
 /**
  * One segmented stick per description entry, at its pose, held if the entry says so. A bent
  * entry (#47) is laid on its bend (`createStickOnProfile`) with twisting joints, as woven sticks
- * need (ADR 004); straight ones keep ADR 001's hinges.
+ * need (ADR 004); straight ones keep ADR 001's hinges, which stay the default (ADR 005).
  */
 function buildDescription(world: PhysicsWorld, description: SceneDescription): SceneStick[] {
   const errors = sceneDescriptionErrors(description);

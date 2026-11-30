@@ -10,6 +10,7 @@ import { ExplosionDetector } from '../explosion';
 import { StickFriction } from '../friction-control';
 import { SURFACES, groundFrictionFor } from '../ground';
 import type { StickDefinition } from '../stick-definition';
+import type { WeaveDesign } from '../weave';
 import type { WeavePerturbation } from './woven-bombs';
 import { loadWovenBomb, perturbedBasketWeave } from './woven-bombs';
 
@@ -57,13 +58,17 @@ export interface CascadeMeasurement {
   readonly maxReach: number;
 }
 
-/** Loads the perturbed bomb, checks it holds above the threshold, then releases it. */
+/**
+ * Loads the perturbed woven bomb, checks it holds above the threshold, then releases it. Give a
+ * `design` for another bomb (the Arrowhead, #121); its sticks must be `definition` sticks, whose
+ * μ the friction trigger restores.
+ */
 export function measureFrictionCascade(
   perturbation: WeavePerturbation,
   definition: StickDefinition,
   options: CascadeOptions,
+  design: WeaveDesign = perturbedBasketWeave(perturbation, definition),
 ): CascadeMeasurement {
-  const design = perturbedBasketWeave(perturbation, definition);
   const { world, weave, loader, armedAfter, ground } = loadWovenBomb(design);
   try {
     if (!loader.armed) throw new Error(`the bomb did not arm (${perturbation.label})`);

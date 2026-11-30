@@ -68,6 +68,12 @@ export interface FrictionSummary {
   readonly maxUtilization: number;
   /** Loaded contacts at or above {@link NEAR_SLIP_UTILIZATION}. */
   readonly nearSlipping: number;
+  /**
+   * The predicted holding threshold (#15): the lowest friction coefficient every dynamic body
+   * (stick) could share with every load-bearing contact still holding under the current forces;
+   * 0 if none needs friction. See {@link holdingFriction}.
+   */
+  readonly holdingFriction: number;
 }
 
 /**
@@ -149,15 +155,51 @@ export function summarizeFriction(readings: readonly ContactReading[]): Friction
   let loadedContacts = 0;
   let maxUtilization = 0;
   let nearSlipping = 0;
+  let holding = 0;
   const minForce = loadBearingForce(readings);
   for (const r of readings) {
     if (r.normalForce <= 0 || r.normalForce < minForce) continue;
     loadedContacts++;
     maxUtilization = Math.max(maxUtilization, r.utilization);
     if (r.utilization >= NEAR_SLIP_UTILIZATION) nearSlipping++;
+    holding = Math.max(holding, requiredFriction(r));
   }
-  return { loadedContacts, maxUtilization, nearSlipping };
+  return { loadedContacts, maxUtilization, nearSlipping, holdingFriction: holding };
 }
+
+/**
+ * The predicted holding threshold (#15) over the load-bearing contacts in `readings`: the lowest
+ * friction coefficient μ that every dynamic body (every stick) could share with each of those
+ * contacts still inside its friction cone, given the forces the solver found. A contact needs a
+ * pair coefficient of at least |F_t|/F_n (its utilization × its current pair μ). Between two
+ * dynamic bodies the pair is √(μ·μ) = μ. Against a kinematic body (a press point, a held stick)
+ * of coefficient c it is √(c·μ), so μ ≥ (|F_t|/F_n)²/c. Contacts with **static** bodies (the
+ * ground) are left out: the friction trigger keeps the stick–ground pair at the surface's value
+ * (`DemoScene.friction`), so lowering stick friction does not loosen them.
+ *
+ * It predicts where slipping **starts**. Once a contact slips the forces redistribute, and the
+ * structure may catch again: a woven bomb lets go completely only at about half this value
+ * (`explosion.test.ts`). Assumes every stick has the same μ.
+ */
+export function holdingFriction(readings: readonly ContactReading[]): number {
+  return summarizeFriction(readings).holdingFriction;
+}
+
+function requiredFriction(r: ContactReading): number {
+  const ratio = r.utilization * r.friction; // |F_t| / F_n
+  if (!(ratio > 0)) return 0;
+  const d1 = isDynamic(r.body1);
+  const d2 = isDynamic(r.body2);
+  if (d1 && d2) return ratio;
+  if (!d1 && !d2) return 0; // no stick in it: stick friction does not change it
+  const other = d1 ? r.body2 : r.body1;
+  if (other === undefined || other.isRemoved || other.jolt.IsStatic()) return 0; // the ground
+  const c = other.friction;
+  return c > 0 ? (ratio * ratio) / c : Number.POSITIVE_INFINITY;
+}
+
+const isDynamic = (body: SimBody | undefined): boolean =>
+  body !== undefined && !body.isRemoved && body.jolt.IsDynamic();
 
 /** Normal force of a reading in newtons, for display. */
 export const normalForceN = (r: ContactReading): number => forceFromSim(r.normalForce);

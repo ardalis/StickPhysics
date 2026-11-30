@@ -118,9 +118,12 @@ export interface Weave {
   /**
    * Starts loading the weave: every joint's rest angle (built as the planned bend, so the weave
    * starts stress-free) ramps to straight over `seconds` of sim time (smoothstep), set before
-   * every substep. Returns a function that stops the ramp early.
+   * every substep. `elapsed` (s, default 0) starts the ramp part-way, e.g. to resume one after a
+   * snapshot restore. Returns a function that stops the ramp early.
    */
-  tension(seconds: number): () => void;
+  tension(seconds: number, elapsed?: number): () => void;
+  /** How far the current or last {@link tension} ramp has got, s of sim time. */
+  readonly tensionElapsed: number;
   /** True once a {@link tension} ramp has finished (every rest angle is straight). */
   readonly tensioned: boolean;
   /** Sets every stick's damping ratio ζ (`SegmentedStick.setDampingRatio`). */
@@ -328,6 +331,7 @@ function createWeave(
 ): Weave {
   let tensioned = false;
   let stopRamp: (() => void) | undefined;
+  let elapsed = 0;
   return {
     design,
     plan,
@@ -335,13 +339,19 @@ function createWeave(
     get tensioned() {
       return tensioned;
     },
-    tension(seconds: number) {
+    get tensionElapsed() {
+      return elapsed;
+    },
+    tension(seconds: number, from = 0) {
       if (!(seconds >= 0) || !Number.isFinite(seconds)) {
         throw new RangeError(`tension: seconds must be a finite number ≥ 0, got ${seconds}`);
       }
+      if (!(from >= 0) || !Number.isFinite(from)) {
+        throw new RangeError(`tension: elapsed must be a finite number ≥ 0, got ${from}`);
+      }
       stopRamp?.(); // one ramp at a time: a new one restarts from the built shape
       tensioned = false;
-      let elapsed = 0;
+      elapsed = from;
       const stop = world.onBeforeSubstep((h) => {
         if (sticks.some((s) => s.isRemoved)) {
           stop();

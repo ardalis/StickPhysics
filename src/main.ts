@@ -14,6 +14,7 @@ import type {
   PressPointState,
   SceneConfiguration,
   ScenePreset,
+  SegmentedStick,
   SimController,
   StickDefinition,
 } from './sim';
@@ -25,6 +26,7 @@ import { bindSceneControls } from './ui/scene-controls';
 import { bindSceneFilePanel } from './ui/scene-file-panel';
 import { bindSimControls } from './ui/sim-controls';
 import { bindStickPanel } from './ui/stick-panel';
+import { bindTriggerPanel } from './ui/trigger-panel';
 
 /**
  * Wall-clock time the physics loop may spend stepping per display frame. Together with the
@@ -95,6 +97,17 @@ const builder = createBuilder({
   colors: { stick: STICK_COLOR, selected: SELECTED_STICK_COLOR },
 });
 hook.builder = builder.hook;
+const triggers = bindTriggerPanel({
+  onPokeToolChange: (on) =>
+    view?.setPokeHandler(
+      on
+        ? (hit) => void triggers.poke(hit.source as SegmentedStick, hit.point, hit.direction)
+        : undefined,
+    ),
+  playbackChanged: () => simControls.refresh(),
+  onError: (error) => failPhysics('the simulation stopped after an error', error),
+});
+hook.triggers = triggers.hook;
 const sceneControls = bindSceneControls({
   onPresetChange: (preset) => void loadScene(preset, stickPanel.applied),
   onRemovePressPoint: (index) => removePressPoint(index),
@@ -122,6 +135,7 @@ if (view) {
     get target() {
       return v.cameraPose().target;
     },
+    project: (point) => v.project(point),
   };
   hook.render = {
     get frames() {
@@ -136,6 +150,7 @@ startFrameDriver((dt) => {
     try {
       sim.advance(dt);
       builder.update();
+      triggers.update(dt);
       overlay.update(dt, () => ({ stats: sim?.stats(), fps: fps.fps }));
       sincePanelRefresh += dt;
       if (sincePanelRefresh >= PANEL_REFRESH_SECONDS) refreshPanel();
@@ -201,6 +216,9 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
     // A restored snapshot says where the press points are; their JS-side state follows it.
     const press = d.pressPoints;
     if (press) controller.onReset(() => press.syncFromWorld());
+    // The woven bomb (#15) saves itself once armed, so Reset returns to the armed bomb.
+    d.weave?.bind(controller);
+    d.weave?.onArmed(() => simControls.refresh());
     // A restore can return to the frame number already drawn, with different poses.
     controller.onReset(() => view?.requestRender());
   } catch (error) {
@@ -222,6 +240,7 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
   sim = controller;
   hook.sim = simHook(demo, controller);
   simControls.attach(controller);
+  triggers.attach(demo, controller);
   sceneControls.enable();
   stickPanel.enable();
   sceneFile.enable();
@@ -320,6 +339,7 @@ function failPhysics(what: string, error: unknown): void {
   sceneControls.disable();
   stickPanel.disable();
   builder.disable();
+  triggers.disable();
   sceneFile.disable();
   hook.physics = 'error';
   controls.showError(`Sorry, ${what}. Reload the page to try again.`);
@@ -405,6 +425,9 @@ function simHook(demo: DemoScene, controller: SimController): SimTestHook {
         elasticEnergy: s.stick.elasticEnergy(),
         maxStressRatio: Math.max(0, ...s.stick.jointStressRatios()),
       }));
+    },
+    get weavePhase() {
+      return demo.weave?.phase;
     },
     get stability() {
       const s = controller.stability();

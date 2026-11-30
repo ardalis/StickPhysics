@@ -113,6 +113,44 @@ body,
   opacity: 0.8;
 }
 
+/* Explosion triggers (#15). */
+.triggers {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.triggers h2 {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.triggers .slider-row {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.triggers input[type='range'] {
+  flex: 1;
+  width: auto;
+  min-width: 4rem;
+}
+
+.triggers output {
+  min-width: 2.5rem;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.triggers #poke-value {
+  min-width: 4.5rem;
+}
+
+.triggers #trigger-status:empty {
+  display: none;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;

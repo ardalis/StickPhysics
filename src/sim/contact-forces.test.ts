@@ -22,6 +22,7 @@ afterEach(() => {
 function boxOnIncline(
   angle: number,
   mu = MU,
+  slabMotion: 'static' | 'kinematic' = 'static',
 ): { world: PhysicsWorld; slab: SimBody; box: SimBody } {
   const world = new PhysicsWorld();
   worlds.push(world);
@@ -31,7 +32,7 @@ function boxOnIncline(
     halfExtents: vec3(50, 1, 20),
     position: vec3(0, 0, 0),
     rotation,
-    motion: 'static',
+    motion: slabMotion,
     friction: mu,
   });
   const lift = 1 + 0.5;
@@ -84,11 +85,36 @@ describe('readContacts', () => {
     const up = c!.body1 === slab ? 1 : -1;
     expect(up * c!.normal.x).toBeCloseTo(-Math.sin(angle), 3);
     expect(up * c!.normal.y).toBeCloseTo(Math.cos(angle), 3);
-    expect(summarizeFriction([c!])).toEqual({
+    const summary = summarizeFriction([c!]);
+    expect(summary).toMatchObject({
       loadedContacts: 1,
       maxUtilization: c!.utilization,
       nearSlipping: 0,
     });
+    // A static slab is the ground: the friction trigger keeps the pair, so it sets no threshold.
+    expect(summary.holdingFriction).toBe(0);
+  });
+
+  it('predicts the friction that just holds a box on a kinematic incline (#15)', () => {
+    // The box (dynamic, a "stick") on a kinematic slab of μ = 0.5 (a press point, say) meets it at
+    // √(0.5·μ), which must reach tan 15°: μ ≥ tan² 15° / 0.5 = 0.144. Then check the prediction
+    // itself: at 1.1× it the box stays, at 0.9× it slides.
+    const angle = (15 * Math.PI) / 180;
+    const { world, box } = boxOnIncline(angle, MU, 'kinematic');
+    stepFor(world, 0.5);
+    const predicted = summarizeFriction(readContacts(world)).holdingFriction;
+    expect(relativeError(predicted, Math.tan(angle) ** 2 / MU)).toBeLessThan(2 * STATICS_TOLERANCE);
+    const snapshot = world.saveState();
+    const slideAfter = (mu: number) => {
+      world.restoreState(snapshot);
+      box.friction = mu;
+      const start = box.position();
+      stepFor(world, 0.25);
+      const end = box.position();
+      return Math.hypot(end.x - start.x, end.y - start.y);
+    };
+    expect(slideAfter(1.1 * predicted)).toBeLessThan(0.001); // 10 µm
+    expect(slideAfter(0.9 * predicted)).toBeGreaterThan(0.1); // 1 mm
   });
 
   it('reads a sliding box at the friction limit', () => {
@@ -150,6 +176,7 @@ describe('readContacts', () => {
       loadedContacts: 0,
       maxUtilization: 0,
       nearSlipping: 0,
+      holdingFriction: 0,
     });
   });
 });

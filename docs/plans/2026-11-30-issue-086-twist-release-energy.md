@@ -46,7 +46,8 @@ or two substeps, so the launch is whatever one substep's contact impulses give i
 depends on solver details: 80 velocity steps give the stiffest stick 0.022 on twist joints, and
 the hinge's 0.48 is an overshoot (its solver-inertia energy reaches 1.2 × stored). Converged at
 256 substeps, both joints give 0.164–0.169 (stiffest) and 0.315–0.316 (narrow). At N ≥ 5 or at low
-h·ω, the release takes several substeps and twist joints match hinges:
+h·ω, the release takes several substeps and twist joints come close to hinges (within 1–7% at
+N = 7–9 and at low h·ω, about 30% lower at N = 5 at the ceiling):
 
 | Stick                                  | N   | h·ω         | Hinges        | Twist           |
 | -------------------------------------- | --- | ----------- | ------------- | --------------- |
@@ -111,15 +112,31 @@ released.
 
 ### 5. Independent review
 
-- [ ] Review of the full diff by a separate agent (fresh context): correctness, missed
+- [x] Review of the full diff by a separate agent (fresh context): correctness, missed
       requirements, test gaps, regressions, security, performance, accessibility.
-- [ ] Address significant findings (or record why not, below).
+- [x] Address significant findings (or record why not, below).
 
 ### 6. Verify
 
-- [ ] Merge `origin/main`; `npm run verify` passes.
+- [x] Merge `origin/main`; `npm run verify` passes.
 - [ ] Push, open the PR with `Closes #86`.
 
 ## Review notes
 
-(filled in after the review)
+A separate agent reviewed the full diff and found no correctness problems: the fallback sits in
+`mapStickToSim`, which every path (`createStick`, `buildWeave`, `createStickOnProfile`) goes
+through, every `SegmentedStick` branch reads `params.torsion` rather than the option, nothing
+persists `torsion`, and the refactored #41 release check asserts what it did before. Addressed:
+
+- The edge sticks' twist-joint release now asserts which joint each stick got, and its title
+  says twisting joints are asked for (the two N = 3 sticks release on hinges).
+- The N = 5 ceiling stick is checked with `stickSimulationErrors`.
+- The plan said twist joints "match" hinges at N ≥ 5; it now gives the numbers (about 30% lower
+  at N = 5 at the ceiling), and ADR 005's amendment says that residual loss is accepted.
+- The `MIN_TWIST_SEGMENT_COUNT` comment says its numbers were sampled every substep, unlike the
+  test; ADR 005 says h·ω ≳ 2.2 is the bound and 2.5–4.4 the measured range.
+
+Not addressed: the reviewer suggested a follow-up issue for weaves of three-segment custom sticks,
+which now get hinges and may roll apart. No weave of such sticks was observed to fail, so per the
+instructions (new issues only for real defects) it is recorded in ADR 005's consequences and the
+PR description instead.

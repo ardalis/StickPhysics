@@ -102,7 +102,7 @@ export interface StickSimOptions {
  * impulses. Those depend on the segments' long-axis inertia (contact points across the width
  * have a lever arm about the long axis), and the twisting joints' inertia (× 10 or more) made the
  * contacts absorb most of the release: 0.07–0.14 of the stored energy against 0.18–0.51 on hinges
- * (peak, sampled every substep, in `stick-bounds.test.ts`'s release).
+ * (peak, in the same release as `stick-bounds.test.ts` but sampled every substep).
  */
 export const MIN_TWIST_SEGMENT_COUNT = 5;
 

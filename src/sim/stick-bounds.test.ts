@@ -231,8 +231,9 @@ describe.each(EDGE_STICKS)('a stick at the limits: $name', ({ def }) => {
 // Twisting joints (ADR 004), as the builder gives bent sticks and weaves give woven ones, whatever
 // their definition. Below MIN_TWIST_SEGMENT_COUNT they fall back to hinges: on twisting joints,
 // the two N = 3 sticks here released only 0.07 and 0.09 of their stored energy (#86; ADR 005's
-// amendment has the measurements).
-describe.each(EDGE_STICKS)('a stick at the limits on twisting joints: $name', ({ def }) => {
+// amendment has the measurements). So for those two sticks the release below runs on hinges and
+// guards the fallback; the N ≥ 5 ones release on twisting joints.
+describe.each(EDGE_STICKS)('a stick at the limits, twisting joints asked for: $name', ({ def }) => {
   it('gets twisting joints only with enough segments', () => {
     const { segmentCount, torsion } = mapStickToSim(def, { torsion: true });
     expect(torsion).toBe(segmentCount >= MIN_TWIST_SEGMENT_COUNT);
@@ -241,7 +242,8 @@ describe.each(EDGE_STICKS)('a stick at the limits on twisting joints: $name', ({
   it('holds a bend, then releases without gaining energy', SLOW_TEST, () => {
     // The same bounds as on hinges. Measured 0.15–0.74; the N ≥ 5 sticks here, on twisting
     // joints, 0.47–0.74 (on hinges 0.48–0.74).
-    const { peak, stored } = releaseFromBend(def, { torsion: true });
+    const { peak, stored, stick } = releaseFromBend(def, { torsion: true });
+    expect(stick.params.torsion).toBe(stick.params.segmentCount >= MIN_TWIST_SEGMENT_COUNT);
     expect(peak / stored).toBeLessThan(1.05);
     expect(peak / stored).toBeGreaterThan(0.1);
   });
@@ -259,7 +261,8 @@ describe('a stick at the joint-frequency ceiling with N = 5, on twisting joints 
     densityKgPerM3: RHO.min,
   });
 
-  it('is at the ceiling with N = 5 and keeps its twisting joints', () => {
+  it('is a valid stick at the ceiling with N = 5, and keeps its twisting joints', () => {
+    expect(stickSimulationErrors(def)).toEqual([]);
     const p = mapStickToSim(def, { torsion: true });
     expect(p.segmentCount).toBe(MIN_TWIST_SEGMENT_COUNT);
     expect(p.torsion).toBe(true);

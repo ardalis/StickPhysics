@@ -252,8 +252,10 @@ ceiling alone (× 14.6 for the narrowest edge stick).
 (5) segments even when `torsion: true` is asked, and `StickSimParameters.torsion` reports what was
 built. This covers `buildWeave` and the builder's bent sticks. The rule is on N rather than on
 h·ω, because the default tuning only gives N = 3 to stiff sticks (h·ω ≳ 2.2 by ADR 002's rule,
-since N = 5 would need more than × 20), and only tests set N explicitly. Every preset (N = 7 or 9)
-is unchanged.
+since N = 5 would need more than × 20; the 2.5–4.4 above is the measured range), and only tests
+set N explicitly. Every preset (N = 7 or 9) is unchanged. At N = 5 at the ceiling twisting joints
+still release about 30% less than hinges (0.30 against 0.43); that is accepted, since it is well
+above #41's bound and a stick needs to be long, wide and at the stiffness ceiling to get there.
 
 **Consequences.** A woven or builder-bent stick with three segments cannot twist. Where it crosses
 another stick it meets it edge to face, and a weave of such sticks may roll apart, as every weave

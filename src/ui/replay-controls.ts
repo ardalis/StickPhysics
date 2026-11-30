@@ -1,4 +1,5 @@
-import type { ReplaySession, ReplayState } from '../app/replay';
+import type { ReplayState } from '../app/replay';
+import type { RemoteReplay } from '../app/sim-client';
 import type { ReplayTestHook } from '../test-hook';
 import { acceptsShortcut } from './sim-controls';
 
@@ -6,18 +7,21 @@ import { acceptsShortcut } from './sim-controls';
  * The replay controls in the "Simulation controls" panel (#29): "Replay last N s" / "Exit
  * replay", play/pause the replay, a scrubber, "Record for replay", and the "Replay" badge over
  * the view that shows replay mode. Escape also exits. Replay speed is the time-scale slider.
- * Everything stays disabled until {@link ReplayControlsHandle.attach} hands it a session.
+ * Everything stays disabled until {@link ReplayControlsHandle.attach} hands it a session. The
+ * session itself runs in the physics worker with the scene (ADR 006); this drives its mirror.
  */
 
 export interface ReplayControlsOptions {
   /** Replay paused or resumed the live simulation: the playback panel must re-read it. */
   readonly playbackChanged: () => void;
   readonly onError: (error: unknown) => void;
+  /** "Record for replay" changed: every scene's recorder follows it. */
+  readonly setRecording: (on: boolean) => void;
 }
 
 export interface ReplayControlsHandle {
   /** Drives `session` (a new scene's), or nothing. */
-  attach(session: ReplaySession | undefined): void;
+  attach(session: RemoteReplay | undefined): void;
   disable(): void;
   /** Once per display frame: whether Replay applies can change as the recording fills. */
   update(): void;
@@ -40,11 +44,11 @@ export function bindReplayControls(options: ReplayControlsOptions): ReplayContro
   const announcer = requireElement('#replay-announcer', HTMLParagraphElement);
   const app = document.querySelector('#app') ?? document.body;
 
-  let session: ReplaySession | undefined;
+  let session: RemoteReplay | undefined;
   let stopListening: (() => void) | undefined;
   let applicable = false;
 
-  const run = (action: (s: ReplaySession) => void) => {
+  const run = (action: (s: RemoteReplay) => void) => {
     if (!session) return;
     try {
       action(session);
@@ -63,7 +67,7 @@ export function bindReplayControls(options: ReplayControlsOptions): ReplayContro
 
   const show = (state: ReplayState | undefined) => {
     const active = state?.active ?? false;
-    const seconds = session?.recorder.plan.seconds;
+    const seconds = session?.seconds;
     // The label says what the button does; no aria-pressed on top of a changing label.
     toggle.textContent = active
       ? 'Exit replay'
@@ -135,11 +139,7 @@ export function bindReplayControls(options: ReplayControlsOptions): ReplayContro
       if (Number.isFinite(value)) s.seek(s.state.startTime + value);
     }),
   );
-  record.addEventListener('change', () =>
-    run((s) => {
-      s.recorder.enabled = record.checked;
-    }),
-  );
+  record.addEventListener('change', () => run(() => options.setRecording(record.checked)));
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || event.defaultPrevented || !session?.active) return;
     // Text fields keep their Escape (e.g. to clear a search field).
@@ -162,12 +162,11 @@ export function bindReplayControls(options: ReplayControlsOptions): ReplayContro
       stopListening?.();
       session = next;
       stopListening = next?.onChange(onChange);
-      if (next) next.recorder.enabled = record.checked;
       setEnabled(!!next);
       show(next?.state);
     },
     disable() {
-      session?.exit('scene-changed');
+      // The simulation stopped: nothing replays any more (the views show the last state).
       stopListening?.();
       stopListening = undefined;
       session = undefined;
@@ -197,10 +196,10 @@ export function bindReplayControls(options: ReplayControlsOptions): ReplayContro
         return session?.state.endTime;
       },
       get samples() {
-        return session?.recorder.sampleCount ?? 0;
+        return session?.samples ?? 0;
       },
       get bytes() {
-        return session?.recorder.byteLength ?? 0;
+        return session?.bytes ?? 0;
       },
       replayedPosition(stick, segment) {
         return session?.replayedPosition(stick, segment);

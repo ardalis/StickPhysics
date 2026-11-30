@@ -39,6 +39,12 @@ export interface PressPointSnapshot {
 
 /** Live view of the running simulation; every property is read when accessed. */
 export interface SimTestHook {
+  /**
+   * The physics runs in a worker (ADR 006): true once every command sent so far is reflected
+   * here. Values the page cannot predict (positions, energies) arrive one message after a click;
+   * wait for this before reading them.
+   */
+  readonly synced: boolean;
   /** Simulated time, s. */
   readonly time: number;
   readonly frameCount: number;

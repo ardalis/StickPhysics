@@ -1,8 +1,13 @@
 import { FpsMeter } from './app/fps-meter';
 import { hasSharedScene } from './app/share-link';
-import { nowSeconds, startFrameDriver } from './app/frame-driver';
-import { ReplaySession, type ReplayStickSource } from './app/replay';
-import { loadPhysics, type SimModule } from './physics-loader';
+import { startFrameDriver } from './app/frame-driver';
+import {
+  SimClient,
+  type RemoteController,
+  type RemoteScene,
+  type RemoteStick,
+  type WorkerPort,
+} from './app/sim-client';
 import {
   OVERLAP_STICK_COLOR,
   SELECTED_STICK_COLOR,
@@ -11,16 +16,10 @@ import {
   type SceneHandle,
   type StickViewHandle,
 } from './render/scene';
-import type {
-  DemoScene,
-  PressPointState,
-  SceneConfiguration,
-  ScenePreset,
-  SegmentedStick,
-  SimController,
-  StickDefinition,
-} from './sim';
-import { PoseRecorder } from './sim/pose-recorder';
+import type { PressPointState } from './sim/press-points';
+import type { SceneConfiguration } from './sim/scene-file';
+import type { ScenePreset } from './sim/scene-presets';
+import type { StickDefinition } from './sim/stick-definition';
 import { installTestHook, type SimTestHook } from './test-hook';
 import { createBuilder } from './ui/builder';
 import { GROUND_COLORS, bindControls } from './ui/controls';
@@ -33,15 +32,21 @@ import { bindSimControls } from './ui/sim-controls';
 import { bindStickPanel } from './ui/stick-panel';
 import { bindTriggerPanel } from './ui/trigger-panel';
 
-/**
- * Wall-clock time the physics loop may spend stepping per display frame. Together with the
- * loop's step cap (24 frames = 0.1 s of sim time, `sim/loop.ts`), a scene too heavy for real
- * time runs slower than real time (ADR 001: ≈ 0.3× for a 5-stick bomb) rather than freezing
- * the page.
- */
-const STEP_BUDGET_SECONDS = 0.025;
+// The physics runs in a Web Worker (ADR 006, #106): this thread renders and handles input.
+// `SimClient` mirrors the worker's state; the panels read and drive that mirror.
+
 /** How often the panel's press point forces refresh, s. */
 const PANEL_REFRESH_SECONDS = 0.2;
+/**
+ * On software WebGL (#57), drawing between frames (#30) is CPU work in the browser's GPU process,
+ * and it starves the physics worker: with two or more such pages on one machine (parallel e2e
+ * workers), the worker got 4–20× less sim speed while the pages drew 30–40 fps, and its speed came
+ * back when draws were capped. So there, while the worker cannot keep up (`Snapshot.keepingUp`:
+ * under half the time scale over half a second; one late tick does not count), at most this
+ * many draws show each physics frame; a new frame, a camera move or anything else visible still
+ * draws at once, and a scene that keeps up (slow motion) draws every display frame.
+ */
+const MAX_SOFTWARE_DRAWS_PER_FRAME = 2;
 
 const hook = installTestHook();
 
@@ -65,10 +70,19 @@ try {
   canvas.replaceWith(message);
 }
 
-let physics: SimModule | undefined;
-let scene: DemoScene | undefined;
-let sim: SimController | undefined;
-let replay: ReplaySession | undefined;
+// The worker loads Jolt (its `.wasm` resolves under the `/StickPhysics/` base there).
+const worker = new Worker(new URL('./worker/physics.worker.ts', import.meta.url), {
+  type: 'module',
+  name: 'stickphysics-physics',
+});
+const client = new SimClient(worker as unknown as WorkerPort);
+
+/** The scene the worker runs, and its playback, once the first one is built. */
+let scene: RemoteScene | undefined;
+let sim: RemoteController | undefined;
+let failed = false;
+/** Ids of the loads that built builder scenes (see `onLoadFailed`). */
+const builderLoads = new Set<number>();
 
 const controls = bindControls({
   onSurfaceChange(surface) {
@@ -86,9 +100,7 @@ view?.setGroundColor(GROUND_COLORS[controls.surface]);
 const overlay = createDebugOverlay(
   document.querySelector<HTMLElement>('#debug-overlay')!,
   // Contact counting slows stepping; only pay for it while the overlay shows it.
-  (visible) => {
-    if (sim) sim.countContacts = sim.trackStability = visible;
-  },
+  (visible) => (client.overlay = visible),
 );
 const simControls = bindSimControls({
   overlay,
@@ -110,20 +122,24 @@ const triggers = bindTriggerPanel({
       on
         ? (hit) => {
             // A replay draws recorded poses: nothing to poke there (#29).
-            if (replay?.active) return;
-            const stick = (hit.source as ReplayStickSource<SegmentedStick>).live;
-            void triggers.poke(stick, hit.point, hit.direction);
+            if (scene?.replay.active) return;
+            triggers.poke(hit.source as RemoteStick, hit.point, hit.direction);
           }
         : undefined,
     ),
   playbackChanged: () => simControls.refresh(),
   onError: (error) => failPhysics('the simulation stopped after an error', error),
+  setFriction: (global, overrides) => client.setFriction(global, overrides),
+  setAutoSlowMotion: (on) => client.setAutoSlowMotion(on),
+  holdingFriction: () => client.holdingFriction(),
 });
 hook.triggers = triggers.hook;
 const replayControls = bindReplayControls({
   playbackChanged: () => simControls.refresh(),
   onError: (error) => failPhysics('the simulation stopped after an error', error),
+  setRecording: (on) => (client.recording = on),
 });
+client.recording = replayControls.recording;
 hook.replay = replayControls.hook;
 const sceneControls = bindSceneControls({
   onPresetChange: (preset) => void loadScene(preset, stickPanel.applied),
@@ -176,26 +192,28 @@ if (view) {
 }
 
 let sincePanelRefresh = 0;
+const softwareWebGL = view?.quality.tier === 'software';
+/** The physics frame the last draws showed, how many draws showed it, and the α last passed. */
+let drawnFrame: string | undefined;
+let drawsOfFrame = 0;
+let passedAlpha: number | undefined;
 startFrameDriver((dt) => {
   // What the views will read (see the render call below); empty without a simulation.
   let simStateKey = '';
   let moving = false;
-  if (sim) {
+  const s = scene;
+  if (sim && s) {
     try {
-      sim.advance(dt);
-      replay?.update(dt);
       replayControls.update();
       builder.update();
       triggers.update(dt);
       overlay.update(dt, () => ({ stats: sim?.stats(), fps: fps.fps }));
       sincePanelRefresh += dt;
       if (sincePanelRefresh >= PANEL_REFRESH_SECONDS) refreshPanel();
-      // Reads Jolt (inside the try, like the stepping above).
-      const press = scene?.pressPoints;
+      const press = s.pressPoints;
       simStateKey = `${sim.poseVersion}:${press?.version ?? 0}:${press?.touchingMask ?? 0}`;
       moving = sim.posesMoving;
     } catch (error) {
-      // Stop stepping (the error would repeat every frame) and report it once.
       failPhysics('the simulation stopped after an error', error);
     }
   } else {
@@ -206,139 +224,141 @@ startFrameDriver((dt) => {
   // when some body moved visibly (#58), so a playing scene at rest stops drawing. Press point
   // forces come from the stick's bend, so they barely change while it stands still (under 0.05 N,
   // 0.1 mm of arrow, in the held bend); whether one touches can flip at its gap threshold, so
-  // that is in the key too. Everything
-  // else visible asks for its own redraw (see `SceneHandle`); a reset asks in `loadScene`. While
-  // something moves, stick views draw between frames by the loop's α (#30), which redraws every
-  // display frame. At rest or paused, α is undefined: one last draw snaps to the latest frame and
-  // the page goes idle. A replay (#29) pauses the sim, so its views snap to the replayed poses,
-  // and its render key redraws as the shown time moves.
+  // that is in the key too. Everything else visible asks for its own redraw (see `SceneHandle`);
+  // a new scene asks when its views are added. While something moves, stick views draw between
+  // the last two frames the worker sent by α (#30), extrapolated from its last message, which
+  // redraws every display frame. At rest or paused, α is undefined: one last draw snaps to the
+  // latest frame and the page goes idle. A replay (#29) pauses the sim, so its views snap to the
+  // replayed poses, and its render key redraws as the shown time moves.
+  let alpha = moving ? client.interpolationAlpha() : undefined;
+  const state = client.snapshot;
+  const frameKey = state && `${state.sceneId}:${state.frameCount}`;
+  if (frameKey !== drawnFrame) {
+    drawnFrame = frameKey;
+    drawsOfFrame = 0;
+  }
+  // An unchanged α asks for no draw (see MAX_SOFTWARE_DRAWS_PER_FRAME).
+  const behind = state?.keepingUp === false;
+  if (softwareWebGL && behind && alpha !== undefined && passedAlpha !== undefined) {
+    if (drawsOfFrame >= MAX_SOFTWARE_DRAWS_PER_FRAME) alpha = passedAlpha;
+  }
+  passedAlpha = alpha;
   const drew =
-    view?.render(
-      simStateKey + (replay?.renderKey ?? ''),
-      scene?.world.frameCount,
-      moving ? sim?.interpolationAlpha : undefined,
-    ) ?? false;
+    view?.render(simStateKey + (s?.replay.renderKey ?? ''), s?.state?.frameCount, alpha) ?? false;
+  if (drew) drawsOfFrame++;
   fps.record(dt, drew);
 });
 
-loadPhysics(hook)
-  .then((module) => {
-    physics = module;
-    loadScene(sceneControls.preset, stickPanel.applied);
-    controls.enablePhysics();
-    // A share link (#16) replaces the default scene once it has been built.
-    void loadSharedScene();
-    addEventListener('hashchange', () => void loadSharedScene());
-  })
-  .catch((error: unknown) => failPhysics('the physics engine failed to start', error));
+// A hidden page steps nothing (as when requestAnimationFrame drove the physics).
+document.addEventListener('visibilitychange', () => client.setVisible(!document.hidden));
+client.setVisible(!document.hidden);
+
+hook.physics = client.status;
+client.onStatus((status) => {
+  hook.physics = status;
+  if (status === 'error') {
+    failPhysics('the physics engine failed to start', client.fatalError);
+    return;
+  }
+  loadScene(sceneControls.preset, stickPanel.applied);
+  controls.enablePhysics();
+});
+client.onScene(attachScene);
+client.onLoadFailed((message, loadId) => {
+  if (!scene) {
+    failPhysics('the scene could not be built', message);
+    return;
+  }
+  // Keep the scene that works; the worker kept running it.
+  console.error('StickPhysics: the scene could not be built', message);
+  // A builder edit that passed validation but did not build (a weave the worker cannot plan, say)
+  // is taken back and explained, as a refused edit is, unless a later edit already replaced it.
+  if (builderLoads.has(loadId) && loadId === client.lastLoadId) builder.rebuildFailed(message);
+});
+worker.addEventListener('messageerror', (event) =>
+  failPhysics('the simulation stopped after an error', event),
+);
+client.onError((message) => failPhysics('the simulation stopped after an error', message));
+worker.addEventListener('error', (event) => {
+  event.preventDefault();
+  hook.physics = 'error';
+  failPhysics(
+    client.status === 'ready'
+      ? 'the simulation stopped after an error'
+      : 'the physics engine failed to start',
+    event.message,
+  );
+});
 
 /**
- * Builds the scene for `preset` with `stick` and the current settings and swaps it in: a fresh
- * world, controller and views. Choosing a scene preset or applying a stick (#24) rebuilds; Reset
- * restores a snapshot of the same world instead (#11). The new world and controller are built
- * before the old ones are disposed, so if building fails the old scene keeps running. Returns an
- * error message if the scene could not be built.
+ * Asks the worker to build the scene for `preset` with `stick` and the current settings: a fresh
+ * world, controller and views once it is built (`attachScene`). Choosing a scene preset or
+ * applying a stick (#24) rebuilds; Reset restores a snapshot of the same world instead (#11). The
+ * worker builds the new world before it disposes the old one, so if building fails the old scene
+ * keeps running. Returns an error message if the options are invalid (nothing is built).
  */
 function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefined {
-  if (!physics) return 'the physics engine has not loaded';
-  let demo: DemoScene | undefined;
-  let controller: SimController | undefined;
-  let recorder: PoseRecorder | undefined;
-  let session: ReplaySession | undefined;
-  try {
-    demo = new physics.DemoScene({
-      preset,
-      stick,
-      surface: controls.surface,
-      gravitySI: controls.gravitySI,
-      description: builder.description,
-      pressLayout: pressLayout.layoutFor(stick),
-    });
-    const d = demo;
-    controller = new physics.SimController(d.world, {
-      // A new scene keeps the user's playback choices (paused, slow motion).
-      paused: sim ? !sim.playing : false,
-      loop: {
-        budgetSeconds: STEP_BUDGET_SECONDS,
-        now: nowSeconds,
-        ...(sim && { timeScale: sim.timeScale }),
-      },
-      countContacts: overlay.visible,
-      trackStability: overlay.visible,
-      elasticEnergySource: () => d.sticks.reduce((sum, s) => sum + s.stick.elasticEnergy(), 0),
-    });
-    // A restored snapshot says where the press points are; their JS-side state follows it.
-    const press = d.pressPoints;
-    if (press) controller.onReset(() => press.syncFromWorld());
-    // The woven bomb (#15) saves itself once armed, so Reset returns to the armed bomb.
-    d.weave?.bind(controller);
-    d.weave?.onFinish(() => simControls.refresh());
-    // A restore can return to the frame number already drawn, with different poses; and the
-    // views must jump to the restored poses, not glide there from the old ones (#30).
-    controller.onReset(() => view?.snapPoses());
-    // The last seconds, for replay (#29). A reset starts the recording over (it no longer leads
-    // to the live state), and entering or leaving a replay jumps the views, too.
-    const rec = (recorder = new PoseRecorder(d.world, {
-      sticks: d.sticks.map((s) => s.stick),
-      pressPoints: d.pressPoints,
-      enabled: replayControls.recording,
-    }));
-    controller.onReset(() => rec.clear());
-    session = new ReplaySession({
-      recorder,
-      playback: controller,
-      liveKey: () => `${d.world.frameCount}:${d.pressPoints?.version ?? 0}`,
-    });
-    let wasActive = false;
-    session.onChange(({ active }) => {
-      if (active !== wasActive) view?.snapPoses();
-      wasActive = active;
-    });
-  } catch (error) {
-    session?.dispose();
-    recorder?.dispose();
-    controller?.dispose();
-    demo?.dispose();
-    if (!sim) {
-      failPhysics('the scene could not be built', error);
-    } else {
-      // Keep the scene that works; the select stays on the preset that failed to build.
-      console.error(`StickPhysics: the ${preset} scene could not be built`, error);
-    }
-    return error instanceof Error ? error.message : String(error);
+  if (client.status !== 'ready' || failed) return 'the physics engine has not loaded';
+  const error = client.load({
+    preset,
+    stick,
+    surface: controls.surface,
+    gravitySI: controls.gravitySI,
+    description: builder.description,
+    pressLayout: pressLayout.layoutFor(stick),
+  });
+  if (error === undefined) {
+    if (preset === 'builder') builderLoads.add(client.lastLoadId);
+    return undefined;
   }
+  if (!scene) {
+    failPhysics('the scene could not be built', error);
+  } else {
+    // Keep the scene that works; the select stays on the preset that failed to build.
+    console.error(`StickPhysics: the ${preset} scene could not be built`, error);
+  }
+  return error;
+}
 
-  replay?.dispose();
-  replay?.recorder.dispose();
-  sim?.dispose();
-  scene?.dispose();
+/** Swaps in a scene the worker built: views, panels and the test hook follow it. */
+function attachScene(next: RemoteScene): void {
+  if (failed) return;
+  const first = scene === undefined;
+  scene = next;
+  sim = next.controller;
   view?.clearViews();
-  scene = demo;
-  sim = controller;
-  replay = session;
-  hook.sim = simHook(demo, controller);
-  simControls.attach(controller);
-  triggers.attach(demo, controller);
-  replayControls.attach(session);
+  hook.sim = simHook(next);
+  simControls.attach(next.controller);
+  triggers.attach(next, next.controller);
+  replayControls.attach(next.replay);
   sceneControls.enable();
   stickPanel.enable();
   sceneFile.enable();
-  sceneControls.showPressPoints(demo.pressPoints?.list());
-  pressLayout.sceneBuilt(demo.stickDefinition);
-  const isBuilder = preset === 'builder';
+  sceneControls.showPressPoints(next.pressPoints?.list());
+  pressLayout.sceneBuilt(next.stickDefinition);
+  // The woven bomb (#15) changes its saved state once armed.
+  next.weave?.onFinish(() => simControls.refresh());
+  // A restore can return to the frame number already drawn, with different poses; and the
+  // views must jump to the restored poses, not glide there from the old ones (#30). Entering or
+  // leaving a replay jumps the views, too.
+  next.controller.onReset(() => view?.snapPoses());
+  let wasActive = false;
+  next.replay.onChange(({ active }) => {
+    if (active !== wasActive) view?.snapPoses();
+    wasActive = active;
+  });
+  const isBuilder = next.preset === 'builder';
   const stickViews = new Map<string, StickViewHandle>();
-  const r = session!;
   try {
-    demo.sticks.forEach((s, i) => {
+    next.sticks.forEach((s) => {
       const pick = isBuilder ? () => builder.select(s.name) : undefined;
       // Glows while it moves and the scene has not settled, with the overlay shown (#13); not
       // in a replay, which shows recorded poses (#29).
-      const highlight = () => !r.active && s.stick.segments.some((b) => controller.isUnstable(b));
-      const source = r.stickSource(s.stick, i);
-      const v = view?.addStickView(source, s.stick.params, STICK_COLOR, pick, { highlight });
+      const highlight = () => !next.replay.active && s.stick.unstable;
+      const v = view?.addStickView(s.stick, s.stick.params, STICK_COLOR, pick, { highlight });
       if (v) stickViews.set(s.name, v);
     });
-    addPressPointViews(demo, r);
+    addPressPointViews(next);
   } catch (error) {
     // A rendering failure: the new simulation runs, but drop any half-built views.
     console.error('StickPhysics: the scene could not be drawn', error);
@@ -346,8 +366,14 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
     stickViews.clear();
   }
   builder.setActive(isBuilder);
-  builder.attach(isBuilder ? { scene: demo, controller, views: stickViews } : undefined);
-  return undefined;
+  builder.attach(
+    isBuilder ? { scene: next, controller: next.controller, views: stickViews } : undefined,
+  );
+  if (first) {
+    // A share link (#16) replaces the default scene once it has been built.
+    void loadSharedScene();
+    addEventListener('hashchange', () => void loadSharedScene());
+  }
 }
 
 /**
@@ -387,24 +413,24 @@ async function loadSharedScene(): Promise<void> {
   await sceneFile.loadHash(hash);
 }
 
-function addPressPointViews(demo: DemoScene, session: ReplaySession): void {
-  const press = demo.pressPoints;
-  if (!press || !view || !physics) return;
-  const shape = { radius: physics.PRESS_POINT_RADIUS, halfLength: physics.PRESS_POINT_HALF_LENGTH };
-  // One list() per rendered state serves every press point view.
-  let cached: { key: string; states: PressPointState[] } | undefined;
+function addPressPointViews(remote: RemoteScene): void {
+  const press = remote.pressPoints;
+  if (!press || !view) return;
+  const shape = remote.info.pressPointShape;
+  // One read per state message serves every press point view (the replayed ones in a replay).
+  let cached: { state: unknown; states: readonly PressPointState[] } | undefined;
   const states = () => {
-    const key = `${demo.world.frameCount}:${press.version}`;
-    if (cached?.key !== key) cached = { key, states: press.list() };
+    const state = remote.state;
+    if (cached?.state !== state || !cached) cached = { state, states: press.drawn() };
     return cached.states;
   };
   for (const p of press.list()) {
     view.addPressPointView(
-      session.pressPointState(() => states()[p.index - 1]!, p.index - 1),
+      () => states()[p.index - 1] ?? p,
       shape,
       // A replay shows recorded press points: clicking one must not release the live one.
       () => {
-        if (!session.active) removePressPoint(p.index);
+        if (!remote.replay.active) removePressPoint(p.index);
       },
     );
   }
@@ -422,7 +448,11 @@ function refreshPanel(): void {
 
 function failPhysics(what: string, error: unknown): void {
   console.error(`StickPhysics: ${what}`, error);
+  if (failed) return;
+  failed = true;
   sim = undefined;
+  // Nothing steps any more (as before #106, when stopping the frame loop's stepping did it).
+  worker.terminate();
   simControls.disable();
   replayControls.disable();
   sceneControls.disable();
@@ -435,13 +465,17 @@ function failPhysics(what: string, error: unknown): void {
   controls.showError(`Sorry, ${what}. Reload the page to try again.`);
 }
 
-function simHook(demo: DemoScene, controller: SimController): SimTestHook {
+function simHook(remote: RemoteScene): SimTestHook {
+  const controller = remote.controller;
   return {
+    get synced() {
+      return client.synced;
+    },
     get time() {
-      return demo.world.time;
+      return controller.time;
     },
     get frameCount() {
-      return demo.world.frameCount;
+      return controller.frameCount;
     },
     get simSpeed() {
       return controller.simSpeed;
@@ -456,47 +490,36 @@ function simHook(demo: DemoScene, controller: SimController): SimTestHook {
       return controller.savedTime;
     },
     get bodyCount() {
-      return controller.stats().bodyCount;
+      return remote.state?.stats.bodyCount ?? 0;
     },
     get contactCount() {
-      return controller.stats().contactCount;
+      return remote.state?.stats.contactCount;
     },
     get kineticEnergy() {
-      return controller.stats().kineticEnergy;
+      return remote.state?.stats.kineticEnergy ?? 0;
     },
     get gravitySI() {
-      return demo.gravitySI;
+      return remote.gravitySI;
     },
     get surface() {
-      return demo.surface;
+      return remote.surface;
     },
     get groundFriction() {
-      return demo.ground.friction;
+      return remote.groundFriction;
     },
     get stick() {
-      // An empty builder scene has no sticks (#65): report the segment count the applied
-      // definition would get instead of throwing.
-      const segmentCount =
-        demo.sticks[0]?.stick.params.segmentCount ??
-        physics?.mapStickToSim(demo.stickDefinition).segmentCount ??
-        0;
-      return { ...demo.stickDefinition, segmentCount };
+      // An empty builder scene has no sticks (#65): the segment count the applied definition
+      // would get.
+      return { ...remote.stickDefinition, segmentCount: remote.info.segmentCount };
     },
     get bodies() {
-      return demo.bodies.map((b) => ({
-        name: b.name,
-        position: b.body.position(),
-        linearVelocity: b.body.linearVelocity(),
-        angularVelocity: b.body.angularVelocity(),
-        spawnPosition: b.spawnPosition,
-        halfExtents: b.halfExtents,
-      }));
+      return remote.bodies();
     },
     get preset() {
-      return demo.preset;
+      return remote.preset;
     },
     get pressPoints() {
-      return (demo.pressPoints?.list() ?? []).map((p) => ({
+      return (remote.pressPoints?.list() ?? []).map((p) => ({
         name: p.name,
         index: p.index,
         side: p.side,
@@ -509,17 +532,17 @@ function simHook(demo: DemoScene, controller: SimController): SimTestHook {
       }));
     },
     get pressRampComplete() {
-      return demo.pressPoints?.rampComplete ?? true;
+      return remote.pressPoints?.rampComplete ?? true;
     },
     get sticks() {
-      return demo.sticks.map((s) => ({
+      return remote.sticks.map((s) => ({
         name: s.name,
         elasticEnergy: s.stick.elasticEnergy(),
-        maxStressRatio: Math.max(0, ...s.stick.jointStressRatios()),
+        maxStressRatio: s.stick.maxStressRatio(),
       }));
     },
     get weavePhase() {
-      return demo.weave?.phase;
+      return remote.weave?.phase;
     },
     get stability() {
       const s = controller.stability();

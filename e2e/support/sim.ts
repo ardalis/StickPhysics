@@ -86,3 +86,17 @@ export async function waitForSim(page: Page): Promise<void> {
     );
   }
 }
+
+/**
+ * Waits until the page's mirror of the physics worker (ADR 006) reflects every command sent so
+ * far (`window.__stickPhysics.sim.synced`). Since #106 a click's effect on values the page cannot
+ * predict (positions, energies) arrives one worker message later; read those after this.
+ */
+export async function waitForSynced(page: Page): Promise<void> {
+  const handle = await page.waitForFunction(
+    () => window.__stickPhysics?.sim?.synced === true,
+    undefined,
+    { polling: POLL_MS },
+  );
+  await handle.dispose();
+}

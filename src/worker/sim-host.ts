@@ -1,0 +1,717 @@
+/**
+ * The simulation's host in the physics worker (ADR 006, #106): owns the scene, its
+ * `SimController`, the replay recording and session (#29), the builder's Settle (#12), the woven
+ * bomb's loader events (#15) and the user's friction settings, applies the main thread's command
+ * batches, advances by wall-clock time, and produces the state messages the main thread mirrors.
+ *
+ * Headless: no DOM and no worker globals. `physics.worker.ts` wires it to `postMessage` and a
+ * timer; Vitest drives it in-process. Jolt must be loaded before a scene is built.
+ */
+import { ReplaySession, type ReplayStickSource } from '../app/replay';
+import { readContacts, summarizeFriction } from '../sim/contact-forces';
+import { DemoScene } from '../sim/demo-scene';
+import { ExplosionDetector } from '../sim/explosion';
+import { totalKineticEnergy } from '../sim/energy';
+import { isInWorld } from '../sim/ground';
+import { normalizeVec3, scaleVec3 } from '../sim/math';
+import { pokeStick } from '../sim/poke';
+import { SEGMENT_POSE_STRIDE } from '../sim/pose-buffer';
+import { PoseRecorder, type RecordedPressPointState } from '../sim/pose-recorder';
+import {
+  PRESS_POINT_HALF_LENGTH,
+  PRESS_POINT_RADIUS,
+  type PressPointState,
+} from '../sim/press-points';
+import { SceneSettler } from '../sim/scene-settler';
+import { SimController } from '../sim/sim-controller';
+import { mapStickToSim } from '../sim/stick-mapping';
+import type { SegmentedStick } from '../sim/stick-body';
+import { impulseToSim } from '../sim/units';
+import {
+  EXPLOSION_TIME_SCALE,
+  PACE_WINDOW_SECONDS,
+  STICK_ELASTIC_ENERGY,
+  STICK_HELD,
+  STICK_MAX_STRESS_RATIO,
+  STICK_REMOVED,
+  STICK_UNSTABLE,
+  STICK_VALUE_STRIDE,
+  VELOCITY_STRIDE,
+  type Command,
+  type CommandBatch,
+  type HostEvent,
+  type SceneEvent,
+  type QueryReply,
+  type SceneInfo,
+  type Snapshot,
+  type SnapshotStats,
+  type StateMessage,
+} from './protocol';
+
+/**
+ * Wall-clock time one tick may spend stepping, s (as on the main thread before #106). With the
+ * loop's 24-frame cap, a scene too heavy for real time runs slower than real time instead of
+ * stalling the worker's message handling for long.
+ */
+export const STEP_BUDGET_SECONDS = 0.025;
+/** How often the stability readout's contact friction is re-read while tracked, s (#13). */
+export const STABILITY_REFRESH_SECONDS = 0.25;
+/** Commands that change no energy or contact: the stats read can stay throttled. */
+const SETTINGS_ONLY: ReadonlySet<Command['type']> = new Set([
+  'timeScale',
+  'friction',
+  'recording',
+  'query',
+  'play',
+  'pause',
+  'replay',
+  'seek',
+]);
+/** Commands after which the pace (`Snapshot.keepingUp`) is judged afresh. */
+const PACE_RESETS: ReadonlySet<Command['type']> = new Set(['load', 'reset', 'play', 'timeScale']);
+
+export interface SimHostOptions {
+  /** Monotonic wall clock, s. */
+  readonly now: () => number;
+  /** Step budget per tick, s. Default {@link STEP_BUDGET_SECONDS}. */
+  readonly budgetSeconds?: number;
+}
+
+/** Everything built for one scene. */
+interface HostedScene {
+  readonly id: number;
+  readonly demo: DemoScene;
+  readonly controller: SimController;
+  readonly recorder: PoseRecorder;
+  readonly session: ReplaySession;
+  readonly sources: readonly ReplayStickSource<SegmentedStick>[];
+  readonly pressState: readonly (() => RecordedPressPointState)[];
+  readonly settler: SceneSettler | undefined;
+  readonly unbindSettler: (() => void) | undefined;
+  /** Floats of each stick's poses start here in `poses`. */
+  readonly offsets: readonly number[];
+  readonly floats: number;
+  readonly segments: number;
+}
+
+export class SimHost {
+  private hosted: HostedScene | undefined;
+  private ack = 0;
+  private dirty = false;
+  private failed = false;
+  private pendingInfo: SceneInfo | undefined;
+  private events: SceneEvent[] = [];
+  private replies: QueryReply[] = [];
+  private overlay = false;
+  private recording = true;
+  /** "Slow motion on explosion" (#15), its detector (one for every scene: its count adds up), and
+   * the frame it last sampled (NaN: sample the next one). */
+  private autoSlowMotion = false;
+  private readonly detector = new ExplosionDetector();
+  private explosionFrame = Number.NaN;
+  private friction: {
+    global: number | undefined;
+    overrides: readonly (readonly [string, number])[];
+  } = { global: undefined, overrides: [] };
+  /** The last full stats (contact count and stability), and when they were read. */
+  private fullStats: { at: number; frame: number; stats: SnapshotStats } | undefined;
+  private sentFrame = Number.NaN;
+  private sentReplayKey = '';
+  private sentBuild = '';
+  private sentAlpha: number | undefined;
+  private readonly budgetSeconds: number;
+  /** Wall and sim time of the pace window so far, and its last verdict (`Snapshot.keepingUp`). */
+  private pace = { wall: 0, sim: 0, keepingUp: true };
+
+  constructor(private readonly options: SimHostOptions) {
+    this.budgetSeconds = options.budgetSeconds ?? STEP_BUDGET_SECONDS;
+  }
+
+  /** The scene it runs now (for tests: the main thread sees only messages). */
+  get scene(): DemoScene | undefined {
+    return this.hosted?.demo;
+  }
+
+  /** Whether the simulation stopped after an error (it no longer steps or answers). */
+  get hasFailed(): boolean {
+    return this.failed;
+  }
+
+  /** Applies a batch of commands, in order. A failing command stops the simulation. */
+  apply(batch: CommandBatch): void {
+    for (const command of batch.commands) {
+      if (this.failed) break;
+      try {
+        this.run(command);
+      } catch (error) {
+        this.fail(error);
+      }
+    }
+    this.ack = Math.max(this.ack, batch.seq);
+    this.dirty = true;
+    // A load, reset, play or new time scale is judged afresh.
+    if (batch.commands.some((c) => PACE_RESETS.has(c.type))) this.resetPace();
+    // A command can change energies without a step (a poke while paused): read them afresh. Not
+    // for settings alone (a dragged slider), which would bypass the stability read's throttle.
+    if (batch.commands.some((c) => !SETTINGS_ONLY.has(c.type))) this.fullStats = undefined;
+  }
+
+  /** Accounts for `realDtSeconds` of wall time: steps while playing, advances replay and Settle. */
+  tick(realDtSeconds: number): void {
+    const h = this.hosted;
+    if (!h || this.failed) return;
+    try {
+      const before = h.demo.world.time;
+      const playing = h.controller.playing;
+      h.controller.advance(realDtSeconds);
+      if (playing && h.controller.playing) this.measurePace(h, realDtSeconds, before);
+      else this.resetPace();
+      this.sampleExplosion(h);
+      h.session.update(realDtSeconds);
+      const outcome = h.settler?.update();
+      if (outcome) {
+        // Only a structure at rest is worth returning to; an unsettled one keeps running.
+        if (outcome.settled) h.controller.saveState();
+        this.emit(h.id, {
+          type: 'settled',
+          outcome,
+          weaveElasticEnergy: h.demo.builderWeave?.elasticEnergy(),
+        });
+      }
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  /**
+   * The state message owed to the main thread, or undefined if nothing changed since the last
+   * one (a paused, idle scene sends nothing).
+   */
+  takeMessage(): StateMessage | undefined {
+    const h = this.hosted;
+    let snapshot: Snapshot | undefined;
+    if (h && !this.failed) {
+      const replayKey = h.session.renderKey;
+      const build = h.settler ? `${h.settler.phase}` : '';
+      // While something moves, α moves on every tick even without a new frame (slow motion):
+      // the views draw between frames by it (#30), so it is worth a message.
+      const alpha = h.controller.posesMoving ? h.controller.interpolationAlpha : undefined;
+      const changed =
+        this.dirty ||
+        h.demo.world.frameCount !== this.sentFrame ||
+        replayKey !== this.sentReplayKey ||
+        build !== this.sentBuild ||
+        alpha !== this.sentAlpha;
+      if (!changed && this.events.length === 0 && this.replies.length === 0) return undefined;
+      try {
+        snapshot = this.snapshot(h);
+      } catch (error) {
+        this.fail(error);
+      }
+      this.sentFrame = h.demo.world.frameCount;
+      this.sentReplayKey = replayKey;
+      this.sentBuild = build;
+      this.sentAlpha = alpha;
+    } else if (!this.dirty && this.events.length === 0 && this.replies.length === 0) {
+      return undefined;
+    }
+    const message: StateMessage = {
+      kind: 'state',
+      ack: this.ack,
+      scene: this.pendingInfo,
+      snapshot,
+      events: this.events,
+      replies: this.replies,
+    };
+    this.pendingInfo = undefined;
+    this.events = [];
+    this.replies = [];
+    this.dirty = false;
+    return message;
+  }
+
+  /** Frees the scene. */
+  dispose(): void {
+    if (this.hosted) disposeScene(this.hosted);
+    this.hosted = undefined;
+  }
+
+  private run(command: Command): void {
+    if (command.type === 'load') {
+      this.load(command.id, command);
+      return;
+    }
+    if (command.type === 'overlay') {
+      this.overlay = command.on;
+      if (this.hosted) {
+        this.hosted.controller.countContacts = command.on;
+        this.hosted.controller.trackStability = command.on;
+      }
+      this.fullStats = undefined;
+      return;
+    }
+    if (command.type === 'autoSlowMotion') {
+      this.autoSlowMotion = command.on;
+      // Sample the current frame again: while off, nothing armed the detector.
+      this.forgetExplosion();
+      if (this.hosted) this.sampleExplosion(this.hosted);
+      return;
+    }
+    if (command.type === 'recording') {
+      this.recording = command.on;
+      if (this.hosted) this.hosted.recorder.enabled = command.on;
+      return;
+    }
+    if (command.type === 'friction') {
+      this.friction = { global: command.global, overrides: command.overrides };
+      if (this.hosted) this.applyFriction(this.hosted);
+      return;
+    }
+    const h = this.hosted;
+    if (command.type === 'query') {
+      this.replies.push({ id: command.id, value: h ? this.holdingFriction(h) : undefined });
+      return;
+    }
+    if (!h) return;
+    // Aimed at a scene that has since been replaced: drop it (see `Command`).
+    if ('sceneId' in command && command.sceneId !== h.id) return;
+    const { controller, demo, session } = h;
+    switch (command.type) {
+      case 'play':
+        controller.play();
+        break;
+      case 'pause':
+        controller.pause();
+        break;
+      case 'step':
+        controller.stepOnce();
+        this.sampleExplosion(h);
+        break;
+      case 'save':
+        controller.saveState();
+        break;
+      case 'reset':
+        controller.reset();
+        break;
+      case 'clearSaved':
+        controller.clearSavedState();
+        break;
+      case 'timeScale':
+        controller.timeScale = command.value;
+        break;
+      case 'surface':
+        demo.setSurface(command.surface);
+        break;
+      case 'gravity':
+        demo.setGravitySI(command.gravitySI);
+        break;
+      case 'poke':
+        this.poke(h, command);
+        break;
+      case 'removePressPoint':
+        demo.pressPoints?.removeIndex(command.index);
+        break;
+      case 'settle':
+        if (h.settler?.startSettle() && !controller.playing) controller.play();
+        break;
+      case 'replay':
+        if (command.action === 'enter') session.enter();
+        else if (command.action === 'exit') session.exit();
+        else if ((command.action === 'play') !== session.state.playing) session.togglePlaying();
+        break;
+      case 'seek':
+        session.seek(command.time);
+        break;
+    }
+  }
+
+  /**
+   * Builds the scene and everything that runs on it, then swaps it in; the old scene keeps
+   * running if anything throws (as `main.ts` did before #106).
+   */
+  private load(id: number, { options }: Extract<Command, { type: 'load' }>): void {
+    let demo: DemoScene | undefined;
+    let controller: SimController | undefined;
+    let recorder: PoseRecorder | undefined;
+    let session: ReplaySession | undefined;
+    let settler: SceneSettler | undefined;
+    let unbindSettler: (() => void) | undefined;
+    const old = this.hosted;
+    let next: HostedScene;
+    try {
+      demo = new DemoScene(options);
+      const d = demo;
+      controller = new SimController(d.world, {
+        // A new scene keeps the user's playback choices (paused, slow motion).
+        paused: old ? !old.controller.playing : false,
+        loop: {
+          budgetSeconds: this.budgetSeconds,
+          now: this.options.now,
+          ...(old && { timeScale: old.controller.timeScale }),
+        },
+        countContacts: this.overlay,
+        trackStability: this.overlay,
+        elasticEnergySource: () => d.sticks.reduce((sum, s) => sum + s.stick.elasticEnergy(), 0),
+      });
+      const c = controller;
+      // A restored snapshot says where the press points are; their JS-side state follows it.
+      const press = d.pressPoints;
+      if (press) c.onReset(() => press.syncFromWorld());
+      // The woven bomb (#15) saves itself once armed, so Reset returns to the armed bomb.
+      d.weave?.bind(c);
+      // A builder scene's Settle (#12); a woven one (#14) is loaded by Settle.
+      if (d.preset === 'builder') {
+        const s = new SceneSettler(
+          d.world,
+          d.sticks.map((x) => x.stick),
+          { weave: d.builderWeave },
+        );
+        settler = s;
+        unbindSettler = s.bind(c);
+      }
+      const rec = (recorder = new PoseRecorder(d.world, {
+        sticks: d.sticks.map((s) => s.stick),
+        pressPoints: d.pressPoints,
+        enabled: this.recording,
+      }));
+      // A reset starts the recording over (it no longer leads to the live state).
+      c.onReset(() => rec.clear());
+      const sess = (session = new ReplaySession({
+        recorder: rec,
+        playback: c,
+        liveKey: () => `${d.world.frameCount}:${d.pressPoints?.version ?? 0}`,
+      }));
+      const sources = d.sticks.map((s, i) => sess.stickSource(s.stick, i));
+      const pressState = (press?.list() ?? []).map((_, i) =>
+        sess.pressPointState(() => press!.list()[i]!, i),
+      );
+      let floats = 0;
+      const offsets = d.sticks.map((s) => {
+        const o = floats;
+        floats += s.stick.segmentCount * SEGMENT_POSE_STRIDE;
+        return o;
+      });
+      next = {
+        id,
+        demo: d,
+        controller: c,
+        recorder: rec,
+        session: sess,
+        sources,
+        pressState,
+        settler,
+        unbindSettler,
+        offsets,
+        floats,
+        segments: floats / SEGMENT_POSE_STRIDE,
+      };
+      this.applyFriction(next);
+    } catch (error) {
+      session?.dispose();
+      unbindSettler?.();
+      recorder?.dispose();
+      controller?.dispose();
+      demo?.dispose();
+      this.emit(undefined, {
+        type: 'loadFailed',
+        id,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+    if (old) disposeScene(old);
+    this.hosted = next;
+    this.fullStats = undefined;
+    this.bindEvents(next);
+    this.forgetExplosion();
+    this.sampleExplosion(next);
+    this.pendingInfo = sceneInfo(next);
+  }
+
+  /** Forwards what the main thread reacts to, after the scene's own listeners. */
+  private bindEvents(h: HostedScene): void {
+    const { controller, demo, session } = h;
+    controller.onReset((target) => {
+      // The weave loader (bound before this) has re-applied its phase: loading means own μ.
+      this.applyFriction(h);
+      this.fullStats = undefined;
+      // The restored state is quiet again: sample it now, so a poke right after the reset (in the
+      // same batch, before any tick) finds the detector armed (#108).
+      this.forgetExplosion();
+      this.sampleExplosion(h);
+      this.emit(h.id, { type: 'reset', target });
+    });
+    demo.weave?.onFinish((outcome) => {
+      this.applyFriction(h);
+      this.emit(h.id, { type: 'weaveFinished', outcome });
+    });
+    session.onChange((state, reason) => {
+      this.emit(
+        h.id,
+        reason === undefined ? { type: 'replay', state } : { type: 'replay', state, reason },
+      );
+    });
+  }
+
+  /**
+   * The user's friction settings on `h`'s sticks: a woven bomb still loading tensions at its own
+   * μ; the settings apply once loading has ended (armed, or given up as unsettled, #84).
+   */
+  private applyFriction(h: HostedScene): void {
+    const hold = h.demo.weave?.phase === 'loading';
+    const { global, overrides } = this.friction;
+    h.demo.friction.copyFrom({
+      global: hold ? undefined : global,
+      overrideEntries: () => (hold ? [] : overrides.map(([n, v]) => [n, v] as [string, number])),
+    });
+  }
+
+  private poke(h: HostedScene, c: Extract<Command, { type: 'poke' }>): void {
+    const entry = h.demo.sticks[c.stick];
+    if (!entry || entry.stick.isRemoved || entry.stick.held) return;
+    const impulse = scaleVec3(
+      normalizeVec3(c.direction, { x: 0, y: -1, z: 0 }),
+      impulseToSim(c.milliNewtonSeconds / 1000),
+    );
+    // The state before the push, if no tick has sampled it yet (#108): otherwise a poke right
+    // after a reset would leave the detector unarmed, and the bomb would go off unnoticed.
+    this.sampleExplosion(h);
+    const result = pokeStick(entry.stick, c.point, impulse);
+    this.emit(h.id, { type: 'poked', stick: entry.name, segment: result.segmentIndex });
+  }
+
+  /** The predicted holding threshold (#15): read from the contact cache now. */
+  private holdingFriction(h: HostedScene): number | undefined {
+    if (h.demo.sticks.length === 0) return undefined;
+    return summarizeFriction(readContacts(h.demo.world)).holdingFriction;
+  }
+
+  private stats(h: HostedScene): SnapshotStats {
+    const { controller, demo } = h;
+    const now = this.options.now();
+    const frame = demo.world.frameCount;
+    const cached = this.fullStats;
+    // Contacts and stability: re-read on a new frame at most every STABILITY_REFRESH_SECONDS.
+    // Without the overlay both are undefined and the whole read is cheap.
+    const due = !this.overlay || now - (cached?.at ?? -Infinity) >= STABILITY_REFRESH_SECONDS;
+    if (!cached || (cached.frame !== frame && due)) {
+      const s = controller.stats();
+      const stats: SnapshotStats = {
+        bodyCount: s.bodyCount,
+        contactCount: s.contactCount,
+        kineticEnergy: s.kineticEnergy,
+        elasticEnergy: s.elasticEnergy,
+        stability: s.stability,
+      };
+      this.fullStats = { at: now, frame, stats };
+      return stats;
+    }
+    if (cached.frame === frame) return cached.stats;
+    // In between: everything but the contact count and stability is cheap; read it fresh.
+    return {
+      bodyCount: demo.world.bodyCount,
+      contactCount: cached.stats.contactCount,
+      kineticEnergy: totalKineticEnergy(demo.world.allBodies().filter(isInWorld)),
+      elasticEnergy: controller.elasticEnergySource?.(),
+      stability: cached.stats.stability,
+    };
+  }
+
+  private snapshot(h: HostedScene): Snapshot {
+    const { controller, demo, session } = h;
+    const world = demo.world;
+    const replaying = session.active;
+    const poses = new Float64Array(h.floats);
+    h.sources.forEach((source, i) => {
+      const o = h.offsets[i]!;
+      source.readSegmentPoses(poses.subarray(o, o + source.segmentCount * SEGMENT_POSE_STRIDE));
+    });
+    let livePoses: Float64Array | undefined;
+    if (replaying) {
+      livePoses = new Float64Array(h.floats);
+      demo.sticks.forEach((s, i) => {
+        const o = h.offsets[i]!;
+        s.stick.readSegmentPoses(
+          livePoses!.subarray(o, o + s.stick.segmentCount * SEGMENT_POSE_STRIDE),
+        );
+      });
+    }
+    const velocities = new Float64Array(h.segments * VELOCITY_STRIDE);
+    demo.bodies.forEach((b, i) => {
+      const v = b.body.linearVelocity();
+      const w = b.body.angularVelocity();
+      const o = i * VELOCITY_STRIDE;
+      velocities[o] = v.x;
+      velocities[o + 1] = v.y;
+      velocities[o + 2] = v.z;
+      velocities[o + 3] = w.x;
+      velocities[o + 4] = w.y;
+      velocities[o + 5] = w.z;
+    });
+    const stickValues = new Float64Array(demo.sticks.length * STICK_VALUE_STRIDE);
+    demo.sticks.forEach(({ stick }, i) => {
+      const o = i * STICK_VALUE_STRIDE;
+      const removed = stick.isRemoved;
+      stickValues[o + STICK_ELASTIC_ENERGY] = removed ? 0 : stick.elasticEnergy();
+      stickValues[o + STICK_MAX_STRESS_RATIO] = removed
+        ? 0
+        : Math.max(0, ...stick.jointStressRatios());
+      stickValues[o + STICK_UNSTABLE] =
+        !removed && stick.segments.some((b) => controller.isUnstable(b)) ? 1 : 0;
+      stickValues[o + STICK_HELD] = stick.held ? 1 : 0;
+      stickValues[o + STICK_REMOVED] = removed ? 1 : 0;
+    });
+    const press = demo.pressPoints;
+    const saved = controller.savedTime;
+    const replayState = session.state;
+    return {
+      sceneId: h.id,
+      frameCount: world.frameCount,
+      time: world.time,
+      playing: controller.playing,
+      timeScale: controller.timeScale,
+      simSpeed: controller.simSpeed,
+      isBehind: controller.playing && controller.loop.isBehind,
+      keepingUp: !controller.playing || this.pace.keepingUp,
+      alpha: controller.interpolationAlpha,
+      poseVersion: controller.poseVersion,
+      posesMoving: controller.posesMoving,
+      savedTime: saved,
+      savedFrame: saved === undefined ? undefined : Math.round(saved / world.frameDt),
+      stats: this.stats(h),
+      gravitySI: demo.gravitySI,
+      surface: demo.surface,
+      groundFriction: demo.ground.friction,
+      poses,
+      livePoses,
+      velocities,
+      stickValues,
+      pressPoints: press && {
+        list: press.list(),
+        drawn: replaying
+          ? h.pressState.map((read, i) => drawnPressPoint(read(), press.list()[i]!))
+          : [],
+        version: press.version,
+        touchingMask: press.touchingMask,
+        rampComplete: press.rampComplete,
+      },
+      weavePhase: demo.weave?.phase,
+      explosions: this.detector.explosions,
+      build: h.settler && { phase: h.settler.phase, elapsed: h.settler.elapsed },
+      replay: {
+        ...replayState,
+        canReplay: session.canReplay,
+        samples: h.recorder.sampleCount,
+        bytes: h.recorder.byteLength,
+        renderKey: session.renderKey,
+      },
+    };
+  }
+
+  private fail(error: unknown): void {
+    if (this.failed) return;
+    this.failed = true;
+    this.emit(this.hosted?.id, {
+      type: 'error',
+      message: error instanceof Error ? (error.stack ?? error.message) : String(error),
+    });
+  }
+
+  /**
+   * Feeds the explosion detector the current frame once (#15): the kinetic energy of the bodies
+   * still in the world (one that fell off, #83, keeps speeding up) and the sticks' stored energy.
+   * On an explosion, switches to slow motion and says so.
+   */
+  private sampleExplosion(h: HostedScene): void {
+    const { controller, demo } = h;
+    const frame = demo.world.frameCount;
+    if (!this.autoSlowMotion || frame === this.explosionFrame || demo.sticks.length === 0) return;
+    this.explosionFrame = frame;
+    const ke = totalKineticEnergy(demo.world.allBodies().filter(isInWorld));
+    const elastic = controller.elasticEnergySource?.() ?? 0;
+    if (this.detector.update(ke, elastic) && controller.timeScale > EXPLOSION_TIME_SCALE) {
+      const scaleBefore = controller.timeScale;
+      controller.timeScale = EXPLOSION_TIME_SCALE;
+      this.emit(h.id, { type: 'explosion', scaleBefore });
+    }
+  }
+
+  /** The detector waits for the next quiet sample to arm again. */
+  private forgetExplosion(): void {
+    this.detector.reset();
+    this.explosionFrame = Number.NaN;
+  }
+
+  /** Adds a tick to the pace window, and judges it once it is long enough. */
+  private measurePace(h: HostedScene, realDt: number, timeBefore: number): void {
+    const p = this.pace;
+    p.wall += realDt;
+    p.sim += h.demo.world.time - timeBefore;
+    if (p.wall < PACE_WINDOW_SECONDS) return;
+    p.keepingUp = p.sim >= 0.5 * h.controller.timeScale * p.wall;
+    p.wall = 0;
+    p.sim = 0;
+  }
+
+  /** Starts judging the pace afresh (keeping up until a window says otherwise). */
+  private resetPace(): void {
+    this.pace = { wall: 0, sim: 0, keepingUp: true };
+  }
+
+  private emit(sceneId: number | undefined, event: HostEvent): void {
+    this.events.push({ ...event, sceneId });
+  }
+}
+
+/** A replayed press point state, with the live one's static fields. */
+function drawnPressPoint(
+  replayed: RecordedPressPointState,
+  live: PressPointState,
+): PressPointState {
+  return {
+    ...live,
+    position: { ...replayed.position },
+    rotation: { ...replayed.rotation },
+    direction: { ...replayed.direction },
+    forceN: replayed.forceN,
+    touching: replayed.touching,
+    removed: replayed.removed,
+  };
+}
+
+function sceneInfo(h: HostedScene): SceneInfo {
+  const d = h.demo;
+  return {
+    id: h.id,
+    preset: d.preset,
+    stickDefinition: d.stickDefinition,
+    segmentCount:
+      d.sticks[0]?.stick.params.segmentCount ?? mapStickToSim(d.stickDefinition).segmentCount,
+    frameDt: d.world.frameDt,
+    sticks: d.sticks.map((s) => ({
+      name: s.name,
+      params: s.stick.params,
+      spawnPosition: s.spawnPosition,
+    })),
+    bodies: d.bodies.map((b) => ({
+      name: b.name,
+      spawnPosition: b.spawnPosition,
+      halfExtents: b.halfExtents,
+    })),
+    pressPoints: d.pressPoints
+      ?.list()
+      .map(({ name, index, side, x, depth }) => ({ name, index, side, x, depth })),
+    pressPointShape: { radius: PRESS_POINT_RADIUS, halfLength: PRESS_POINT_HALF_LENGTH },
+    hasWeaveLoader: d.weave !== undefined,
+    builderWeave: d.builderWeave !== undefined,
+    replaySeconds: h.recorder.plan.seconds,
+  };
+}
+
+function disposeScene(h: HostedScene): void {
+  h.session.dispose();
+  h.unbindSettler?.();
+  h.recorder.dispose();
+  h.controller.dispose();
+  h.demo.dispose();
+}

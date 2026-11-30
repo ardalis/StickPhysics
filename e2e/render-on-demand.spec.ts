@@ -99,8 +99,8 @@ test('slow motion draws every display frame, between physics frames (#30)', asyn
         const hook = window.__stickPhysics!;
         (button as HTMLButtonElement).click();
         const lowest = () => Math.min(...hook.sim!.bodies.map((b) => b.position.y));
-        const drawn0 = hook.render!.frames;
-        const sim0 = hook.sim!.frameCount;
+        let drawn0 = 0;
+        let sim0 = 0;
         let display = 0;
         const done = () =>
           resolve({
@@ -115,7 +115,18 @@ test('slow motion draws every display frame, between physics frames (#30)', asyn
           if (++display < 30) requestAnimationFrame(tick);
           else done();
         };
-        requestAnimationFrame(tick);
+        // The physics worker restores the stick one message after the click (#106): count from
+        // the first display frame that shows the restored state.
+        const start = () => {
+          if (!hook.sim!.synced) {
+            requestAnimationFrame(start);
+            return;
+          }
+          drawn0 = hook.render!.frames;
+          sim0 = hook.sim!.frameCount;
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(start);
       }),
     AIRBORNE_CM,
   );

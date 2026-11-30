@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { waitForSim } from './support/sim';
+import { waitForSim, waitForSynced } from './support/sim';
 
 // Press points and the three-point-bend release (#10, story #2). Assertions read simulation
 // state through `window.__stickPhysics` (sim units: cm, s), never canvas pixels.
@@ -154,6 +154,8 @@ test('Save state then Reset simulation replays the release from the held bend', 
   test.setTimeout(2 * SETTLE_TIMEOUT_MS + 30_000);
   await loadThreePointBend(page);
   await page.getByRole('button', { name: 'Save state' }).click();
+  // The worker saves at its own time (#106): read the saved time once it has answered.
+  await waitForSynced(page);
   const saved = await page.evaluate(() => window.__stickPhysics!.sim!.savedTime);
   expect(saved).toBeDefined();
   const held = await sim(page);
@@ -228,13 +230,12 @@ test('the layout editor places press points: the stick holds the new layout, sha
   await page.goto(link);
   await waitForSim(page);
   await expect.poll(async () => (await sim(page)).preset).toBe('three-point-bend');
+  // The link only changes the hash, so the old bend is still running; the shared one replaces it
+  // when the physics worker has built it (#106): poll for it.
+  await expect
+    .poll(async () => (await layout()).map((p) => p.name))
+    .toEqual(['Left support', 'Right support', 'Centre press', 'Point 4']);
   const shared = await layout();
-  expect(shared.map((p) => p.name)).toEqual([
-    'Left support',
-    'Right support',
-    'Centre press',
-    'Point 4',
-  ]);
   expect(shared[2]!.x).toBe(1.5);
   await heldBy(4);
 

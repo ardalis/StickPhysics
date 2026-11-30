@@ -11,6 +11,7 @@ import {
   type SceneDescription,
 } from './scene-description';
 import {
+  crossingChanges,
   findCrossing,
   flipCrossing,
   sceneCrossingPairs,
@@ -160,3 +161,100 @@ describe('weaveScene and unweaveScene', () => {
     expect(weaveScene(apart)).toBe(apart);
   });
 });
+
+describe('a run of edits (the builder’s field typing)', () => {
+  it('keeps the orders from before the run, through a step that parts the sticks', () => {
+    const flipped = flipCrossing(BASKET, 'stick-1', 'stick-4');
+    // Typing a column's x from −3.8 to 80 and back: part-way, it crosses nothing.
+    const away = syncCrossings(
+      updateStick(flipped, 'stick-4', { pose: { x: 80 } }),
+      flipped.crossings,
+    );
+    expect(away.crossings).toHaveLength(6);
+    const back = syncCrossings(
+      updateStick(away, 'stick-4', { pose: { x: flipped.sticks[3]!.pose.x } }),
+      flipped.crossings,
+    );
+    expect(back.crossings).toEqual(flipped.crossings);
+    // Synced step by step instead, the flip would be lost to the default order.
+    const stepwise = syncCrossings(
+      updateStick(away, 'stick-4', { pose: { x: flipped.sticks[3]!.pose.x } }),
+    );
+    expect(overOf(stepwise, 'stick-1', 'stick-4')).not.toBe(overOf(flipped, 'stick-1', 'stick-4'));
+  });
+
+  it('re-weaves a scene a step made plain, with its old orders', () => {
+    const pair = syncCrossings(weaveScene(twoSticks()));
+    const flipped = flipCrossing(pair, 'stick-1', 'stick-2');
+    const apart = syncCrossings(
+      updateStick(flipped, 'stick-2', { pose: { x: 30 } }),
+      flipped.crossings,
+    );
+    expect(isWoven(apart)).toBe(false);
+    const back = syncCrossings(
+      updateStick(apart, 'stick-2', { pose: { x: 0 } }),
+      flipped.crossings,
+    );
+    expect(back.crossings).toEqual(flipped.crossings);
+  });
+});
+
+describe('default orders', () => {
+  it('puts the earlier stick over when nothing nearby decides', () => {
+    expect(weaveScene(twoSticks()).crossings).toEqual([
+      { a: 'stick-1', b: 'stick-2', over: 'stick-1' },
+    ]);
+  });
+
+  it('alternates a new crossing against the nearest one along an existing stick', () => {
+    // Stick 1 along x; sticks 2 and 3 across it at x = −3 and x = +3; then stick 4 across it at
+    // x = 1, nearer stick 3's crossing.
+    let scene = twoSticks(-3);
+    scene = addStick(scene, STANDARD, restingPose(STANDARD, 3, 0, Math.PI / 2)).scene;
+    scene = weaveScene(scene);
+    // Over at x = −3 (the tie-break), so under at x = 3.
+    expect(overOf(scene, 'stick-1', 'stick-2')).toBe('stick-1');
+    expect(overOf(scene, 'stick-1', 'stick-3')).toBe('stick-3');
+    const added = syncCrossings(
+      addStick(scene, STANDARD, restingPose(STANDARD, 1, 0, Math.PI / 2)).scene,
+    );
+    // Stick 1 is under at x = 3, so over at x = 1; stick 4 has no other crossing.
+    expect(overOf(added, 'stick-1', 'stick-4')).toBe('stick-1');
+    expect(() => plan(added)).not.toThrow();
+  });
+
+  it('works for a diagonal (non-grid) layout', () => {
+    // Three sticks at 0°, 60° and 120° through nearby centres: a triangle of crossings.
+    let scene = addStick(
+      unweaveScene({ ...BASKET, sticks: [] }),
+      STANDARD,
+      restingPose(STANDARD),
+    ).scene;
+    scene = addStick(scene, STANDARD, restingPose(STANDARD, 0.5, 0.3, Math.PI / 3)).scene;
+    scene = addStick(scene, STANDARD, restingPose(STANDARD, -0.5, 0.3, (2 * Math.PI) / 3)).scene;
+    const woven = weaveScene(scene);
+    expect(woven.crossings).toHaveLength(3);
+    expect(() => plan(woven)).not.toThrow();
+    // Each stick goes over at one of its two crossings and under at the other, where it can.
+    const overs = ['stick-1', 'stick-2', 'stick-3'].map(
+      (id) => woven.crossings!.filter((c) => c.over === id).length,
+    );
+    expect(overs.reduce((a, b) => a + b, 0)).toBe(3);
+  });
+});
+
+describe('crossingChanges', () => {
+  it('counts the pairs added and dropped, ignoring order and which is over', () => {
+    const flipped = flipCrossing(BASKET, 'stick-1', 'stick-4');
+    expect(crossingChanges(BASKET, flipped)).toEqual({ added: 0, dropped: 0 });
+    const added = syncCrossings(addStick(BASKET, STANDARD).scene);
+    expect(crossingChanges(BASKET, added)).toEqual({ added: 3, dropped: 0 });
+    expect(crossingChanges(added, removeStick(added, 'stick-4'))).toEqual({ added: 0, dropped: 4 });
+  });
+});
+
+/** Two standard sticks crossing at right angles at the origin; stick 2 at x = `x2`. */
+function twoSticks(x2 = 0): SceneDescription {
+  const one = addStick(unweaveScene({ ...BASKET, sticks: [] }), STANDARD, restingPose(STANDARD));
+  return addStick(one.scene, STANDARD, restingPose(STANDARD, x2, 0, Math.PI / 2)).scene;
+}

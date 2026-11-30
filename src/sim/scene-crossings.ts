@@ -97,17 +97,39 @@ export const crossingKey = (a: string, b: string): string => (a < b ? `${a} ${b}
 
 /**
  * `scene`'s crossings in step with its geometry: every pair that crosses, listed once. A pair
- * already listed keeps its entry (and so its order); a listed pair that no longer crosses is
- * dropped; a new pair gets the default order (see {@link defaultOrders}). Returns `scene` itself
- * when nothing changes. A scene that is not woven (no crossings listed) is returned as is: plain
- * scenes stack sticks by height instead.
+ * in `listed` (default: the crossings `scene` lists) keeps that entry, and so its order; a listed
+ * pair that no longer crosses is dropped; a new pair gets the default order (see
+ * {@link defaultOrders}). Returns `scene` itself when nothing changes.
+ *
+ * With nothing listed, `scene` is returned as is: a plain scene stacks its sticks by height
+ * instead. Pass the crossings from before a run of edits as `listed` to keep their orders through
+ * it, even where a step part-way through parted (or plain-made) the sticks: the builder does,
+ * for typing in a field.
  */
-export function syncCrossings(scene: SceneDescription): SceneDescription {
-  if ((scene.crossings?.length ?? 0) === 0) return scene;
-  const next = crossingsFor(scene, scene.crossings!);
-  const same =
-    next.length === scene.crossings!.length && next.every((c, i) => c === scene.crossings![i]);
+export function syncCrossings(
+  scene: SceneDescription,
+  listed: readonly SceneCrossing[] = scene.crossings ?? [],
+): SceneDescription {
+  if (listed.length === 0) return scene;
+  const next = crossingsFor(scene, listed);
+  const current = scene.crossings ?? [];
+  const same = next.length === current.length && next.every((c, i) => c === current[i]);
   return same ? scene : withCrossings(scene, next);
+}
+
+/** Crossings (pairs, by {@link crossingKey}) listed in `after` and not `before`, and the reverse. */
+export function crossingChanges(
+  before: SceneDescription,
+  after: SceneDescription,
+): { readonly added: number; readonly dropped: number } {
+  const keys = (scene: SceneDescription) =>
+    new Set((scene.crossings ?? []).map((c) => crossingKey(c.a, c.b)));
+  const was = keys(before);
+  const now = keys(after);
+  return {
+    added: [...now].filter((k) => !was.has(k)).length,
+    dropped: [...was].filter((k) => !now.has(k)).length,
+  };
 }
 
 /**

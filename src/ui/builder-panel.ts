@@ -159,12 +159,7 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
     input.min = String(spec.min);
     input.max = String(spec.max);
     input.setAttribute('aria-label', `${spec.label} (${spec.unit === '°' ? 'degrees' : 'mm'})`);
-    input.setAttribute(
-      'aria-describedby',
-      WEAVE_SET_FIELDS.has(spec.key)
-        ? 'builder-field-error builder-woven-hint'
-        : 'builder-field-error',
-    );
+    input.setAttribute('aria-describedby', 'builder-field-error');
     const unit = document.createElement('span');
     unit.className = 'unit';
     unit.textContent = spec.unit;
@@ -515,7 +510,10 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
       );
       label.setAttribute('data-stick', s.stick.id);
       label.textContent = stickLabel(s.stick.id).replace('Stick ', '');
-      labels.push(label);
+      // Woven: over the crossings drawn after the sticks. Plain: with its stick, so a higher
+      // stick covers a lower one's label.
+      if (v.woven) labels.push(label);
+      else group.append(label);
     }
     const byId = new Map(segments.map((s) => [s.stick.id, s]));
     const direction = (s: { x1: number; z1: number; x2: number; z2: number }): Point => {
@@ -581,6 +579,11 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
         bendFieldset.disabled = v.woven;
         for (const [key, input] of inputs) {
           input.readOnly = v.woven && WEAVE_SET_FIELDS.has(key);
+          // The hint is hidden in a plain scene, but a hidden description is still read out.
+          input.setAttribute(
+            'aria-describedby',
+            input.readOnly ? 'builder-field-error builder-woven-hint' : 'builder-field-error',
+          );
           // Never overwrite what the user is typing.
           if (document.activeElement === input) continue;
           input.value = formatDisplay(displayValue(stick, key));

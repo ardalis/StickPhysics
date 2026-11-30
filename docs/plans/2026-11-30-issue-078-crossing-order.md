@@ -79,9 +79,9 @@ dropped "Edit in builder"). No schema change is needed: version 3 already stores
 
 ## Phase 5: Independent review
 
-- [ ] Fresh-context review agent on the full diff: correctness, missed requirements, tests,
+- [x] Fresh-context review agent on the full diff: correctness, missed requirements, tests,
       security, performance, accessibility
-- [ ] Address significant findings (or record why not, below)
+- [x] Address significant findings (or record why not, below)
 
 ## Phase 6: Verification
 
@@ -110,4 +110,36 @@ tensioned and hold.
 
 ## Review findings
 
-(Filled in after the review.)
+A fresh-context agent reviewed the full diff. It confirmed `weave.ts`'s numerics are
+bit-identical (the shared `planCrossing` is the old `intersect` operation for operation) and found
+no security problem (loaded ids are renumbered to `stick-N`, so no id reaches a selector or
+`split` unescaped).
+
+Addressed:
+
+1. **Significant — typing in a field lost flips or silently un-wove the scene.** Each keystroke
+   synced against the previous keystroke's scene. Now a run of field edits syncs against the
+   description from before the run (`syncCrossings(scene, listed)`), so a value typed on the way
+   (turning through parallel, moving past an end) keeps the run's orders and re-weaves; a change
+   of woven state is announced even for field edits. Tests: "a run of edits".
+2. **Significant — O(pairs × crossings) per render.** `crossingViews` now looks crossings up in a
+   `Map` by `crossingKey`.
+3. Un-weaving keeps poses, so crossing sticks can start inside each other: the status now says to
+   raise them.
+4. Deleting the last crossing's stick now says the scene is no longer woven (news compares woven
+   state, not object identity).
+5. Crossing news counts added and dropped pairs (`crossingChanges`), not the net change.
+6. The woven hint is in Lift/Tilt's `aria-describedby` only while they are read-only.
+7. "Did not settle" is exercised: a test caps a weave inside its loading ramp and gets that
+   outcome. The app's woven Settle still has no time limit (#84; #67 works on settling) — said in
+   the PR, not changed here, to keep the crossing model separate from settling.
+8. More model tests: tie-break, a crossing between two on one stick, a diagonal layout,
+   `crossingChanges`. The builder's DOM wiring is covered by the e2e flow.
+9. A failed action re-renders, so a toggled checkbox shows the real state again.
+
+Not changed:
+
+- Read-only Lift shows the pose's height, which the weave ignores (the hint says so). Showing the
+  planned height needs the weave's plan in the UI layer; not worth it here.
+- New crossings are appended after the kept ones in `crossings`; order there has no meaning.
+- Plain scenes keep their labels with their sticks (restored after the review noted the change).

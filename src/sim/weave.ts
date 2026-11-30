@@ -23,14 +23,7 @@
  * Headless; sim units (cm, kg, s). #14's presets build on {@link BASKET_WEAVE}.
  */
 import { withTemps } from './jolt-memory';
-import {
-  addVec3,
-  multiplyQuat,
-  quatFromAxisAngle,
-  rotateVec3,
-  vec3,
-  type Quat,
-} from './math';
+import { addVec3, multiplyQuat, quatFromAxisAngle, rotateVec3, vec3, type Quat } from './math';
 import { crossesWithin, planCrossing } from './scene-crossings';
 import type { SceneDescription } from './scene-description';
 import {

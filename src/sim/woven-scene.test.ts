@@ -278,6 +278,13 @@ describe('edited crossings (#78) settle or say they did not', () => {
   /** Longest these get to come to rest, s (measured 1.1–1.3 s). */
   const CAP = 8;
 
+  it('reports a weave still settling at the cap as "did not settle", without running on', () => {
+    // 0.25 s: still inside the 0.5 s loading ramp, so certainly not at rest.
+    const scene = build(flipCrossing(BASKET, 'stick-2', 'stick-5'));
+    expect(settleWithin(scene, 0.25)).toEqual({ outcome: 'did not settle', seconds: 0.25 });
+    expect(scene.world.time).toBeCloseTo(0.25, 6);
+  });
+
   it(
     'a basket weave with its centre crossing flipped settles and holds, or is reported',
     SLOW_TEST,

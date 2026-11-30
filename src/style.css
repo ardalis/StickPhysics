@@ -527,10 +527,6 @@ body,
   list-style: none;
 }
 
-.builder-crossing-list[hidden] {
-  display: none;
-}
-
 .builder-crossing-list li {
   display: flex;
   justify-content: space-between;

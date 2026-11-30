@@ -88,7 +88,7 @@ test('a poke at a joint sets the woven bomb off, in slow motion', async ({ page 
   expect((await state(page)).kinetic).toBeGreaterThan(0);
 
   // Play: every stick lets go and moves, and the explosion switches to slow motion.
-  await page.getByRole('button', { name: 'Play' }).click();
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect
     .poll(
       async () => {
@@ -157,7 +157,7 @@ test('the friction slider changes every stick live and reports the holding thres
   // Well below the threshold (0.3× headless lets go fully), playing: the bomb explodes.
   const before = await state(page);
   await slider.fill('0.04');
-  await page.getByRole('button', { name: 'Play' }).click();
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect
     .poll(async () => (await state(page)).elastic, { timeout: RELEASE_TIMEOUT_MS })
     .toBeLessThan(RELEASED_SHARE * before.elastic);

@@ -32,7 +32,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto('./');
   await waitForSim(page);
   await page.getByRole('button', { name: 'Pause' }).click();
-  await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
 });
 
 test.afterEach(() => {

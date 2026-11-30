@@ -1,6 +1,7 @@
 import { FpsMeter } from './app/fps-meter';
 import { hasSharedScene } from './app/share-link';
 import { nowSeconds, startFrameDriver } from './app/frame-driver';
+import { ReplaySession, type ReplayStickSource } from './app/replay';
 import { loadPhysics, type SimModule } from './physics-loader';
 import {
   OVERLAP_STICK_COLOR,
@@ -19,6 +20,7 @@ import type {
   SimController,
   StickDefinition,
 } from './sim';
+import { PoseRecorder } from './sim/pose-recorder';
 import { installTestHook, type SimTestHook } from './test-hook';
 import { createBuilder } from './ui/builder';
 import { GROUND_COLORS, bindControls } from './ui/controls';
@@ -26,6 +28,7 @@ import { createDebugOverlay } from './ui/debug-overlay';
 import { bindSceneControls } from './ui/scene-controls';
 import { bindSceneFilePanel } from './ui/scene-file-panel';
 import { bindPressLayoutEditor } from './ui/press-layout-editor';
+import { bindReplayControls } from './ui/replay-controls';
 import { bindSimControls } from './ui/sim-controls';
 import { bindStickPanel } from './ui/stick-panel';
 import { bindTriggerPanel } from './ui/trigger-panel';
@@ -65,6 +68,7 @@ try {
 let physics: SimModule | undefined;
 let scene: DemoScene | undefined;
 let sim: SimController | undefined;
+let replay: ReplaySession | undefined;
 
 const controls = bindControls({
   onSurfaceChange(surface) {
@@ -103,13 +107,23 @@ const triggers = bindTriggerPanel({
   onPokeToolChange: (on) =>
     view?.setPokeHandler(
       on
-        ? (hit) => void triggers.poke(hit.source as SegmentedStick, hit.point, hit.direction)
+        ? (hit) => {
+            // A replay draws recorded poses: nothing to poke there (#29).
+            if (replay?.active) return;
+            const stick = (hit.source as ReplayStickSource<SegmentedStick>).live;
+            void triggers.poke(stick, hit.point, hit.direction);
+          }
         : undefined,
     ),
   playbackChanged: () => simControls.refresh(),
   onError: (error) => failPhysics('the simulation stopped after an error', error),
 });
 hook.triggers = triggers.hook;
+const replayControls = bindReplayControls({
+  playbackChanged: () => simControls.refresh(),
+  onError: (error) => failPhysics('the simulation stopped after an error', error),
+});
+hook.replay = replayControls.hook;
 const sceneControls = bindSceneControls({
   onPresetChange: (preset) => void loadScene(preset, stickPanel.applied),
   onRemovePressPoint: (index) => removePressPoint(index),
@@ -165,6 +179,8 @@ startFrameDriver((dt) => {
   if (sim) {
     try {
       sim.advance(dt);
+      replay?.update(dt);
+      replayControls.update();
       builder.update();
       triggers.update(dt);
       overlay.update(dt, () => ({ stats: sim?.stats(), fps: fps.fps }));
@@ -181,11 +197,12 @@ startFrameDriver((dt) => {
   // frame (play, Step, Settle) or press point change redraws. Everything else visible asks for
   // its own redraw (see `SceneHandle`); a reset asks in `loadScene`. While playing, stick views
   // draw between frames by the loop's α (#30), which redraws every display frame; paused, α is
-  // undefined and an idle page stays idle.
+  // undefined and an idle page stays idle. A replay (#29) pauses the sim, so its views snap to
+  // the replayed poses, and redraws as its shown time moves.
   const frame = scene?.world.frameCount;
   const drew =
     view?.render(
-      scene ? `${frame}:${scene.pressPoints?.version ?? 0}` : '',
+      scene ? `${frame}:${scene.pressPoints?.version ?? 0}${replay?.renderKey ?? ''}` : '',
       frame,
       sim?.interpolationAlpha,
     ) ?? false;
@@ -214,6 +231,8 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
   if (!physics) return 'the physics engine has not loaded';
   let demo: DemoScene | undefined;
   let controller: SimController | undefined;
+  let recorder: PoseRecorder | undefined;
+  let session: ReplaySession | undefined;
   try {
     demo = new physics.DemoScene({
       preset,
@@ -245,7 +264,27 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
     // A restore can return to the frame number already drawn, with different poses; and the
     // views must jump to the restored poses, not glide there from the old ones (#30).
     controller.onReset(() => view?.snapPoses());
+    // The last seconds, for replay (#29). A reset starts the recording over (it no longer leads
+    // to the live state), and entering or leaving a replay jumps the views, too.
+    const rec = (recorder = new PoseRecorder(d.world, {
+      sticks: d.sticks.map((s) => s.stick),
+      pressPoints: d.pressPoints,
+      enabled: replayControls.recording,
+    }));
+    controller.onReset(() => rec.clear());
+    session = new ReplaySession({
+      recorder,
+      playback: controller,
+      liveKey: () => `${d.world.frameCount}:${d.pressPoints?.version ?? 0}`,
+    });
+    let wasActive = false;
+    session.onChange(({ active }) => {
+      if (active !== wasActive) view?.snapPoses();
+      wasActive = active;
+    });
   } catch (error) {
+    session?.dispose();
+    recorder?.dispose();
     controller?.dispose();
     demo?.dispose();
     if (!sim) {
@@ -257,14 +296,18 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
     return error instanceof Error ? error.message : String(error);
   }
 
+  replay?.dispose();
+  replay?.recorder.dispose();
   sim?.dispose();
   scene?.dispose();
   view?.clearViews();
   scene = demo;
   sim = controller;
+  replay = session;
   hook.sim = simHook(demo, controller);
   simControls.attach(controller);
   triggers.attach(demo, controller);
+  replayControls.attach(session);
   sceneControls.enable();
   stickPanel.enable();
   sceneFile.enable();
@@ -272,15 +315,18 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
   pressLayout.sceneBuilt(demo.stickDefinition);
   const isBuilder = preset === 'builder';
   const stickViews = new Map<string, StickViewHandle>();
+  const r = session!;
   try {
-    for (const s of demo.sticks) {
+    demo.sticks.forEach((s, i) => {
       const pick = isBuilder ? () => builder.select(s.name) : undefined;
-      // Glows while it moves and the scene has not settled, with the overlay shown (#13).
-      const highlight = () => s.stick.segments.some((b) => controller.isUnstable(b));
-      const v = view?.addStickView(s.stick, s.stick.params, STICK_COLOR, pick, { highlight });
+      // Glows while it moves and the scene has not settled, with the overlay shown (#13); not
+      // in a replay, which shows recorded poses (#29).
+      const highlight = () => !r.active && s.stick.segments.some((b) => controller.isUnstable(b));
+      const source = r.stickSource(s.stick, i);
+      const v = view?.addStickView(source, s.stick.params, STICK_COLOR, pick, { highlight });
       if (v) stickViews.set(s.name, v);
-    }
-    addPressPointViews(demo);
+    });
+    addPressPointViews(demo, r);
   } catch (error) {
     // A rendering failure: the new simulation runs, but drop any half-built views.
     console.error('StickPhysics: the scene could not be drawn', error);
@@ -329,7 +375,7 @@ async function loadSharedScene(): Promise<void> {
   await sceneFile.loadHash(hash);
 }
 
-function addPressPointViews(demo: DemoScene): void {
+function addPressPointViews(demo: DemoScene, session: ReplaySession): void {
   const press = demo.pressPoints;
   if (!press || !view || !physics) return;
   const shape = { radius: physics.PRESS_POINT_RADIUS, halfLength: physics.PRESS_POINT_HALF_LENGTH };
@@ -342,9 +388,12 @@ function addPressPointViews(demo: DemoScene): void {
   };
   for (const p of press.list()) {
     view.addPressPointView(
-      () => states()[p.index - 1]!,
+      session.pressPointState(() => states()[p.index - 1]!, p.index - 1),
       shape,
-      () => removePressPoint(p.index),
+      // A replay shows recorded press points: clicking one must not release the live one.
+      () => {
+        if (!session.active) removePressPoint(p.index);
+      },
     );
   }
 }
@@ -363,6 +412,7 @@ function failPhysics(what: string, error: unknown): void {
   console.error(`StickPhysics: ${what}`, error);
   sim = undefined;
   simControls.disable();
+  replayControls.disable();
   sceneControls.disable();
   stickPanel.disable();
   builder.disable();

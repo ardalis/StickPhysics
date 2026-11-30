@@ -195,7 +195,12 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
 
   pokeToggle.addEventListener('change', () => options.onPokeToolChange(pokeToggle.checked));
   pokeInput.addEventListener('input', showPoke);
-  slowToggle.addEventListener('change', () => detector.reset());
+  slowToggle.addEventListener('change', () => {
+    detector.reset();
+    // Sample the current frame again (see `sample`): while the toggle was off it was sampled
+    // without the detector, which would otherwise wait for the next frame to arm.
+    sampledFrame = -1;
+  });
   // The keyboard route to a poke: the selected stick, at its middle segment, straight down.
   pokeSelectedButton.addEventListener('click', () => {
     const entry = attached?.scene.sticks.find((s) => s.name === selected());
@@ -212,6 +217,46 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
     holdingFrame = -1;
     sampledFrame = -1;
     sinceHolding = HOLDING_REFRESH_SECONDS;
+  };
+
+  /**
+   * Samples the current simulated frame once: the explosion detector, and the holding friction
+   * readout while the scene is at rest. Runs every display frame (see `update`); an idle, paused
+   * page samples nothing new. A poke samples first too (#108), so the detector sees the state it
+   * pokes. Otherwise a poke made before the next display frame (right after a Reset, or at a low
+   * frame rate) would leave the detector unarmed, and the bomb would go off unnoticed.
+   */
+  const sample = () => {
+    const a = attached;
+    if (!a) return;
+    const { scene, controller } = a;
+    const frame = scene.world.frameCount;
+    if (frame === sampledFrame || scene.sticks.length === 0) return;
+    sampledFrame = frame;
+    // A stick that fell off the ground (#83) keeps speeding up: leave it out, or the scene
+    // would never count as quiet again.
+    const ke = totalKineticEnergy(scene.bodies.map((b) => b.body).filter(isInWorld));
+    if (slowToggle.checked) {
+      const elastic = scene.sticks.reduce((sum, s) => sum + s.stick.elasticEnergy(), 0);
+      if (detector.update(ke, elastic) && controller.timeScale > EXPLOSION_TIME_SCALE) {
+        scaleBeforeSlow = controller.timeScale;
+        controller.timeScale = EXPLOSION_TIME_SCALE;
+        options.playbackChanged();
+        status.textContent = `Explosion! Slow motion ${EXPLOSION_TIME_SCALE.toFixed(2)}× (Reset returns to normal speed).`;
+      }
+    }
+    // The threshold means something only while the structure is at rest.
+    const quiet = ke <= DEFAULT_EXPLOSION_OPTIONS.quietEnergy;
+    if (!quiet && predicted !== undefined) {
+      predicted = undefined;
+      showHolding();
+    }
+    if (quiet && sinceHolding >= HOLDING_REFRESH_SECONDS && frame !== holdingFrame && frame > 0) {
+      sinceHolding = 0;
+      holdingFrame = frame;
+      predicted = summarizeFriction(readContacts(scene.world)).holdingFriction;
+      showHolding();
+    }
   };
 
   const handle: TriggerPanelHandle = {
@@ -260,38 +305,9 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
       showHolding();
     },
     update(dt) {
-      const a = attached;
-      if (!a) return;
-      const { scene, controller } = a;
+      if (!attached) return;
       sinceHolding += dt;
-      const frame = scene.world.frameCount;
-      // Only a new simulated frame is worth sampling: an idle, paused page does nothing here.
-      if (frame === sampledFrame || scene.sticks.length === 0) return;
-      sampledFrame = frame;
-      // A stick that fell off the ground (#83) keeps speeding up: leave it out, or the scene
-      // would never count as quiet again.
-      const ke = totalKineticEnergy(scene.bodies.map((b) => b.body).filter(isInWorld));
-      if (slowToggle.checked) {
-        const elastic = scene.sticks.reduce((sum, s) => sum + s.stick.elasticEnergy(), 0);
-        if (detector.update(ke, elastic) && controller.timeScale > EXPLOSION_TIME_SCALE) {
-          scaleBeforeSlow = controller.timeScale;
-          controller.timeScale = EXPLOSION_TIME_SCALE;
-          options.playbackChanged();
-          status.textContent = `Explosion! Slow motion ${EXPLOSION_TIME_SCALE.toFixed(2)}× (Reset returns to normal speed).`;
-        }
-      }
-      // The threshold means something only while the structure is at rest.
-      const quiet = ke <= DEFAULT_EXPLOSION_OPTIONS.quietEnergy;
-      if (!quiet && predicted !== undefined) {
-        predicted = undefined;
-        showHolding();
-      }
-      if (quiet && sinceHolding >= HOLDING_REFRESH_SECONDS && frame !== holdingFrame && frame > 0) {
-        sinceHolding = 0;
-        holdingFrame = frame;
-        predicted = summarizeFriction(readContacts(scene.world)).holdingFriction;
-        showHolding();
-      }
+      sample();
     },
     poke(stick, point, direction) {
       const a = attached;
@@ -304,6 +320,8 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
       );
       let result: ReturnType<typeof pokeStick> | undefined;
       run(() => {
+        // The state before the push, if no display frame has sampled it yet (see `sample`).
+        sample();
         result = pokeStick(stick, point, impulse);
       });
       if (!result) return false;

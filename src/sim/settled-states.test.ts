@@ -3,7 +3,7 @@
 // fresh settle. Headless, deterministic stepping (see the `physics-testing` skill).
 import { describe, expect, it } from 'vitest';
 import { DemoScene } from './demo-scene';
-import { DEFAULT_REST_SPEED } from './equilibrium';
+import { DEFAULT_REST_SPEED, EquilibriumDetector } from './equilibrium';
 import { pokeStick } from './poke';
 import {
   SettledStateCache,
@@ -184,20 +184,38 @@ describe('PhysicsWorld.serializeState', () => {
   });
 });
 
-/**
- * How far a shipped state's arming frame may be from a fresh settle's, frames. The detector arms
- * on the first frame after 0.5 s below the rest speed; float-level differences between platforms
- * leave that frame where it is or move it by one, while a physics change moves it by many.
- */
-const ARM_FRAME_TOLERANCE = 2;
-/**
- * How far any segment of a shipped state may be from a fresh settle's, cm (0.01 mm): a hundredth
- * of a stick's thickness and 10× below the render's pose tolerance (`DEFAULT_POSE_TOLERANCE`, so
- * not visible), yet far above float-level differences between platforms at rest.
- */
-const POSITION_TOLERANCE = 0.001;
-/** Relative difference allowed in the stored elastic energy (1%). */
-const ENERGY_TOLERANCE = 0.01;
+// The guard on the shipped states (#131). Measured in Node (Windows, 2026-11-30) by settling each
+// bomb afresh with gravity perturbed by ±1e-7 to ±3e-6 (relative, 10 runs: float-level noise, the
+// kind that differs between platforms), and with small deliberate physics changes:
+//
+//                                    natural spread      E ±1%        density +1%   μ +1%
+//   jumbo    furthest segment        ≤ 0.033 mm          0.027 mm     0.020 mm      0.008 mm
+//            stored energy           ≤ 0.009 %           0.94 %       0.034 %       0.006 %
+//            arming frame            ± 0                 0            0             0
+//   standard furthest segment        ≤ 1.24 mm           1.25 mm      1.24 mm       1.24 mm
+//            stored energy           ≤ 0.15 %            0.95 %       0.014 %       0.12 %
+//            arming frame            up to −349          −218         +391          −296
+//
+// Position and arming time overlap: a weave rests anywhere inside its friction cones (the standard
+// bomb has two rest poses 1.2 mm apart) and they cannot tell a small physics change from noise.
+// Two checks do (ζ changes nothing: the bomb settles at the settling damping, so a shipped state
+// stays valid when it changes):
+//
+// - Stored energy against a fresh settle, within ENERGY_TOLERANCE.
+// - The shipped state, restored into today's code, stays at rest: the fastest segment's peak speed
+//   over HOLD_FRAMES stays below the rest speed (DEFAULT_REST_SPEED, 0.05 cm/s). Measured peak:
+//   as shipped 0.0006 (jumbo) and 0.011 (standard) cm/s; built with E ±1%, 0.055–0.075 (jumbo)
+//   and 0.56–5.9 (standard); E +5%, 0.18 and 6.7; density +1%, 0.028 and 0.0096; friction −10%,
+//   unchanged (the bomb still holds there, and the state stays valid).
+//
+// Positions are compared only coarsely, within LAYOUT_TOLERANCE, to catch a changed layout.
+
+/** Relative difference allowed in the stored energy: 3× the natural spread, under E ±1%'s 0.95%. */
+const ENERGY_TOLERANCE = 0.005;
+/** How long a restored shipped state is held to see that it stays at rest, frames (1 s). */
+const HOLD_FRAMES = 240;
+/** How far any segment may be from a fresh settle's, cm (2.5 mm): 2× the natural spread. */
+const LAYOUT_TOLERANCE = 0.25;
 
 /** Every segment's position, in body order. */
 function positions(scene: DemoScene): number[] {
@@ -205,6 +223,17 @@ function positions(scene: DemoScene): number[] {
     const p = body.position();
     return [p.x, p.y, p.z];
   });
+}
+
+/** The fastest segment's peak speed while `scene` steps `frames` frames, cm/s. */
+function peakSpeed(scene: DemoScene, frames: number): number {
+  const detector = new EquilibriumDetector(scene.bodies.map((b) => b.body));
+  let peak = 0;
+  for (let i = 0; i < frames; i++) {
+    scene.world.step();
+    peak = Math.max(peak, detector.update(scene.world.time).maxSpeed);
+  }
+  return peak;
 }
 
 describe('the shipped settled states (settled-states.data.ts)', () => {
@@ -223,7 +252,7 @@ describe('the shipped settled states (settled-states.data.ts)', () => {
 
   describe.each(BAKED_STICKS)('the %s woven bomb', (stick) => {
     it(
-      'still matches a fresh settle (else run `npm run bake:settled`)',
+      'still matches a fresh settle, and stays at rest (else run `npm run bake:settled`)',
       { timeout: 300_000 },
       () => {
         const shipped = BAKED_SETTLED_STATES.find(
@@ -238,31 +267,29 @@ describe('the shipped settled states (settled-states.data.ts)', () => {
         )!;
         const fresh = bakeWovenBomb(stick);
         const hint = 'the physics changed: run `npm run bake:settled` and commit the result';
-        // Not bit for bit: the last bits of the float path differ between platforms (CI's Linux
-        // settled the jumbo bomb on the same frame as Windows, with a different residual speed in
-        // the 1e-4 cm/s range), so the states are compared within tolerances that still catch
-        // any change to the physics.
+        // Both armed (settled); not bit for bit, nor on the same frame (see above).
         expect(fresh.settler.phase, hint).toBe(shipped.settler.phase);
         expect(fresh.settler.outcome?.settled, hint).toBe(true);
         expect(shipped.settler.outcome?.settled, hint).toBe(true);
-        // The residual speed is float noise: only that both are at rest is compared.
-        expect(fresh.settler.outcome!.maxSpeed, hint).toBeLessThan(DEFAULT_REST_SPEED);
-        expect(shipped.settler.outcome!.maxSpeed, hint).toBeLessThan(DEFAULT_REST_SPEED);
-        expect(Math.abs(shipped.frameCount - fresh.frameCount), hint).toBeLessThanOrEqual(
-          ARM_FRAME_TOLERANCE,
-        );
         const a = armFromState(shipped, STICK_PRESETS[stick]);
         const b = armFromState(fresh, STICK_PRESETS[stick]);
         try {
+          const ea = a.weave!.weave.elasticEnergy();
+          const eb = b.weave!.weave.elasticEnergy();
+          const energyApart = Math.abs(ea - eb) / eb;
+          expect(energyApart, `${hint} (stored energy apart: ${energyApart})`).toBeLessThanOrEqual(
+            ENERGY_TOLERANCE,
+          );
           const pa = positions(a);
           const pb = positions(b);
           const worst = Math.max(...pa.map((v, i) => Math.abs(v - pb[i]!)));
           expect(worst, `${hint} (furthest segment apart: ${worst} cm)`).toBeLessThanOrEqual(
-            POSITION_TOLERANCE,
+            LAYOUT_TOLERANCE,
           );
-          const ea = a.weave!.weave.elasticEnergy();
-          const eb = b.weave!.weave.elasticEnergy();
-          expect(Math.abs(ea - eb) / eb, hint).toBeLessThanOrEqual(ENERGY_TOLERANCE);
+          const peak = peakSpeed(a, HOLD_FRAMES);
+          expect(peak, `${hint} (restored, it moved at ${peak} cm/s)`).toBeLessThan(
+            DEFAULT_REST_SPEED,
+          );
         } finally {
           a.dispose();
           b.dispose();

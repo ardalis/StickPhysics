@@ -147,3 +147,38 @@ An earlier quiet run of the "before" shipped case gave 10.3 / 10.1 / 10.0 s.
    `disposeScene`; the world is disposed with it, so a leak cannot outlive the scene).
 7. `settled-states.test.ts` adds ≈ 20 s of CPU to `verify` (two full settles): accepted; it is
    the guard that keeps the shipped states honest.
+
+## CI: the shipped-state guard across platforms
+
+CI (Linux) failed the first guard, which required bit-identical states: the jumbo bomb settled
+on the same frame as on Windows, with another residual speed, then 0.033 mm away. Measured in
+Node, Windows and Linux (`node:24` container), by settling afresh with gravity × (1 ± 1e-7 … 3e-6),
+10 runs, and with small deliberate changes:
+
+|                            | natural spread | E ±1%          | density +1%    | μ +1%      | ζ +10% |
+| -------------------------- | -------------- | -------------- | -------------- | ---------- | ------ |
+| jumbo: furthest segment    | ≤ 0.033 mm     | 0.016–0.027 mm | 0.005–0.020 mm | ≤ 0.008 mm | 0      |
+| jumbo: stored energy       | ≤ 0.014 %      | 0.95 %         | 0.03–0.06 %    | ≤ 0.006 %  | 0      |
+| standard: furthest segment | ≤ 1.24 mm      | 1.25 mm        | 1.24 mm        | 1.24 mm    | 0      |
+| standard: stored energy    | ≤ 0.15 %       | 0.95 %         | 0.014 %        | 0.12 %     | 0      |
+| standard: arming frame     | up to −349     | −218           | +391           | −296       | 0      |
+
+Pose and arming time overlap with noise. The shipped state restored into code built with
+the change, held 1 s, peak speed (cm/s):
+
+|          | as shipped | E +1% | E −1% | E +5% | density +1% | μ −10% |
+| -------- | ---------- | ----- | ----- | ----- | ----------- | ------ |
+| jumbo    | 0.0006     | 0.055 | 0.075 | 0.18  | 0.028       | 0.0006 |
+| standard | 0.011      | 5.9   | 0.56  | 6.7   | 0.0096      | 0.011  |
+
+The guard now checks:
+
+- stored energy within 0.5% of a fresh settle;
+- that the restored state stays below the 0.05 cm/s rest speed for 1 s;
+- positions within 2.5 mm (to catch a layout change).
+
+The arming frame and exact bytes are no longer compared. It passes on both platforms.
+
+Not caught: density ±1% and friction changes. They leave the shipped state a valid rest state
+within noise, so not catching them is correct. ζ does not affect the settled state at all
+(settling uses the settling damping).

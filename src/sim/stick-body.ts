@@ -27,6 +27,7 @@ import {
   type Vec3,
 } from './math';
 import type { StickDefinition } from './stick-definition';
+import { angularStiffnessFromSim } from './units';
 import {
   SEGMENT_BEND_AXIS,
   SEGMENT_LONG_AXIS,
@@ -43,8 +44,12 @@ import {
   type SimConstraint,
 } from './world';
 
+/** The six-DOF twist joint's y axis: through the thickness. */
+const SEGMENT_THICKNESS_AXIS: Vec3 = Object.freeze(vec3(0, 1, 0));
 /** Any perpendicular to the hinge axis works as the hinge's zero-angle reference. */
 const SEGMENT_NORMAL_AXIS: Vec3 = SEGMENT_LONG_AXIS;
+/** Modulus of rupture used by {@link SegmentedStick.jointStressRatios}, Pa (birch, domain skill). */
+export const MODULUS_OF_RUPTURE_PA = 100e6;
 /** Convex radius as a fraction of the half-thickness (ADR 001: ≤ 10%). */
 const CONVEX_RADIUS_FRACTION = 0.1;
 
@@ -92,16 +97,107 @@ export class SegmentedStick {
 
   /**
    * Bend angle at each joint, rad: the rotation of segment i + 1 relative to segment i about the
-   * bend axis. Positive bends the +x end towards +y.
+   * bend axis (the swing part, if the joint also twists). Positive bends the +x end towards +y.
    */
   jointAngles(): number[] {
     return jointAnglesFromRotations(this.segments.map((s) => s.rotation()));
   }
 
-  /** Elastic energy stored in the hinge springs, Σ ½·k·θ², sim energy units (1e-4 J). */
-  elasticEnergy(): number {
+  /** Twist angle at each joint about the long axis, rad (≈ 0 for hinge joints, which lock it). */
+  twistAngles(): number[] {
+    return twistAnglesFromRotations(this.segments.map((s) => s.rotation()));
+  }
+
+  /**
+   * Sets each joint's rest bend angle (the spring's target, rad, same sign as
+   * {@link jointAngles}): 0 is straight. A bent rest shape stores no energy, so a stick can be
+   * built bent and then tensioned by ramping its rest angles back to 0 (see `weave.ts`).
+   * Energies stay measured from straight. Rest twist is always 0.
+   */
+  setRestAngles(angles: readonly number[]): void {
+    if (angles.length !== this.joints.length) {
+      throw new RangeError(
+        `setRestAngles: expected ${this.joints.length} angles, got ${angles.length}`,
+      );
+    }
+    if (!angles.every(Number.isFinite)) {
+      throw new RangeError('setRestAngles: angles must be finite');
+    }
+    const J = this.world.jolt;
+    if (!this.params.torsion) {
+      this.joints.forEach((joint, i) => {
+        J.castObject(joint.jolt, J.HingeConstraint).SetTargetAngle(angles[i]!);
+      });
+      return;
+    }
+    withTemps(J, (t) => {
+      const target = t.quat(IDENTITY_QUAT);
+      this.joints.forEach((joint, i) => {
+        const half = angles[i]! / 2;
+        target.Set(0, 0, Math.sin(half), Math.cos(half));
+        J.castObject(joint.jolt, J.SixDOFConstraint).SetTargetOrientationCS(target);
+      });
+    });
+  }
+
+  /**
+   * Changes the joints' damping ratio ζ at run time (e.g. from
+   * `STICK_SIM_TUNING.settlingDampingRatio` while settling back to the definition's play value),
+   * with the same formula as `mapStickToSim`. {@link params} keeps the ratio it was built with.
+   */
+  setDampingRatio(dampingRatio: number): void {
+    if (!(dampingRatio >= 0) || !Number.isFinite(dampingRatio)) {
+      throw new RangeError(`setDampingRatio: ζ must be a finite number ≥ 0, got ${dampingRatio}`);
+    }
+    const p = this.params;
+    // c = ζ·2·√(k·I/2) with the solver inertia (as in mapStickToSim).
+    const bend = dampingRatio * 2 * Math.sqrt((p.jointStiffness * p.segmentInertia.z) / 2);
+    const twist = dampingRatio * 2 * Math.sqrt((p.twistStiffness * p.segmentInertia.x) / 2);
+    const J = this.world.jolt;
+    for (const joint of this.joints) {
+      if (!p.torsion) {
+        J.castObject(joint.jolt, J.HingeConstraint).GetMotorSettings().mSpringSettings.mDamping =
+          bend;
+        continue;
+      }
+      const six = J.castObject(joint.jolt, J.SixDOFConstraint);
+      six.GetMotorSettings(J.SixDOFConstraintSettings_EAxis_RotationZ).mSpringSettings.mDamping =
+        bend;
+      six.GetMotorSettings(J.SixDOFConstraintSettings_EAxis_RotationX).mSpringSettings.mDamping =
+        twist;
+    }
+  }
+
+  /**
+   * Elastic energy stored in each joint's springs, ½·k·θ² (+ ½·k_t·φ² for twist), sim energy
+   * units (1e-4 J), in joint order.
+   */
+  jointEnergies(): number[] {
     const k = this.params.jointStiffness;
-    return this.jointAngles().reduce((sum, theta) => sum + 0.5 * k * theta * theta, 0);
+    const kt = this.params.twistStiffness;
+    const twist = this.params.torsion ? this.twistAngles() : undefined;
+    return this.jointAngles().map(
+      (theta, i) => 0.5 * k * theta * theta + (twist ? 0.5 * kt * twist[i]! ** 2 : 0),
+    );
+  }
+
+  /** Elastic energy stored in the joint springs, Σ {@link jointEnergies}, sim energy units. */
+  elasticEnergy(): number {
+    return this.jointEnergies().reduce((sum, e) => sum + e, 0);
+  }
+
+  /**
+   * Peak bending stress at each joint as a fraction of birch's modulus of rupture
+   * ({@link MODULUS_OF_RUPTURE_PA}): σ = M·c/I with M = k·θ and c = t/2. 1 is where a real stick
+   * would snap (the simulation does not break sticks).
+   */
+  jointStressRatios(): number[] {
+    const si = this.params.si;
+    const k = angularStiffnessFromSim(this.params.jointStiffness); // N·m/rad
+    const c = si.thickness / 2;
+    return this.jointAngles().map(
+      (theta) => (Math.abs(k * theta) * c) / si.secondMomentOfArea / MODULUS_OF_RUPTURE_PA,
+    );
   }
 
   /**
@@ -140,14 +236,40 @@ export class SegmentedStick {
   }
 }
 
-/** Bend angle about the segment z axis between consecutive rotations, rad. */
+/**
+ * Splits the relative rotation of consecutive segments into swing · twist, with the twist about
+ * the segment x (long) axis, as Jolt's six-DOF constraint does. q and −q fold to the same angles.
+ */
+function swingTwist(a: Quat, b: Quat): { bend: number; twist: number } {
+  const rel = multiplyQuat(conjugateQuat(a), b);
+  const sign = rel.w < 0 ? -1 : 1;
+  const tx = sign * rel.x;
+  const tw = sign * rel.w;
+  const twist = 2 * Math.atan2(tx, tw);
+  const n = Math.hypot(tx, tw);
+  if (n < 1e-12) return { bend: Math.PI, twist }; // a half turn of swing; never in practice
+  // swing = rel · twist⁻¹ with twist = (tx, 0, 0, tw)/n; only its z and w parts are needed.
+  const qx = tx / n;
+  const qw = tw / n;
+  const sz = sign * (rel.z * qw + rel.y * qx);
+  const sw = sign * (rel.w * qw + rel.x * qx);
+  return { bend: 2 * Math.atan2(sz, sw), twist };
+}
+
+/** Bend angle about the segment z axis between consecutive rotations (the swing part), rad. */
 export function jointAnglesFromRotations(rotations: readonly Quat[]): number[] {
   const angles: number[] = [];
   for (let i = 0; i + 1 < rotations.length; i++) {
-    const rel = multiplyQuat(conjugateQuat(rotations[i]!), rotations[i + 1]!);
-    // The hinge locks the other two axes, so rel is (almost) a pure z rotation. Fold q and −q.
-    const sign = rel.w < 0 ? -1 : 1;
-    angles.push(2 * Math.atan2(sign * rel.z, sign * rel.w));
+    angles.push(swingTwist(rotations[i]!, rotations[i + 1]!).bend);
+  }
+  return angles;
+}
+
+/** Twist angle about the segment x axis between consecutive rotations, rad. */
+export function twistAnglesFromRotations(rotations: readonly Quat[]): number[] {
+  const angles: number[] = [];
+  for (let i = 0; i + 1 < rotations.length; i++) {
+    angles.push(swingTwist(rotations[i]!, rotations[i + 1]!).twist);
   }
   return angles;
 }
@@ -209,6 +331,10 @@ export function createStick(
     for (let i = 0; i + 1 < n; i++) {
       const a = segments[i]!;
       const b = segments[i + 1]!;
+      if (params.torsion) {
+        joints.push(world.addConstraint(createTwistJoint(J, params, a, b), [a, b]));
+        continue;
+      }
       const constraint = withTemps(J, (t) => {
         const s = t.keep(new J.HingeConstraintSettings());
         s.mSpace = J.EConstraintSpace_LocalToBodyCOM;
@@ -241,4 +367,55 @@ export function createStick(
   }
 
   return new SegmentedStick(world, params, segments, joints, group);
+}
+
+/**
+ * A joint that bends about z and twists about x on springs (ADR 003): a six-DOF constraint with
+ * every translation and the stiff width-wise bend (y) locked, and position motors with
+ * `StiffnessAndDamping` springs on x (k_t = GJ/ℓ) and z (k = EI/ℓ). Same anchors and space as
+ * the hinge.
+ */
+function createTwistJoint(
+  J: PhysicsWorld['jolt'],
+  params: StickSimParameters,
+  a: SimBody,
+  b: SimBody,
+) {
+  const l = params.segmentLength;
+  return withTemps(J, (t) => {
+    const s = t.keep(new J.SixDOFConstraintSettings());
+    s.mSpace = J.EConstraintSpace_LocalToBodyCOM;
+    s.mPosition1 = t.rvec3(vec3(l / 2, 0, 0));
+    s.mPosition2 = t.rvec3(vec3(-l / 2, 0, 0));
+    s.mAxisX1 = t.vec3(SEGMENT_LONG_AXIS);
+    s.mAxisY1 = t.vec3(SEGMENT_THICKNESS_AXIS);
+    s.mAxisX2 = t.vec3(SEGMENT_LONG_AXIS);
+    s.mAxisY2 = t.vec3(SEGMENT_THICKNESS_AXIS);
+    s.MakeFixedAxis(J.SixDOFConstraintSettings_EAxis_TranslationX);
+    s.MakeFixedAxis(J.SixDOFConstraintSettings_EAxis_TranslationY);
+    s.MakeFixedAxis(J.SixDOFConstraintSettings_EAxis_TranslationZ);
+    s.MakeFreeAxis(J.SixDOFConstraintSettings_EAxis_RotationX);
+    s.MakeFixedAxis(J.SixDOFConstraintSettings_EAxis_RotationY);
+    s.MakeFreeAxis(J.SixDOFConstraintSettings_EAxis_RotationZ);
+    const springs: [typeof J.SixDOFConstraintSettings_EAxis_RotationX, number, number][] = [
+      [J.SixDOFConstraintSettings_EAxis_RotationX, params.twistStiffness, params.twistDamping],
+      [J.SixDOFConstraintSettings_EAxis_RotationZ, params.jointStiffness, params.jointDamping],
+    ];
+    for (const [axis, stiffness, damping] of springs) {
+      const spring = s.get_mMotorSettings(axis).mSpringSettings;
+      spring.mMode = J.ESpringMode_StiffnessAndDamping;
+      spring.mStiffness = stiffness;
+      spring.mDamping = damping;
+    }
+    const joint = J.castObject(s.Create(a.jolt, b.jolt), J.SixDOFConstraint);
+    try {
+      joint.SetMotorState(J.SixDOFConstraintSettings_EAxis_RotationX, J.EMotorState_Position);
+      joint.SetMotorState(J.SixDOFConstraintSettings_EAxis_RotationZ, J.EMotorState_Position);
+      joint.SetTargetOrientationCS(t.quat(IDENTITY_QUAT));
+    } catch (error) {
+      J.destroy(joint); // not yet owned by the world
+      throw error;
+    }
+    return joint;
+  });
 }

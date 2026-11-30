@@ -1,0 +1,572 @@
+/**
+ * Woven stick bombs (#13, story #3): sticks crossing each other over and under, each held bent
+ * by its neighbours and kept in place by friction alone.
+ *
+ * A design lists each stick's place in plan view (centre and heading on the ground plane) and,
+ * for every pair of sticks that cross, which one goes over. {@link buildWeave} then:
+ *
+ * 1. finds the crossings (where the sticks' centrelines cross in plan view, within both sticks);
+ * 2. plans each stick's centreline height as a polynomial along it, with the least total
+ *    Σ ∫ h''² ds for which every crossing has a small clearance at its closest corner (see
+ *    {@link planWeave});
+ * 3. builds every stick straight with `createStick`, moves its segments onto that bent shape,
+ *    lifts the weave clear of the ground, and makes the bent shape the sticks' **rest** shape,
+ *    so the weave starts stress-free and touching nowhere; and
+ * 4. on {@link Weave.tension}, ramps the rest shapes back to straight. The sticks press on each
+ *    other as they try to straighten, which is how a woven bomb is loaded by hand, and the
+ *    simulation finds the equilibrium. No kinematic bodies, pins or sleeping are involved.
+ *
+ * Sticks are built with twisting joints (`StickSimOptions.torsion`, ADR 003) unless the caller
+ * says otherwise: with ADR 001's twist-locked hinges, sloped planks meet edge to face where they
+ * cross and every weave we tried rolled apart (ADR 003 has the measurements).
+ *
+ * Headless; sim units (cm, kg, s). #14's presets build on {@link BASKET_WEAVE}.
+ */
+import { withTemps } from './jolt-memory';
+import { addVec3, multiplyQuat, quatFromAxisAngle, rotateVec3, vec3, type Quat, type Vec3 } from './math';
+import { createStick, type SegmentPose, type SegmentedStick } from './stick-body';
+import { DEFAULT_STICK, type StickDefinition } from './stick-definition';
+import { mapStickToSim, type StickSimOptions } from './stick-mapping';
+import type { PhysicsWorld } from './world';
+
+/** One stick of a weave, in plan view (the ground is the x–z plane, y up). */
+export interface WeaveStickSpec {
+  readonly name: string;
+  /** Centre of the stick on the ground plane, cm. */
+  readonly center: { readonly x: number; readonly z: number };
+  /** Heading, rad: rotation about +y from the +x axis (0 = along +x, π/2 = along −z). */
+  readonly heading: number;
+  /** Defaults to the design's definition. */
+  readonly definition?: StickDefinition;
+}
+
+/** Which stick goes over where sticks `a` and `b` (indices into the design's sticks) cross. */
+export interface WeaveCrossingSpec {
+  readonly a: number;
+  readonly b: number;
+  /** Index of the upper stick: `a` or `b`. */
+  readonly over: number;
+}
+
+export interface WeaveDesign {
+  readonly name: string;
+  readonly sticks: readonly WeaveStickSpec[];
+  /** Every pair of sticks that crosses must be listed exactly once. */
+  readonly crossings: readonly WeaveCrossingSpec[];
+  /** Default stick for every entry in {@link sticks}. Default `DEFAULT_STICK`. */
+  readonly definition?: StickDefinition;
+}
+
+/** A crossing found in plan view. */
+export interface WeaveCrossing {
+  readonly a: number;
+  readonly b: number;
+  readonly over: number;
+  /** Position along each stick from its centre, cm. */
+  readonly sA: number;
+  readonly sB: number;
+  /** Cosine of the angle between the two sticks' +x directions (signed). */
+  readonly cos: number;
+}
+
+/**
+ * A stick's planned centreline height, cm: h(s) = Σ cₖ·uᵏ with u = s / halfLength (s from the
+ * stick's centre), a polynomial of degree {@link PROFILE_DEGREE}.
+ */
+export interface WeaveProfile {
+  readonly coefficients: readonly number[];
+  readonly halfLength: number;
+}
+
+export interface WeavePlan {
+  readonly crossings: readonly WeaveCrossing[];
+  readonly profiles: readonly WeaveProfile[];
+}
+
+/** The plan-view size of a stick, cm. */
+export interface WeaveStickSize {
+  readonly length: number;
+  readonly thickness: number;
+  readonly width: number;
+}
+
+export interface BuildWeaveOptions {
+  /**
+   * Passed to every stick's `mapStickToSim`. `torsion` defaults to true here (see the module
+   * comment); pass `{ torsion: false }` for ADR 001's hinges.
+   */
+  readonly sim?: StickSimOptions;
+  /** Gap at every crossing's closest corner when built, cm. Default {@link DEFAULT_WEAVE_CLEARANCE}. */
+  readonly clearance?: number;
+  /** Gap between the lowest segment corner and the ground (y = 0) when built, cm. */
+  readonly groundClearance?: number;
+}
+
+export interface Weave {
+  readonly design: WeaveDesign;
+  readonly plan: WeavePlan;
+  /** In the design's order. */
+  readonly sticks: readonly SegmentedStick[];
+  /**
+   * Starts loading the weave: every joint's rest angle (built as the planned bend, so the weave
+   * starts stress-free) ramps to straight over `seconds` of sim time (smoothstep), set before
+   * every substep. Returns a function that stops the ramp early.
+   */
+  tension(seconds: number): () => void;
+  /** True once a {@link tension} ramp has finished (every rest angle is straight). */
+  readonly tensioned: boolean;
+  /** Sets every stick's damping ratio ζ (`SegmentedStick.setDampingRatio`). */
+  setDampingRatio(dampingRatio: number): void;
+  /** Total elastic energy stored in the sticks, sim energy units. */
+  elasticEnergy(): number;
+}
+
+/** Degree of the planned centreline polynomials: enough for an S through four crossings. */
+export const PROFILE_DEGREE = 5;
+
+/** Default crossing and ground clearance when a weave is built, cm (0.1 mm). */
+export const DEFAULT_WEAVE_CLEARANCE = 0.01;
+
+/** Heading → rotation about +y. */
+export const headingRotation = (heading: number): Quat =>
+  quatFromAxisAngle(vec3(0, 1, 0), heading);
+
+/**
+ * A plain (basket) weave: `count` sticks along x (rows) and `count` along z (columns), `spacing`
+ * cm apart and centred on the origin, crossing over and under in a checkerboard. Every stick
+ * goes over-under-over (or the reverse) across the sticks it crosses.
+ *
+ * Why this pattern: no straight placement of the sticks satisfies a checkerboard of three or
+ * more crossings per stick, and with only two directions neither tilting a stick along its length
+ * nor rolling it about its axis moves one of its crossings relative to the others. So the sticks
+ * must bend, and stay bent.
+ */
+export function basketWeave(name: string, count: number, spacing: number): WeaveDesign {
+  if (!Number.isInteger(count) || count < 2) {
+    throw new RangeError(`basketWeave: count must be an integer ≥ 2, got ${count}`);
+  }
+  const offset = (i: number) => (i - (count - 1) / 2) * spacing;
+  const sticks: WeaveStickSpec[] = [];
+  for (let i = 0; i < count; i++) {
+    sticks.push({ name: `row-${i + 1}`, center: { x: 0, z: offset(i) }, heading: 0 });
+  }
+  for (let j = 0; j < count; j++) {
+    sticks.push({ name: `column-${j + 1}`, center: { x: offset(j), z: 0 }, heading: Math.PI / 2 });
+  }
+  const crossings: WeaveCrossingSpec[] = [];
+  for (let i = 0; i < count; i++) {
+    for (let j = 0; j < count; j++) {
+      crossings.push({ a: i, b: count + j, over: (i + j) % 2 === 0 ? i : count + j });
+    }
+  }
+  return { name, sticks, crossings };
+}
+
+/**
+ * The smallest stick bomb that holds in the simulation (#13): a 3 × 3 basket weave of six
+ * standard sticks. Tensioned, it stores about 118 mJ (≈ 20 mJ per stick) at a peak bending stress
+ * of about 62% of birch's modulus of rupture. `weave.test.ts` proves it holds by friction for 5 s.
+ *
+ * The crossings are 3 segment lengths apart (38 mm for the standard stick's 12.7 mm segments), so
+ * each one lands on the middle of a segment of both sticks. Where a crossing straddles the joint
+ * between two segments, it splits into a loaded contact and a lightly loaded sliver at the
+ * friction limit, and the sticks' free tips chattered (≈ 4 cm/s) instead of coming to rest.
+ *
+ * Smaller and diagonal weaves do not hold: a four-stick weave in which every stick crosses the
+ * other three, a five-stick pentagram and a six-stick hexagram all relax to straight sticks
+ * stacked at a tilt, because with three or more directions tilted straight sticks can satisfy
+ * the crossings (ADR 003).
+ */
+export const BASKET_WEAVE: WeaveDesign = Object.freeze(
+  basketWeave('basket-3x3', 3, 3 * mapStickToSim(DEFAULT_STICK).segmentLength),
+);
+
+/**
+ * Finds the crossings of `design` (sticks of `sizes`, in design order) and plans the bent
+ * heights:
+ *
+ * - each stick's centreline is a polynomial h(s) of degree {@link PROFILE_DEGREE};
+ * - the total Σ ∫ h''² ds is minimised (a bending energy, up to the constant EI/2);
+ * - at every crossing, the gap between the upper stick's underside and the lower stick's top is
+ *   `clearance` at the **closest corner** of the plan-view overlap. Sloping planks crossing each
+ *   other are closest at a corner, not at the centre, so the solve is repeated with each
+ *   crossing's centre gap raised by its corner shortfall until that converges.
+ *
+ * Throws a `RangeError` if a listed pair does not cross within both sticks, or a pair that
+ * crosses is not listed. Needs no Jolt.
+ */
+export function planWeave(
+  design: WeaveDesign,
+  sizes: readonly WeaveStickSize[],
+  clearance = DEFAULT_WEAVE_CLEARANCE,
+): WeavePlan {
+  const n = design.sticks.length;
+  if (sizes.length !== n) throw new RangeError('planWeave: one size per stick');
+  const listed = new Map<string, WeaveCrossingSpec>();
+  for (const c of design.crossings) {
+    if (c.a === c.b || !(c.a >= 0 && c.a < n) || !(c.b >= 0 && c.b < n)) {
+      throw new RangeError(`weave ${design.name}: bad crossing ${c.a}–${c.b}`);
+    }
+    if (c.over !== c.a && c.over !== c.b) {
+      throw new RangeError(`weave ${design.name}: crossing ${c.a}–${c.b} must name a or b as over`);
+    }
+    const key = pairKey(c.a, c.b);
+    if (listed.has(key)) throw new RangeError(`weave ${design.name}: crossing ${key} listed twice`);
+    listed.set(key, c);
+  }
+
+  const crossings: WeaveCrossing[] = [];
+  for (let a = 0; a < n; a++) {
+    for (let b = a + 1; b < n; b++) {
+      const hit = intersect(design.sticks[a]!, design.sticks[b]!);
+      const within =
+        hit !== undefined &&
+        Math.abs(hit.s) < sizes[a]!.length / 2 &&
+        Math.abs(hit.u) < sizes[b]!.length / 2;
+      const spec = listed.get(pairKey(a, b));
+      if (within && !spec) {
+        throw new RangeError(`weave ${design.name}: sticks ${a} and ${b} cross but are not listed`);
+      }
+      if (!within && spec) {
+        throw new RangeError(`weave ${design.name}: sticks ${a} and ${b} do not cross`);
+      }
+      if (within && spec) {
+        crossings.push({ a, b, over: spec.over, sA: hit.s, sB: hit.u, cos: hit.cos });
+      }
+    }
+  }
+
+  const offsets = new Array<number>(crossings.length).fill(0);
+  let profiles = solveProfiles(crossings, sizes, clearance, offsets);
+  for (let round = 0; round < CORNER_ROUNDS; round++) {
+    let change = 0;
+    crossings.forEach((c, i) => {
+      const shortfall = -cornerDeviation(c, profiles, sizes);
+      change = Math.max(change, Math.abs(shortfall - offsets[i]!));
+      offsets[i] = shortfall;
+    });
+    profiles = solveProfiles(crossings, sizes, clearance, offsets);
+    if (change < CORNER_TOLERANCE) break;
+  }
+  return { crossings, profiles };
+}
+
+const CORNER_ROUNDS = 50;
+/** Corner iteration stops when no crossing's correction changes by more than this, cm (0.1 µm). */
+const CORNER_TOLERANCE = 1e-5;
+
+/** Planned centreline height at `s` (cm from the stick's centre), cm. */
+export function heightAt(p: WeaveProfile, s: number): number {
+  const u = s / p.halfLength;
+  let sum = 0;
+  for (let k = p.coefficients.length - 1; k >= 0; k--) sum = sum * u + p.coefficients[k]!;
+  return sum;
+}
+
+/** Planned centreline slope dh/ds at `s`. */
+export function slopeAt(p: WeaveProfile, s: number): number {
+  const u = s / p.halfLength;
+  let sum = 0;
+  for (let k = p.coefficients.length - 1; k >= 1; k--) sum = sum * u + k * p.coefficients[k]!;
+  return sum / p.halfLength;
+}
+
+/** Builds `design` in `world`, bent and stress-free (see the module comment). */
+export function buildWeave(
+  world: PhysicsWorld,
+  design: WeaveDesign,
+  options: BuildWeaveOptions = {},
+): Weave {
+  const sim: StickSimOptions = { torsion: true, ...options.sim };
+  const sticks: SegmentedStick[] = [];
+  try {
+    for (const spec of design.sticks) {
+      sticks.push(
+        createStick(world, spec.definition ?? design.definition ?? DEFAULT_STICK, {
+          position: vec3(spec.center.x, 0, spec.center.z),
+          rotation: headingRotation(spec.heading),
+          sim,
+        }),
+      );
+    }
+    const plan = planWeave(
+      design,
+      sticks.map((s) => ({
+        length: s.params.length,
+        thickness: 2 * s.params.segmentHalfExtents.y,
+        width: 2 * s.params.segmentHalfExtents.z,
+      })),
+      options.clearance,
+    );
+    const poses = sticks.map((stick, i) =>
+      posesOnProfile(stick, design.sticks[i]!, plan.profiles[i]!),
+    );
+    const lift = (options.groundClearance ?? DEFAULT_WEAVE_CLEARANCE) - lowestCorner(sticks, poses);
+    sticks.forEach((stick, i) => placeSegments(world, stick, poses[i]!, lift));
+    const builtAngles = sticks.map((stick) => stick.jointAngles());
+    sticks.forEach((stick, i) => stick.setRestAngles(builtAngles[i]!));
+    return createWeave(world, design, plan, sticks, builtAngles);
+  } catch (error) {
+    for (const stick of sticks) stick.remove();
+    throw error;
+  }
+}
+
+function createWeave(
+  world: PhysicsWorld,
+  design: WeaveDesign,
+  plan: WeavePlan,
+  sticks: readonly SegmentedStick[],
+  builtAngles: readonly (readonly number[])[],
+): Weave {
+  let tensioned = false;
+  return {
+    design,
+    plan,
+    sticks,
+    get tensioned() {
+      return tensioned;
+    },
+    tension(seconds: number) {
+      if (!(seconds >= 0) || !Number.isFinite(seconds)) {
+        throw new RangeError(`tension: seconds must be a finite number ≥ 0, got ${seconds}`);
+      }
+      let elapsed = 0;
+      const stop = world.onBeforeSubstep((h) => {
+        elapsed += h;
+        const f = seconds > 0 ? Math.min(1, elapsed / seconds) : 1;
+        const keep = 1 - f * f * (3 - 2 * f);
+        sticks.forEach((stick, i) => stick.setRestAngles(builtAngles[i]!.map((a) => a * keep)));
+        if (f >= 1) {
+          tensioned = true;
+          stop();
+        }
+      });
+      return stop;
+    },
+    setDampingRatio(dampingRatio: number) {
+      for (const stick of sticks) stick.setDampingRatio(dampingRatio);
+    },
+    elasticEnergy: () => sticks.reduce((sum, s) => sum + s.elasticEnergy(), 0),
+  };
+}
+
+/** Unit vector of a heading on the ground plane (the stick's +x axis). */
+function headingDirection(heading: number): Vec3 {
+  return rotateVec3(headingRotation(heading), vec3(1, 0, 0));
+}
+
+/** Where two sticks' plan-view lines cross: distance along each from its centre. */
+function intersect(
+  a: WeaveStickSpec,
+  b: WeaveStickSpec,
+): { s: number; u: number; cos: number } | undefined {
+  const da = headingDirection(a.heading);
+  const db = headingDirection(b.heading);
+  // a.c + s·da = b.c + u·db  (x, z components)
+  const det = -da.x * db.z + da.z * db.x;
+  if (Math.abs(det) < 1e-9) return undefined;
+  const rx = b.center.x - a.center.x;
+  const rz = b.center.z - a.center.z;
+  const s = (-rx * db.z + rz * db.x) / det;
+  const u = (da.x * rz - da.z * rx) / det;
+  return { s, u, cos: da.x * db.x + da.z * db.z };
+}
+
+/**
+ * Smallest change in gap from a crossing's centre to a corner of the plan-view overlap of the two
+ * sticks (a parallelogram), cm; ≤ 0 when a corner is closer than the centre.
+ */
+function cornerDeviation(
+  c: WeaveCrossing,
+  profiles: readonly WeaveProfile[],
+  sizes: readonly WeaveStickSize[],
+): number {
+  const under = c.over === c.a ? c.b : c.a;
+  const sOver = c.over === c.a ? c.sA : c.sB;
+  const sUnder = c.over === c.a ? c.sB : c.sA;
+  const sin = Math.sqrt(Math.max(1e-12, 1 - c.cos * c.cos));
+  const pOver = profiles[c.over]!;
+  const pUnder = profiles[under]!;
+  const centre = heightAt(pOver, sOver) - heightAt(pUnder, sUnder);
+  let min = 0;
+  for (const ia of [-1, 1]) {
+    for (const ib of [-1, 1]) {
+      // Corner = A·d_over + B·d_under from the crossing point, on both sticks' edges.
+      const a = (ia * sizes[under]!.width) / (2 * sin);
+      const b = (ib * sizes[c.over]!.width) / (2 * sin);
+      const gap =
+        heightAt(pOver, sOver + a + b * c.cos) - heightAt(pUnder, sUnder + a * c.cos + b);
+      min = Math.min(min, gap - centre);
+    }
+  }
+  return min;
+}
+
+/**
+ * Minimises Σ ∫ h''² ds with every crossing's centre gap held at (t_over + t_under)/2 +
+ * clearance + offset by a stiff quadratic penalty (so dependent or slightly inconsistent crossings
+ * still solve, in the least-squares sense). A small ridge pins each stick's free height and tilt.
+ */
+function solveProfiles(
+  crossings: readonly WeaveCrossing[],
+  sizes: readonly WeaveStickSize[],
+  clearance: number,
+  offsets: readonly number[],
+): WeaveProfile[] {
+  const n = sizes.length;
+  const terms = PROFILE_DEGREE + 1;
+  const size = n * terms;
+  const half = sizes.map((s) => s.length / 2);
+  const q = Array.from({ length: size }, () => new Array<number>(size).fill(0));
+  const rhs = new Array<number>(size).fill(0);
+  for (let i = 0; i < n; i++) {
+    const h = half[i]!;
+    // h'' = Σ k(k−1)·cₖ·u^(k−2) / h², and ∫ u^p ds = h·∫ u^p du = 2h/(p + 1) for even p.
+    for (let k = 2; k < terms; k++) {
+      for (let l = 2; l < terms; l++) {
+        const p = k + l - 4;
+        if (p % 2 !== 0) continue;
+        q[i * terms + k]![i * terms + l]! += (k * (k - 1) * l * (l - 1) * 2 * h) / (p + 1) / h ** 4;
+      }
+    }
+    for (let k = 0; k < terms; k++) q[i * terms + k]![i * terms + k]! += PROFILE_RIDGE;
+  }
+  crossings.forEach((c, row) => {
+    const under = c.over === c.a ? c.b : c.a;
+    const uOver = (c.over === c.a ? c.sA : c.sB) / half[c.over]!;
+    const uUnder = (c.over === c.a ? c.sB : c.sA) / half[under]!;
+    const coeff: [number, number][] = [];
+    for (let k = 0; k < terms; k++) {
+      coeff.push([c.over * terms + k, uOver ** k], [under * terms + k, -(uUnder ** k)]);
+    }
+    const target =
+      (sizes[c.over]!.thickness + sizes[under]!.thickness) / 2 + clearance + offsets[row]!;
+    for (const [i, vi] of coeff) {
+      rhs[i]! += CROSSING_PENALTY * vi * target;
+      for (const [j, vj] of coeff) q[i]![j]! += CROSSING_PENALTY * vi * vj;
+    }
+  });
+  const x = solveDense(q, rhs);
+  return half.map((h, i) => ({ coefficients: x.slice(i * terms, (i + 1) * terms), halfLength: h }));
+}
+
+/** Weight of a crossing's gap error against the bending measure. */
+const CROSSING_PENALTY = 1e6;
+/** Ridge on every coefficient: keeps the system positive definite. */
+const PROFILE_RIDGE = 1e-9;
+
+/**
+ * Segment poses that lay a stick along `profile`, chained end to end outwards from the middle
+ * segment so the joints stay assembled; each segment is pitched to the curve's slope near its
+ * centre.
+ */
+function posesOnProfile(
+  stick: SegmentedStick,
+  spec: WeaveStickSpec,
+  profile: WeaveProfile,
+): SegmentPose[] {
+  const n = stick.segments.length;
+  const l = stick.params.segmentLength;
+  const yaw = headingRotation(spec.heading);
+  const origin = vec3(spec.center.x, 0, spec.center.z);
+  // Stick frame: s along the stick, y up.
+  const placed: { s: number; y: number; pitch: number }[] = new Array(n);
+  const pitchAt = (s: number) => Math.atan(slopeAt(profile, s));
+  const first = Math.floor(n / 2);
+  const s0 = l * (first + 0.5) - stick.params.length / 2;
+  placed[first] = { s: s0, y: heightAt(profile, s0), pitch: pitchAt(s0) };
+  for (const dir of [1, -1]) {
+    for (let i = first + dir; i >= 0 && i < n; i += dir) {
+      const prev = placed[i - dir]!;
+      const endS = prev.s + dir * (l / 2) * Math.cos(prev.pitch);
+      const endY = prev.y + dir * (l / 2) * Math.sin(prev.pitch);
+      const pitch = pitchAt(endS + dir * (l / 2));
+      placed[i] = {
+        s: endS + dir * (l / 2) * Math.cos(pitch),
+        y: endY + dir * (l / 2) * Math.sin(pitch),
+        pitch,
+      };
+    }
+  }
+  return placed.map((c) => ({
+    position: addVec3(origin, rotateVec3(yaw, vec3(c.s, c.y, 0))),
+    rotation: multiplyQuat(yaw, quatFromAxisAngle(vec3(0, 0, 1), c.pitch)),
+  }));
+}
+
+/** Lowest y of any segment box corner, cm. */
+function lowestCorner(
+  sticks: readonly SegmentedStick[],
+  poses: readonly (readonly SegmentPose[])[],
+): number {
+  let lowest = Number.POSITIVE_INFINITY;
+  poses.forEach((list, i) => {
+    const h = sticks[i]!.params.segmentHalfExtents;
+    for (const pose of list) {
+      for (const sx of [-1, 1]) {
+        for (const sy of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            const corner = rotateVec3(pose.rotation, vec3(sx * h.x, sy * h.y, sz * h.z));
+            lowest = Math.min(lowest, pose.position.y + corner.y);
+          }
+        }
+      }
+    }
+  });
+  return lowest;
+}
+
+/** Moves the segments to `poses` raised by `lift` (cm), at rest. */
+function placeSegments(
+  world: PhysicsWorld,
+  stick: SegmentedStick,
+  poses: readonly SegmentPose[],
+  lift: number,
+): void {
+  const J = world.jolt;
+  const bi = world.bodyInterface;
+  withTemps(J, (t) => {
+    const position = t.rvec3(vec3(0, 0, 0));
+    const rotation = t.quat({ x: 0, y: 0, z: 0, w: 1 });
+    const zero = t.vec3(vec3(0, 0, 0));
+    stick.segments.forEach((segment, i) => {
+      const pose = poses[i]!;
+      position.Set(pose.position.x, pose.position.y + lift, pose.position.z);
+      rotation.Set(pose.rotation.x, pose.rotation.y, pose.rotation.z, pose.rotation.w);
+      const id = segment.jolt.GetID();
+      bi.SetPositionAndRotation(id, position, rotation, J.EActivation_Activate);
+      bi.SetLinearAndAngularVelocity(id, zero, zero);
+    });
+  });
+}
+
+const pairKey = (a: number, b: number): string => (a < b ? `${a}-${b}` : `${b}-${a}`);
+
+/** Gaussian elimination with partial pivoting (small dense systems). */
+function solveDense(a: number[][], b: number[]): number[] {
+  const n = b.length;
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    for (let r = col + 1; r < n; r++) {
+      if (Math.abs(a[r]![col]!) > Math.abs(a[pivot]![col]!)) pivot = r;
+    }
+    [a[col], a[pivot]] = [a[pivot]!, a[col]!];
+    [b[col], b[pivot]] = [b[pivot]!, b[col]!];
+    const d = a[col]![col]!;
+    if (d === 0) throw new RangeError('weave: the height plan is singular');
+    for (let r = col + 1; r < n; r++) {
+      const f = a[r]![col]! / d;
+      if (f === 0) continue;
+      for (let c = col; c < n; c++) a[r]![c]! -= f * a[col]![c]!;
+      b[r]! -= f * b[col]!;
+    }
+  }
+  const x = new Array<number>(n).fill(0);
+  for (let r = n - 1; r >= 0; r--) {
+    let sum = b[r]!;
+    for (let c = r + 1; c < n; c++) sum -= a[r]![c]! * x[c]!;
+    x[r] = sum / a[r]![r]!;
+  }
+  return x;
+}

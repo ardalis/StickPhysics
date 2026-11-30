@@ -76,6 +76,33 @@ export interface StickSimOptions {
   readonly bendInertiaScale?: number;
   /** Overrides the definition's damping ratio ζ (e.g. `STICK_SIM_TUNING.settlingDampingRatio`). */
   readonly dampingRatio?: number;
+  /**
+   * Let the joints twist about the stick's long axis on a torsion spring (k = GJ/ℓ), as well as
+   * bend (ADR 003). Off by default (ADR 001's hinges lock twist). Woven sticks need it: without
+   * twist, sloped planks meet edge to face where they cross and the weave rolls apart.
+   */
+  readonly torsion?: boolean;
+}
+
+/** Torsion (twist) joint constants, for {@link StickSimOptions.torsion} (ADR 003). */
+export const STICK_TORSION = Object.freeze({
+  /**
+   * Shear modulus along the grain as a fraction of Young's modulus. Birch: G_LT ≈ 0.6–0.9 GPa
+   * against E_L ≈ 12 GPa, so ≈ 1/16 (Wood Handbook, FPL-GTR-282, table 5-1: G_LR/E_L ≈ 0.068
+   * for yellow birch).
+   */
+  shearModulusRatio: 1 / 16,
+});
+
+/**
+ * Saint-Venant torsion constant of a solid w × t rectangle (t ≤ w), m⁴:
+ * J ≈ w·t³·(1/3 − 0.21·(t/w)·(1 − t⁴/(12·w⁴))) (Roark, table 10.7).
+ */
+export function torsionConstant(width: number, thickness: number): number {
+  const w = Math.max(width, thickness);
+  const t = Math.min(width, thickness);
+  const r = t / w;
+  return w * t ** 3 * (1 / 3 - 0.21 * r * (1 - r ** 4 / 12));
 }
 
 /** Everything #9 needs to build one segmented stick, in sim units (cm, kg, s). */
@@ -113,6 +140,18 @@ export interface StickSimParameters {
   readonly jointDamping: number;
   /** The ζ used for `jointDamping`. */
   readonly dampingRatio: number;
+
+  /** Whether the joints also twist (ADR 003). The twist values below are 0 when false. */
+  readonly torsion: boolean;
+  /** Twist spring stiffness k_t = G·J/ℓ, sim angular stiffness. */
+  readonly twistStiffness: number;
+  /** Twist spring damping c_t = ζ·2·√(k_t·I_x/2), sim angular damping. */
+  readonly twistDamping: number;
+  /**
+   * Long-axis (x) inertia multiplier applied to `segmentInertia.x` (1 without torsion): the
+   * smallest scale ≥ 1 that keeps the twist joint at or below {@link MAX_JOINT_FREQUENCY}.
+   */
+  readonly twistInertiaScale: number;
 
   /**
    * Jolt body friction: the definition's **static** μ. Jolt has one coefficient per body
@@ -165,6 +204,24 @@ export function mapStickToSim(
   const effectiveInertia = bendInertia / 2;
   const damping = dampingRatio * 2 * Math.sqrt(stiffness * effectiveInertia); // N·m·s/rad
 
+  // Twist (ADR 003): k_t = G·J/ℓ; the long-axis inertia is scaled only as far as the joint
+  // frequency ceiling needs (twist inertia also slows a stick's roll, so keep it small).
+  const torsion = options.torsion === true;
+  const twistStiffness = torsion
+    ? (STICK_TORSION.shearModulusRatio * si.youngsModulus * torsionConstant(si.width, si.thickness)) /
+      segLength
+    : 0;
+  const twistInertiaScale = torsion
+    ? Math.max(
+        STICK_SIM_TUNING.bendInertiaScale,
+        twistStiffness / physical.x / MAX_JOINT_FREQUENCY ** 2, // rad/s: the same in SI
+      )
+    : 1;
+  const twistInertia = physical.x * twistInertiaScale;
+  const twistDamping = torsion
+    ? dampingRatio * 2 * Math.sqrt(twistStiffness * (twistInertia / 2))
+    : 0;
+
   return Object.freeze({
     si,
     segmentCount,
@@ -180,12 +237,16 @@ export function mapStickToSim(
       vec3(inertiaToSim(physical.x), inertiaToSim(physical.y), inertiaToSim(physical.z)),
     ),
     segmentInertia: Object.freeze(
-      vec3(inertiaToSim(physical.x), inertiaToSim(physical.y), inertiaToSim(bendInertia)),
+      vec3(inertiaToSim(twistInertia), inertiaToSim(physical.y), inertiaToSim(bendInertia)),
     ),
     bendInertiaScale,
     jointStiffness: angularStiffnessToSim(stiffness),
     jointDamping: angularDampingToSim(damping),
     dampingRatio,
+    torsion,
+    twistStiffness: angularStiffnessToSim(twistStiffness),
+    twistDamping: angularDampingToSim(twistDamping),
+    twistInertiaScale,
     friction: si.staticFriction,
     restitution: si.restitution,
   });

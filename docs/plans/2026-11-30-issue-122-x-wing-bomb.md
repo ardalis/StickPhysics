@@ -87,14 +87,31 @@ Screens:
 
 ### Phase 4: Review
 
-- [ ] Independent review of the full diff by a separate agent (fresh context)
-- [ ] Address all significant findings (or record why not, below)
+- [x] Independent review of the full diff by a separate agent (fresh context)
+- [x] Address all significant findings (or record why not, below)
 
 ### Phase 5: Verification
 
-- [ ] `npm run verify` passes
-- [ ] `npm run test:e2e -- --workers=2` passes
+- [x] `npm run verify` passes
+- [x] `npm run test:e2e -- --workers=2` passes (109 passed)
 - [ ] PR opened, CI green
+
+## Review findings
+
+An independent review (fresh agent) found nothing blocking. Addressed:
+
+- The guard's 2.5 mm layout tolerance is only 1.5× the X-Wing's 1.62 mm spread: it gets its own,
+  3.3 mm (2×).
+- The mode hint said "click where sticks cross"; only the centre crossing sets it off at the
+  default poke, so it says so.
+- "7 of 20" release counts corrected to 6 of the 19 layouts that arm, everywhere.
+- The settled-state key test covers every woven preset.
+- A negative poke test (the top bar's middle holds at 10 mN·s), so the poke map's claim is tested
+  on both sides.
+- Stale or over-long comments (`woven-scenes.ts`, `demo-scene.ts`).
+
+Not changed: the bar-crossing test checks "in the sticks' outer halves", not the 2.6 mm end
+margin. That margin is a measured result, not a requirement.
 
 ## Follow-ups
 

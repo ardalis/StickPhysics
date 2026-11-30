@@ -82,7 +82,7 @@ const MODE_HINTS: Readonly<Record<ScenePreset, string>> = Object.freeze({
   arrowhead:
     'Three sticks fan out from the tip, with two sticks woven across them. Turn on the Poke tool and click where sticks cross, or lower the friction, to set it off.',
   'x-wing':
-    'Three sticks cross at their middles, with a stick woven across their tops and one across their bottoms. Turn on the Poke tool and click where sticks cross, or lower the friction, to set it off.',
+    'Three sticks cross at their middles, with a stick woven across their tops and one across their bottoms. Turn on the Poke tool and click the middle, where the three sticks cross, or lower the friction, to set it off.',
   builder:
     'Add sticks and drag them into place, weave crossings over and under, then Settle. Trigger it like a woven bomb.',
 });

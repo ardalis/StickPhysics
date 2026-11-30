@@ -234,12 +234,13 @@ export class DemoScene {
  * A built-in woven bomb for `definition` sticks: `wovenBombDesign`'s 3 × 3 layout
  * (`basket-weave`; `BASKET_WEAVE` for the standard stick: crossings three segment lengths apart,
  * each on a segment centre; a stick wider than its segments, such as jumbo, is woven on fewer,
- * longer ones, #99), `arrowheadDesign`'s (`arrowhead`, #121) or `xWingDesign`'s (`x-wing`, #122). It is built bent and stress-free
- * at the settling damping ratio, with a {@link WeaveLoader} that tensions it and arms it at the
- * definition's play damping. The woven bomb is proven to arm and hold for the standard and jumbo
- * sticks under layout perturbations (`woven-bomb-*.test.ts`), the Arrowhead for the standard
- * stick (`arrowhead-bomb.test.ts`), as is the X-Wing (`x-wing-bomb.test.ts`); other sticks get the same layout rule, and the loader reports
- * one that does not come to rest.
+ * longer ones, #99), `arrowheadDesign`'s (`arrowhead`, #121) or `xWingDesign`'s (`x-wing`,
+ * #122). It is built bent and stress-free at the settling damping ratio, with a
+ * {@link WeaveLoader} that tensions it and arms it at the definition's play damping. The woven
+ * bomb is proven to arm and hold for the standard and jumbo sticks under layout perturbations
+ * (`woven-bomb-*.test.ts`), the Arrowhead and the X-Wing for the standard stick
+ * (`arrowhead-bomb.test.ts`, `x-wing-bomb.test.ts`); other sticks get the same layout rule, and
+ * the loader reports one that does not come to rest.
  */
 function buildWovenBomb(
   world: PhysicsWorld,

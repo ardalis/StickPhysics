@@ -432,8 +432,8 @@ Arrowhead:
 | Gravity 3.71, 1.62 m/s²                           | not at rest within 8 s                                        |
 | Friction trigger at 0.05× the predicted threshold | releases fully; peak KE 29–33 % of what it stores             |
 
-- It catches again on the way down. At 0.3× the threshold (the woven bombs' release), 7 of the
-  20 layouts slip into a second held state with every stick still bent and about 72 mJ stored.
+- It catches again on the way down. At 0.3× the threshold (the woven bombs' release), 6 of the
+  19 layouts that arm slip into a second held state with every stick still bent and about 72 mJ stored.
   At 0.05× (μ ≈ 0.02) all go off. Its release test uses 0.05×.
 - It is hard to set off with a poke: 10 mN·s straight down sets it off only at the centre
   crossing (30 mN·s also at one X stick's top end).

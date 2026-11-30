@@ -170,21 +170,46 @@ const POKE_MNS = 10;
 const POKED_SHARE = 0.05;
 
 describe('a poke on the X-Wing loaded from its shipped state', () => {
-  it('sets it off at the centre crossing', { timeout: 120_000 }, () => {
+  /** The X-Wing as the app loads it: its shipped armed state, restored. */
+  const loadShipped = (): DemoScene => {
     const scene = new DemoScene({ preset: 'x-wing' });
+    const shipped = BAKED_SETTLED_STATES.find((s) => s.key.includes('"preset":"x-wing"'))!;
+    const { world, settler } = decodeSettledState(shipped);
+    expect(scene.world.restoreSerializedState(world)).toBe(true);
+    scene.weave!.restore(settler);
+    expect(scene.weave!.phase).toBe('armed');
+    return scene;
+  };
+  const elastic = (scene: DemoScene) =>
+    scene.sticks.reduce((e, s) => e + s.stick.elasticEnergy(), 0);
+  const pokeAt = (scene: DemoScene, name: string, segment: number) => {
+    const stick = scene.sticks.find((s) => s.name === name)!.stick;
+    pokeStick(
+      stick,
+      stick.segments[segment]!.position(),
+      vec3(0, -impulseToSim(POKE_MNS / 1000), 0),
+    );
+    for (let i = 0; i < Math.round(1 / scene.world.frameDt); i++) scene.world.step();
+  };
+
+  it('holds when poked on the top bar’s middle', { timeout: 120_000 }, () => {
+    const scene = loadShipped();
     try {
-      const shipped = BAKED_SETTLED_STATES.find((s) => s.key.includes('"preset":"x-wing"'))!;
-      const { world, settler } = decodeSettledState(shipped);
-      expect(scene.world.restoreSerializedState(world)).toBe(true);
-      scene.weave!.restore(settler);
-      expect(scene.weave!.phase).toBe('armed');
-      const elastic = () => scene.sticks.reduce((e, s) => e + s.stick.elasticEnergy(), 0);
-      const stored = elastic();
+      const stored = elastic(scene);
+      pokeAt(scene, 'top-bar', 4);
+      expect(elastic(scene)).toBeGreaterThan(0.95 * stored); // measured 1.00
+    } finally {
+      scene.dispose();
+    }
+  });
+
+  it('sets it off at the centre crossing', { timeout: 120_000 }, () => {
+    const scene = loadShipped();
+    try {
+      const stored = elastic(scene);
       expect(stored).toBeGreaterThan(MIN_STORED);
-      const centre = scene.sticks.find((s) => s.name === 'centre')!.stick;
-      pokeStick(centre, centre.segments[4]!.position(), vec3(0, -impulseToSim(POKE_MNS / 1000), 0));
-      for (let i = 0; i < Math.round(1 / scene.world.frameDt); i++) scene.world.step();
-      expect(elastic()).toBeLessThan(POKED_SHARE * stored);
+      pokeAt(scene, 'centre', 4);
+      expect(elastic(scene)).toBeLessThan(POKED_SHARE * stored);
     } finally {
       scene.dispose();
     }
@@ -192,8 +217,8 @@ describe('a poke on the X-Wing loaded from its shipped state', () => {
 });
 
 // The friction trigger, as `arrowhead-bomb.test.ts` checks the Arrowhead, but released at 0.05× the
-// predicted threshold: at 0.3× (as for the other bombs) 7 of #84's 20 layouts slip into a second
-// held state, every stick still bent, about 72 mJ stored, while at 0.05× (μ ≈ 0.02, the release
+// predicted threshold: at 0.3× (as for the other bombs) 6 of the 19 of #84's layouts that arm
+// slip into a second held state, every stick still bent, about 72 mJ stored, while at 0.05× (μ ≈ 0.02, the release
 // ADR 004 measured the woven bomb with) each one tried lets go completely. Measured over #14's
 // five layouts (Windows, Node 24): predicted threshold 0.29–0.35; held at 1.05× it, stick KE ≤
 // 1.1e-12 J and stored energy within 3e-5; released at 0.05× it, every stick keeps ≤ 5e-7 of its

@@ -96,7 +96,7 @@ test('export a file, then import it into a fresh page', async ({ page }, testInf
     mimeType: 'application/json',
     buffer: Buffer.from('{"format":"stick-physics-scene","version":1,"preset":"moon"}'),
   });
-  await expect(page.getByRole('alert')).toContainText('bad.json could not be loaded.');
+  await expect(page.locator('#scene-file-error')).toContainText('bad.json could not be loaded.');
   expect(await configuration(page)).toEqual(EXPECTED);
 
   // Loading is one builder undo step: Undo returns to the fresh page's empty builder.
@@ -128,6 +128,8 @@ test('open a share link', async ({ page, context }) => {
 test('a damaged share link shows an error and the default scene', async ({ page }) => {
   await page.goto('./#scene=not-a-real-scene');
   await waitForSim(page);
-  await expect(page.getByRole('alert')).toContainText('The shared scene could not be loaded.');
+  await expect(page.locator('#scene-file-error')).toContainText(
+    'The shared scene could not be loaded.',
+  );
   expect((await configuration(page)).preset).toBe('drop');
 });

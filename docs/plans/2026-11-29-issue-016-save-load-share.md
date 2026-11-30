@@ -141,7 +141,8 @@ Independent review (fresh-context agent) of the full diff. Addressed:
 4. A share link arriving while an import ran was dropped: panel tasks now queue.
 5. Keyboard focus was lost when the busy buttons were disabled: they use `aria-disabled` while
    busy instead.
-6. The error alert was revealed with its content already in it; it now stays rendered (empty
+6. The error alert was revealed with its content already in it; it is now an assertive live
+   region (not `role="alert"`, which an e2e test counts) that stays rendered (empty
    when there is no error), as does the status line. The builder no longer posts its own
    "Loaded" message alongside the panel's.
 7. Loading an unchanged builder scene added an empty undo step, and always selected the last

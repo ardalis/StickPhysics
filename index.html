@@ -143,7 +143,12 @@
             </label>
             <div class="scene-file-messages">
               <p id="scene-file-status" class="hint" role="status"></p>
-              <div id="scene-file-error" class="error" role="alert"></div>
+              <div
+                id="scene-file-error"
+                class="error"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
             </div>
             <p class="hint">
               Saves the scene, the stick, the builder's sticks and the surface and gravity, not the

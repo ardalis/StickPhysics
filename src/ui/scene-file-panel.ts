@@ -13,7 +13,7 @@ import {
  *
  * Files and links are untrusted: everything goes through `parseSceneFile` before
  * `options.apply`, which applies a configuration completely or not at all. Problems are shown as
- * a short list in an alert; success goes to a polite status line. Disabled until physics loads.
+ * a short list in an assertive live region; success goes to a polite status line. Disabled until physics loads.
  */
 export interface SceneFilePanelOptions {
   /** The configuration on screen now. */
@@ -70,8 +70,9 @@ export function bindSceneFilePanel(options: SceneFilePanelOptions): SceneFilePan
       item.textContent = problem; // untrusted text: never innerHTML
       list.append(item);
     }
-    // The alert region stays in the page (empty when there is no error), so screen readers
-    // announce what is added to it.
+    // An assertive live region that stays in the page (empty when there is no error), so
+    // screen readers announce what is added to it. Not role="alert": an empty alert would still
+    // count as one of the page's alerts.
     errorBox.replaceChildren(heading, ...(problems.length > 0 ? [list] : []));
   };
 

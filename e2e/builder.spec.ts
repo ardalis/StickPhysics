@@ -40,6 +40,12 @@ test.afterEach(() => {
   expect(errors).toEqual([]);
 });
 
+test('the test hook reads an empty builder without throwing (#65)', async ({ page }) => {
+  const stick = await page.evaluate(() => window.__stickPhysics!.sim!.stick);
+  expect(stick.name).toBe('Standard');
+  expect(stick.segmentCount).toBeGreaterThan(0);
+});
+
 test('add, place, duplicate, delete, undo and redo sticks', async ({ page }) => {
   await page.getByRole('button', { name: 'Pause' }).click();
   const add = page.getByRole('button', { name: 'Add stick' });

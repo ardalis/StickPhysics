@@ -7,3 +7,4 @@ append-only: a decision that changes gets a new ADR that supersedes the old one.
 - [ADR 001 - Jolt Physics With Segmented Spring-Hinge Sticks](adr-001-jolt-segmented-stick-bending.md)
 - [ADR 002 - Per-Stick Segment Count and Bend Inertia From a Joint-Frequency Limit](adr-002-per-stick-segment-tuning.md)
 - [ADR 003 - Stick Value Limits and a Stiffness Ceiling for Custom Sticks](adr-003-stick-value-limits.md)
+- [ADR 004 - Twisting Joints for Woven Sticks, Read Friction From Jolt's Contact Cache](adr-004-twisting-joints-for-woven-sticks.md)

@@ -258,3 +258,54 @@ describe('SimController stats', () => {
     expect(() => controller.reset()).toThrow(/after dispose/);
   });
 });
+
+describe('SimController stability (#13)', () => {
+  /** Steps `frames` frames through the controller (so its stability tracking sees them). */
+  const stepFrames = (controller: SimController, frames: number) => {
+    for (let i = 0; i < frames; i++) controller.stepOnce();
+  };
+
+  it('reports nothing until stability tracking is on', () => {
+    const { controller } = setup({ paused: true });
+    expect(controller.trackStability).toBe(false);
+    expect(controller.stats().stability).toBeUndefined();
+    controller.trackStability = true;
+    expect(controller.stats().stability).toMatchObject({ settled: false });
+    controller.trackStability = false;
+    expect(controller.stability()).toBeUndefined();
+  });
+
+  it('settles a dropped box and reads its contact; reset starts settling over', () => {
+    const { box, controller } = setup({ paused: true, trackStability: true });
+    stepFrames(controller, 12); // falling (lands at ≈ 0.096 s)
+    expect(controller.stability()).toMatchObject({ settled: false });
+    expect(controller.isUnstable(box)).toBe(true);
+    stepFrames(controller, 492); // landed, then at rest for well over 0.5 s
+    const settled = controller.stability()!;
+    expect(settled.settled).toBe(true);
+    expect(settled.restingFor).toBeGreaterThan(0.5);
+    expect(settled.friction.loadedContacts).toBe(1);
+    expect(settled.friction.maxUtilization).toBeLessThan(0.01);
+    expect(settled.restSpeed).toBeGreaterThan(0);
+    expect(controller.isUnstable(box)).toBe(false);
+    // Cached per frame: the same object until the next step.
+    expect(controller.stability()).toBe(settled);
+
+    controller.reset();
+    expect(controller.stability()!.settled).toBe(false);
+  });
+
+  it('flags a box sliding on the ground as unstable, and its contact as at the limit', () => {
+    const { world, box, controller } = setup({ paused: true, trackStability: true });
+    stepFrames(controller, 240); // resting
+    const J = world.jolt;
+    const push = new J.Vec3(100, 0, 0); // 1 m/s along the ground
+    world.bodyInterface.SetLinearVelocity(box.jolt.GetID(), push);
+    J.destroy(push);
+    stepFrames(controller, 2);
+    const report = controller.stability()!;
+    expect(report.settled).toBe(false);
+    expect(report.friction.nearSlipping).toBe(1);
+    expect(controller.isUnstable(box)).toBe(true);
+  });
+});

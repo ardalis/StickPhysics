@@ -79,7 +79,7 @@ const overlay = createDebugOverlay(
   document.querySelector<HTMLElement>('#debug-overlay')!,
   // Contact counting slows stepping; only pay for it while the overlay shows it.
   (visible) => {
-    if (sim) sim.countContacts = visible;
+    if (sim) sim.countContacts = sim.trackStability = visible;
   },
 );
 const simControls = bindSimControls({
@@ -185,6 +185,7 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
         ...(sim && { timeScale: sim.timeScale }),
       },
       countContacts: overlay.visible,
+      trackStability: overlay.visible,
       elasticEnergySource: () => d.sticks.reduce((sum, s) => sum + s.stick.elasticEnergy(), 0),
     });
     // A restored snapshot says where the press points are; their JS-side state follows it.
@@ -218,7 +219,9 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
   try {
     for (const s of demo.sticks) {
       const pick = isBuilder ? () => builder.select(s.name) : undefined;
-      const v = view?.addStickView(s.stick, s.stick.params, STICK_COLOR, pick);
+      // Glows while it moves and the scene has not settled, with the overlay shown (#13).
+      const highlight = () => s.stick.segments.some((b) => controller.isUnstable(b));
+      const v = view?.addStickView(s.stick, s.stick.params, STICK_COLOR, pick, { highlight });
       if (v) stickViews.set(s.name, v);
     }
     addPressPointViews(demo);
@@ -349,7 +352,13 @@ function simHook(demo: DemoScene, controller: SimController): SimTestHook {
       return demo.ground.friction;
     },
     get stick() {
-      return { ...demo.stickDefinition, segmentCount: demo.sticks[0]!.stick.params.segmentCount };
+      // An empty builder scene has no sticks (#65): report the segment count the applied
+      // definition would get instead of throwing.
+      const segmentCount =
+        demo.sticks[0]?.stick.params.segmentCount ??
+        physics?.mapStickToSim(demo.stickDefinition).segmentCount ??
+        0;
+      return { ...demo.stickDefinition, segmentCount };
     },
     get bodies() {
       return demo.bodies.map((b) => ({
@@ -377,6 +386,26 @@ function simHook(demo: DemoScene, controller: SimController): SimTestHook {
     },
     get pressRampComplete() {
       return demo.pressPoints?.rampComplete ?? true;
+    },
+    get sticks() {
+      return demo.sticks.map((s) => ({
+        name: s.name,
+        elasticEnergy: s.stick.elasticEnergy(),
+        maxStressRatio: Math.max(0, ...s.stick.jointStressRatios()),
+      }));
+    },
+    get stability() {
+      const s = controller.stability();
+      return (
+        s && {
+          settled: s.settled,
+          restingFor: s.restingFor,
+          maxSpeed: s.maxSpeed,
+          maxFrictionUtilization: s.friction.maxUtilization,
+          nearSlipping: s.friction.nearSlipping,
+          loadedContacts: s.friction.loadedContacts,
+        }
+      );
     },
   };
 }

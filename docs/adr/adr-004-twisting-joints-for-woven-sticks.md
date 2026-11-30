@@ -1,0 +1,210 @@
+---
+title: ADR 004 - Twisting Joints for Woven Sticks, Read Friction From Jolt's Contact Cache
+weight: 4
+---
+
+- **Date:** 2026-11-29
+- **Status:** Proposed
+
+## Context
+
+[#13](https://github.com/ardalis/StickPhysics/issues/13) asks for proof that the engine can hold a
+**multi-stick tensioned weave** in place by friction alone, plus equilibrium detection, a
+per-contact friction readout and a tension visualization. [ADR 001](adr-001-jolt-segmented-stick-bending.md)
+showed static friction holding **one** bent stick between press points (0.000 mm creep at 0.9×
+μ·ΣN). Nothing had yet been woven.
+
+ADR 001 §2 builds a stick from N box segments joined by `HingeConstraint`s about the width axis.
+The hinge "leaves bending as the only free rotation; twist and the stiff width-wise bending are
+locked. That is fine, since the stick is ~25× stiffer across its width." Twist was not measured.
+
+The weave builder (`src/sim/weave.ts`, `buildWeave`) plans each stick's bent centreline so every
+crossing has a 0.1 mm clearance at its closest corner, places the sticks bent with that shape as
+their **rest** shape (so they start stress-free), and then ramps the rest shapes back to straight
+over 0.5 s (`Weave.tension`). The sticks press on each other as they try to straighten, as when a
+bomb is woven by hand. No kinematic bodies, pins or sleeping are involved. Every measurement below
+ran headless in Vitest at the ADR 001 world settings (3840 Hz, 20 velocity steps), on the ground
+slab with the table surface, standard sticks.
+
+### Measurements
+
+**Weaves with ADR 001's hinges (twist locked)**, ζ = 0.5, sticks μ = 0.4:
+
+| Weave                                                 | Sticks | Result after loading                         |
+| ----------------------------------------------------- | ------ | -------------------------------------------- |
+| 4 lines, each stick crossing the other 3, alternating | 4      | relaxed to straight sticks stacked at a tilt |
+| Pentagram, alternating                                | 5      | flew apart at 0.5 s                          |
+| Hexagram (triaxial), alternating                      | 6      | domed up and flew apart at ≈ 1 s             |
+| 3 × 3 basket weave, crossings 35 mm apart             | 6      | rolled apart within 3.5 s                    |
+| Hexagram, μ = 1.0 and μ = 3.0                         | 6      | flew apart (not friction-limited)            |
+
+Sloped planks that cannot twist meet **edge to face** where they cross: a sloping stick's
+underside and the sloping top of the stick under it are not parallel, so they touch at a corner of
+their overlap. An edge contact has no restoring moment against rolling, and the weave rolls and
+tilts apart. More friction does not help, so this is geometry, not friction.
+
+**The same weaves with twisting joints** (bend and twist springs, below):
+
+| Weave                        | Result                                                                  |
+| ---------------------------- | ----------------------------------------------------------------------- |
+| 4 lines / pentagram          | relaxed to straight, tilted sticks (no stored energy)                   |
+| 3 × 3 basket, 35 mm          | **held**: 146 mJ, KE 1e-11 J, µm-level motion (ζ = 0.5)                 |
+| 3 × 3 basket, 38 mm (chosen) | **held for 5 s**: 117.9 mJ, KE ≤ 1.8e-11 J, 6.6 µm in-plane, 22 µm down |
+
+The diagonal weaves relax even with twist because, with three or more directions, tilted straight
+sticks can satisfy every crossing. A basket weave has only two directions: tilting a stick along
+its length or rolling it about its axis does not move one of its crossings relative to the
+others, so a checkerboard of three crossings per stick has no straight solution.
+
+**Crossings on segment centres.** At 40 mm spacing (outer crossings 0.4 cm from a joint) each
+crossing that straddled a joint split into a loaded contact and a lightly loaded sliver at the
+friction limit, and the free tips chattered at ≈ 4 cm/s. At 38 mm (3 segment lengths) every
+crossing sits on the middle of a segment of both sticks and the weave comes to rest.
+
+**Twist inertia.** With the twist joint's long-axis inertia scaled only as far as the joint
+frequency ceiling needs (× 3.5 for the standard stick), the weave kept moving at millimetre scale.
+With × 10, the same floor ADR 002 uses for bending, it came to rest.
+
+**Damping during the hold** (3 × 3 basket, 38 mm, joints' damping ratio after settling):
+
+| ζ during the hold            | 5 s hold                                                        |
+| ---------------------------- | --------------------------------------------------------------- |
+| 0.5 (settling ratio)         | held: KE ≤ 1.8e-11 J, 6.6 µm in-plane, 22 µm vertical           |
+| 0.3, 0.15, 0.05 (play)       | free tips start a growing flutter after 1–2 s (×1.17 per frame) |
+| 0.05, 32 substeps (7680 Hz)  | never settled; mm-scale oscillation                             |
+| 0.05, bend inertia × 15/× 20 | flutter starts later (≈ 2–5 s)                                  |
+| twist ζ 0.5, bend ζ 0.05     | flutter; bend ζ 0.5, twist ζ 0.05: held                         |
+
+The fluttering segments are the free tips beyond the outer crossings, and they touch nothing; the
+weave stays tensioned (stored energy within 0.1%) while they flap. A single twisting-joint stick
+held by three press points is stable at ζ = 0.05, so the joint alone is not unstable. The cause is
+not yet known; it is tracked in [#61](https://github.com/ardalis/StickPhysics/issues/61).
+
+**Friction readout.** Jolt 1.1.2's contact cache keeps, per manifold, the solver's accumulated
+non-penetration impulse per point and the linear and angular friction impulses, and
+`PhysicsSystem::SaveState(…, EStateRecorderState_Contacts)` writes them. Parsed through a
+`StateRecorderJS`, they reproduce statics exactly: a resting box gives ΣF_n = m·g, a box held on a
+15° incline gives F_t / (μ·F_n) = tan θ / μ (within 1%), and a sliding box reads 1.00
+(`src/sim/contact-forces.test.ts`). In the held weave the nine crossings carry 6.5–26 N each at
+≤ 0.37 of their friction limit.
+
+## Problem Statement
+
+What stick joint lets a woven stick bomb hold its tension in the simulation, which weave is the
+smallest that does, and how do we read each contact's friction use without a second contact
+listener?
+
+## Decision
+
+1. **Twisting joints, opt in.** `StickSimOptions.torsion` (`src/sim/stick-mapping.ts`) builds each
+   joint as a `SixDOFConstraint` (`createTwistJoint` in `src/sim/stick-body.ts`): all translation
+   and the width-wise bend (y) locked; position motors with `StiffnessAndDamping` springs on z
+   (bend, k = EI/ℓ, as before) and x (twist, k_t = GJ/ℓ). G = E/16 (`STICK_TORSION`, birch
+   G_LT/E_L ≈ 1/16) and J is the Saint-Venant constant of the w × t rectangle
+   (`torsionConstant`). Each segment's long-axis inertia is scaled by
+   max(10, what the joint frequency ceiling needs) (`twistInertiaScale`). Bend energy, stress and
+   angles use the swing part of a swing-twist split (`src/sim/tension.ts`), which equals the old
+   hinge angle when there is no twist. Hinges stay the default: the presets, ADR 002's rule and
+   every validated test are unchanged.
+2. **Weaves use twisting joints.** `buildWeave` sets `torsion: true` unless told otherwise.
+3. **The smallest weave is the 3 × 3 basket weave** (`BASKET_WEAVE`): six sticks, crossings three
+   segment lengths apart, so each lands on a segment centre.
+4. **The headline hold uses the settling damping ratio** (ζ = 0.5, `STICK_SIM_TUNING`). Joint
+   damping only resists joints bending relative to each other; it cannot hold a stick against
+   sliding, so friction is still what holds the weave. Holding at the play ratio is #61.
+5. **Friction is read from Jolt's contact cache** (`readContacts` in
+   `src/sim/contact-forces.ts`), not from a contact listener. `ContactCounter` keeps the one
+   listener Jolt allows.
+
+## Options Considered
+
+### Option 1: Keep twist-locked hinges and find a weave that holds
+
+**Rejected because:** every weave tried came apart, including at μ = 3 (table above). Rolling on
+edge contacts is geometric, so no friction value or weave layout we found fixes it.
+
+### Option 2: Twisting joints for every stick (change the default)
+
+**Rejected for now because:** it changes the model behind every validated preset (ADR 001's
+release numbers, ADR 002's rule, #9's and #21's tests), and the play-damping flutter is not
+understood yet. Making it the default needs those re-measured: #62.
+
+### Option 3: A `SwingTwistConstraint` per joint
+
+**Not used:** its swing is a cone (both bending axes limited together), whereas a stick needs one
+bending axis free on a spring and the other locked. The six-DOF constraint expresses exactly that.
+
+### Option 4: Estimate contact forces from each body's force balance
+
+**Rejected because:** with several contacts on one segment, the split between them is
+indeterminate, and it needs the hinges' internal impulses in their own axes. The contact cache has
+Jolt's own numbers.
+
+### Option 5: A contact listener hub for the friction readout
+
+**Rejected because:** `OnContactAdded`/`OnContactPersisted` run before the solver, so they carry
+the manifold but no impulses. They cannot give friction use.
+
+### Option 6: Opt-in twisting joints, basket weave, contact-cache readout (chosen)
+
+As in the Decision. It proves the weave holds without changing any existing stick.
+
+## Rationale
+
+The torsion measurements isolate the cause: the same 3 × 3 basket weave rolled apart with hinges
+and held with twist joints, with nothing else changed. A real popsicle stick twists easily
+(GJ ≈ 0.22·EI), and woven sticks visibly do, so the twist DOF is physical. Reading the solver's own
+impulses gives a utilization that is exact by construction and needs no listener, which keeps
+#11's contact counter working as it is.
+
+## Consequences
+
+### Positive
+
+- `src/sim/weave.test.ts` proves it: `BASKET_WEAVE` settles 1.5 s after loading, then holds for
+  5 s with KE ≤ 1.8e-11 J, 6.6 µm in-plane and 22 µm vertical movement (inside Jolt's 0.1 mm
+  penetration slop), 117.9 mJ stored (stable within 0.1%), peak stress 62% of birch's modulus of
+  rupture, every load-bearing contact at ≤ 0.37 of μ. With stick friction lowered to 0.02 the same
+  weave springs apart, so friction is what holds it.
+- #14 has a working bomb to build presets from, and `buildWeave` builds any over/under design.
+- The friction readout is exact and costs one state save per read.
+
+### Negative
+
+- **The hold is proven at ζ = 0.5, not the play ratio 0.05.** At ζ ≤ 0.3 the free tips flutter.
+  Explosion work (#15) at play damping will hit this. Mitigation: settle at ζ = 0.5
+  (`Weave.setDampingRatio` / `SegmentedStick.setDampingRatio` switch later);
+  [#61](https://github.com/ardalis/StickPhysics/issues/61).
+- **The readout depends on Jolt's binary state layout.** A Jolt upgrade could change it.
+  Mitigation: the parser bounds-checks, and the statics tests fail loudly if the layout moves.
+- **Statically indeterminate contacts read high.** A stick lying on the ground can sit at a
+  friction ratio of 1 without moving: it landed slightly bent and friction holds that residual
+  bend. The overlay's "near slip" count therefore means "at the limit", not "moving". Contacts under
+  1% of the largest contact force are left out of the summary (`LOAD_BEARING_SHARE`).
+- **Twisting joints cost more** (a six-DOF constraint per joint) and add × 10 long-axis inertia,
+  which slows a woven stick's roll after release, as × 10 bend inertia already slows its spin.
+- **Diagonal weaves still do not hold** (the classic 4- and 5-stick bombs). A tilted straight-stick
+  solution exists for them in this model; real ones may rely on effects not modelled here
+  (width-wise bending, stick-end shape).
+
+## Open Issues
+
+- The play-damping tip flutter (cause unknown: not the joint alone, not the timestep, not
+  inertia): [#61](https://github.com/ardalis/StickPhysics/issues/61).
+- Whether twisting joints should become the default for all sticks (Option 2):
+  [#62](https://github.com/ardalis/StickPhysics/issues/62).
+
+## Future Considerations
+
+- Re-run `weave.test.ts` when Jolt or the world settings change; it is the regression test for
+  weaves.
+- If diagonal bombs are wanted (#14), revisit with width-wise bending free on a stiff spring.
+
+## Related Links
+
+- Issue [#13](https://github.com/ardalis/StickPhysics/issues/13), plan
+  [`docs/plans/2026-11-29-issue-013-stability.md`](../plans/2026-11-29-issue-013-stability.md)
+- [ADR 001](adr-001-jolt-segmented-stick-bending.md) (§2 hinge model, extended here),
+  [ADR 002](adr-002-per-stick-segment-tuning.md) (joint frequency ceiling)
+- Jolt `ContactConstraintManager.cpp` (`CachedManifold::SaveState`,
+  `CachedContactPoint::SaveState`)

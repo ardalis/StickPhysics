@@ -54,12 +54,51 @@ export {
 export { kineticEnergy, totalKineticEnergy, type ElasticEnergySource } from './energy';
 export { ContactCounter } from './contacts';
 export {
+  readContacts,
+  summarizeFriction,
+  NEAR_SLIP_UTILIZATION,
+  LOAD_BEARING_SHARE,
+  loadBearingForce,
+  type ContactReading,
+  type FrictionSummary,
+} from './contact-forces';
+export {
+  EquilibriumDetector,
+  peakPointSpeed,
+  DEFAULT_REST_SPEED,
+  DEFAULT_SETTLE_TIME,
+  type EquilibriumOptions,
+  type EquilibriumState,
+} from './equilibrium';
+export { MODULUS_OF_RUPTURE_PA, bendAngle, twistAngle, stressRatioPerRadian } from './tension';
+export {
+  BASKET_WEAVE,
+  basketWeave,
+  buildWeave,
+  planWeave,
+  heightAt,
+  slopeAt,
+  headingRotation,
+  DEFAULT_WEAVE_CLEARANCE,
+  PROFILE_DEGREE,
+  type BuildWeaveOptions,
+  type Weave,
+  type WeaveCrossing,
+  type WeaveCrossingSpec,
+  type WeaveDesign,
+  type WeavePlan,
+  type WeaveProfile,
+  type WeaveStickSize,
+  type WeaveStickSpec,
+} from './weave';
+export {
   SimController,
   MIN_TIME_SCALE,
   MAX_TIME_SCALE,
   clampTimeScale,
   type SimControllerOptions,
   type SimStats,
+  type StabilityReport,
   type ResetTarget,
 } from './sim-controller';
 export {
@@ -75,6 +114,7 @@ export {
   SegmentedStick,
   createStick,
   jointAnglesFromRotations,
+  twistAnglesFromRotations,
   type CreateStickOptions,
   type SegmentPose,
   type StickPlacement,

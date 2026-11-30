@@ -352,7 +352,13 @@ function simHook(demo: DemoScene, controller: SimController): SimTestHook {
       return demo.ground.friction;
     },
     get stick() {
-      return { ...demo.stickDefinition, segmentCount: demo.sticks[0]!.stick.params.segmentCount };
+      // An empty builder scene has no sticks (#65): report the segment count the applied
+      // definition would get instead of throwing.
+      const segmentCount =
+        demo.sticks[0]?.stick.params.segmentCount ??
+        physics?.mapStickToSim(demo.stickDefinition).segmentCount ??
+        0;
+      return { ...demo.stickDefinition, segmentCount };
     },
     get bodies() {
       return demo.bodies.map((b) => ({

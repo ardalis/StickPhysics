@@ -52,6 +52,7 @@ describe('PhysicsWorld configuration', () => {
     expect(ps.mLinearCastThreshold).toBeCloseTo(0.1, 6);
     expect(ps.mManifoldTolerance).toBeCloseTo(0.001, 6);
     expect(ps.mMaxPenetrationDistance).toBeCloseTo(0.2, 6);
+    expect(ps.mMinVelocityForRestitution).toBeCloseTo(1, 6);
     expect(ps.mAllowSleeping).toBe(false);
     expect(readVec3(world.system.GetGravity())).toEqual({ x: 0, y: -GRAVITY_SIM, z: 0 });
   });

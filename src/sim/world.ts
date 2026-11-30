@@ -54,6 +54,8 @@ export interface PhysicsSettings {
   readonly linearCastThreshold: number;
   readonly manifoldTolerance: number;
   readonly maxPenetrationDistance: number;
+  /** Contacts approaching slower than this (cm/s) do not bounce; see the default's comment. */
+  readonly minVelocityForRestitution: number;
 }
 
 export const DEFAULT_PHYSICS_SETTINGS: PhysicsSettings = Object.freeze({
@@ -64,6 +66,16 @@ export const DEFAULT_PHYSICS_SETTINGS: PhysicsSettings = Object.freeze({
   linearCastThreshold: 0.1,
   manifoldTolerance: 0.001,
   maxPenetrationDistance: 0.2,
+  // Jolt's default is 1 unit/s, meant as 1 m/s; here it is 1 cm/s, and that is the value we want
+  // (#63). At 100 cm/s every drop under ~5 cm would land dead, while a real birch stick (e ≈ 0.3)
+  // dropped 2 cm bounces ~1.8 mm. 1 cm/s is above the approach speed gravity gives a resting
+  // contact in one substep (g·dt ≈ 0.26 cm/s at 3840 Hz, 0.51 at 1920 Hz), so resting contacts do
+  // not bounce, and the bounces it drops are invisible (rebound ≤ e²v²/2g ≈ 0.5 µm).
+  // Other length/velocity defaults reviewed in #63 and left alone: mBodyPairCacheMaxDeltaPositionSq
+  // and mContactPointPreserveLambdaMaxDistSq read as 100× smaller lengths, which is only stricter
+  // caching; mPointVelocitySleepThreshold (0.03 m/s → 0.03 cm/s) must be scaled if sleeping is
+  // ever turned on.
+  minVelocityForRestitution: 1, // cm/s
 });
 
 /**
@@ -305,6 +317,7 @@ export class PhysicsWorld {
     ps.mLinearCastThreshold = s.linearCastThreshold;
     ps.mManifoldTolerance = s.manifoldTolerance;
     ps.mMaxPenetrationDistance = s.maxPenetrationDistance;
+    ps.mMinVelocityForRestitution = s.minVelocityForRestitution;
     ps.mAllowSleeping = BODY_DEFAULTS.allowSleeping;
     this.system.SetPhysicsSettings(ps);
   }

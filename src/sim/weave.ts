@@ -247,21 +247,35 @@ function wovenSegmentCounts(
 export const WOVEN_BOMB_CROSSING_SEGMENTS = 3;
 
 /**
+ * The segment count of the woven bomb's `definition` sticks (#99): {@link wovenSegmentCount}'s,
+ * as {@link buildWeave} would pick it, if that leaves room for the outer crossings
+ * {@link WOVEN_BOMB_CROSSING_SEGMENTS} segments out (at least 7 segments), otherwise the stick's
+ * default. At 5 segments, 3 segment lengths out is past the end of the crossing sticks, so the
+ * bomb could not be built. Standard 9, mini 7, jumbo 7 (its default is 9). The bomb's builders
+ * pass it to {@link buildWeave} as `sim.segmentCount`.
+ */
+export function wovenBombSegmentCount(definition: StickDefinition): number {
+  const params = mapStickToSim(definition);
+  const woven = wovenSegmentCount(definition, params.segmentHalfExtents.z * 2);
+  return woven >= 2 * WOVEN_BOMB_CROSSING_SEGMENTS + 1 ? woven : params.segmentCount;
+}
+
+/**
  * The woven bomb's crossing spacing for `definition` sticks, cm (#15, #99):
- * {@link WOVEN_BOMB_CROSSING_SEGMENTS} segment lengths at the segment count {@link buildWeave}
- * gives the stick, so each crossing lands on the middle of a segment of both sticks: 38.1 mm for
- * the standard stick (9 segments), 27.9 mm for mini (7), and 64.3 mm for jumbo, which is woven on
- * 7 segments instead of 9 (`wovenSegmentCount`).
+ * {@link WOVEN_BOMB_CROSSING_SEGMENTS} segment lengths at {@link wovenBombSegmentCount}, so each
+ * crossing lands on the middle of a segment of both sticks: 38.0 mm for the standard stick (9
+ * segments), 27.9 mm for mini (7), and 64.3 mm for jumbo, which is woven on 7 segments instead of
+ * 9.
  */
 export function wovenBombSpacing(definition: StickDefinition): number {
-  const params = mapStickToSim(definition);
-  const segmentCount = wovenSegmentCount(definition, params.segmentHalfExtents.z * 2);
-  return (WOVEN_BOMB_CROSSING_SEGMENTS * params.length) / segmentCount;
+  const { length } = mapStickToSim(definition);
+  return (WOVEN_BOMB_CROSSING_SEGMENTS * length) / wovenBombSegmentCount(definition);
 }
 
 /**
  * #15's woven bomb for `definition` sticks: a 3 × 3 {@link basketWeave} at
- * {@link wovenBombSpacing}. For the standard stick it is {@link BASKET_WEAVE}.
+ * {@link wovenBombSpacing}. For the standard stick it is {@link BASKET_WEAVE}. Build it with
+ * {@link wovenBombSegmentCount} segments per stick.
  */
 export function wovenBombDesign(definition: StickDefinition): WeaveDesign {
   return { ...basketWeave('basket-3x3', 3, wovenBombSpacing(definition)), definition };

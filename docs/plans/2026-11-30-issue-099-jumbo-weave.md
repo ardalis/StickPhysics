@@ -134,9 +134,35 @@ crossingWidth)` (in `stick-mapping.ts`, no Jolt): the stick's default segment co
 
 ### Phase 5: independent review
 
-- [ ] A separate agent with fresh context reviews the full diff against #99: correctness, missed
+- [x] A separate agent with fresh context reviews the full diff against #99: correctness, missed
       requirements, test coverage, regressions, security, performance, accessibility
-- [ ] Address every significant finding, or record here why not
+- [x] Address every significant finding, or record here why not
+
+Review findings (fresh-context agent: no state bugs; renderer, replay, test hook, planner, overlap
+and crossing checks all read the built stick's params, not its definition). Addressed:
+
+1. **Important: a woven bomb that could not be built.** For custom sticks that the rule drops to 5
+   segments (width between L/7 and L/5, e.g. 114 × 20 mm, 150 × 25 mm), 3 segments out is past
+   the crossing sticks' ends: `DemoScene` threw "listed as crossing, but they do not cross",
+   where before #99 those bombs built (and armed). Now `wovenBombSegmentCount` uses the woven
+   count only from 7 segments up, otherwise the default as before, and the bomb's builders pass it
+   to `buildWeave`. `woven-layout.test.ts` builds the bomb for 114 × 20, 150 × 25 and 65 × 10 mm
+   sticks.
+2. **Important: the "no spacing avoids it" claim overreached.** Measured five custom sticks the
+   rule applies to (ADR 004's table): three never came to rest at their default count and all
+   five armed and held on fewer segments; two (114 × 16, 150 × 20) armed at both. The ADR, the
+   `wovenSegmentCount` doc and the domain skill now say a crossing over a joint _can_ chatter.
+3. Nit: 38.1 → 38.0 mm in `wovenBombSpacing`'s doc.
+4. Nit: the Stick panel's summary shows jumbo as 9 × 16.7 mm, while the woven bomb weaves it on 7. Not changed: the panel describes the stick's default tuning, which every non-woven scene
+   uses. Recorded here and in the PR.
+5. Nit: the fit test assumes square crossings and does not look at where a crossing falls.
+   Documented in `wovenSegmentCount` and the ADR; builder weaves still go through the bounded
+   Settle.
+6. Nit: the jumbo hold test could not see the sliver failure (it asserted ≥ 9 load-bearing
+   contacts only). It now also asserts ≤ 12 (measured 9; the old layout had 20).
+7. Nits 7–9 (ground contacts near the limit are under the load-bearing threshold, crossings near
+   the rounded ends, no browser test for the jumbo bomb): documented under Observations; the
+   `DemoScene` path is covered headless.
 
 ### Phase 6: verification and PR
 
@@ -158,6 +184,9 @@ crossingWidth)` (in `stick-mapping.ts`, no Jolt): the stick's default segment co
 - **Mixed weaves.** In the builder, a stick crossed by a wider stick is woven on fewer segments
   (a standard stick under jumbo ones: 5). That was not measured beyond the unit test; such weaves
   still go through the builder's bounded Settle.
+- **Pre-existing:** a custom stick whose _default_ count is below 7 (a short, stiff stick that
+  `simTuningFor` gives 5 or 3 segments) also puts the bomb's outer crossings 3 segments out, past
+  its ends; that was so before #99 and is unchanged.
 - **Coarser bending.** Woven jumbo sticks bend on 7 segments, as mini sticks always do.
 
 ## Assumptions

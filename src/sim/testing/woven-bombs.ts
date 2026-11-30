@@ -7,7 +7,13 @@ import { vec3 } from '../math';
 import { DEFAULT_STICK, stickDefinitionToSI, type StickDefinition } from '../stick-definition';
 import { STICK_SIM_TUNING } from '../stick-mapping';
 import { accelerationToSim, energyToSim } from '../units';
-import { buildWeave, wovenBombDesign, type Weave, type WeaveDesign } from '../weave';
+import {
+  buildWeave,
+  wovenBombDesign,
+  wovenBombSegmentCount,
+  type Weave,
+  type WeaveDesign,
+} from '../weave';
 import { WeaveLoader } from '../weave-loader';
 import { PhysicsWorld } from '../world';
 
@@ -120,7 +126,10 @@ export function loadWovenBomb(design: WeaveDesign, options: WovenBombGround = {}
       stickDefinitionToSI(definition).staticFriction,
     );
     const weave = buildWeave(world, design, {
-      sim: { dampingRatio: STICK_SIM_TUNING.settlingDampingRatio },
+      sim: {
+        dampingRatio: STICK_SIM_TUNING.settlingDampingRatio,
+        segmentCount: wovenBombSegmentCount(definition),
+      },
     });
     const loader = new WeaveLoader(world, weave, { playDampingRatio: definition.dampingRatio });
     const maxFrames = Math.round(WOVEN_BOMB_MAX_ARM_TIME / world.frameDt);

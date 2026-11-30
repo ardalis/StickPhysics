@@ -11,4 +11,6 @@ import { JUMBO_MIN_STORED, WEAVE_PERTURBATION_GROUPS } from './testing/woven-bom
 describeArmAndHold(WEAVE_PERTURBATION_GROUPS.hold, {
   definition: STICK_PRESETS.jumbo,
   minStored: JUMBO_MIN_STORED,
+  // One per crossing (measured 9); the old layout's split crossings had 20.
+  maxLoadBearing: 12,
 });

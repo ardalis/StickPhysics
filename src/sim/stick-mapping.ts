@@ -394,11 +394,16 @@ export function simTuningFor(def: StickDefinition): StickSimTuning {
  * {@link MIN_TWIST_SEGMENT_COUNT} (a woven stick needs twisting joints). If none fits, the
  * default count stands.
  *
- * Why: a crossing wider than a segment always covers a joint, so it splits into a loaded contact
- * and lightly loaded slivers on the next segment that sit at the friction limit, and the weave's
- * tips chatter for good instead of coming to rest. A jumbo stick (18 mm wide, 16.7 mm segments at
- * N = 9) is the case: its woven bomb never armed. At N = 7 (21.4 mm) it arms in 1 s. The
+ * Why: a crossing wider than a segment always covers a joint, and it can split into a loaded
+ * contact and lightly loaded slivers on the next segment that sit at the friction limit, so the
+ * weave's tips chatter for good instead of coming to rest. The jumbo stick (18 mm wide, 16.7 mm
+ * segments at N = 9) is the case: its woven bomb never armed, and at N = 7 (21.4 mm) it arms in
+ * 1 s. Not every such weave chatters (a 114 × 16 mm or 150 × 20 mm stick's bomb arms at N = 9 as
+ * well as at 7), but none measured did worse on fewer segments (ADR 004's #99 amendment). The
  * standard (10 mm on 12.7 mm) and mini (6 mm on 9.3 mm) sticks keep their counts.
+ *
+ * The width is compared as if the sticks cross square: a stick crossing at angle θ covers
+ * w / sin θ along this one, and this does not check where along the stick a crossing falls.
  *
  * Throws a `RangeError` if `def` is invalid or `crossingWidth` is not a finite number ≥ 0.
  */

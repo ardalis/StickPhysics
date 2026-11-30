@@ -15,6 +15,7 @@ import {
   basketWeave,
   buildWeave,
   wovenBombDesign,
+  wovenBombSegmentCount,
   wovenBombSpacing,
   type WeaveDesign,
 } from './weave';
@@ -61,6 +62,37 @@ describe('wovenSegmentCount', () => {
   it('rejects a crossing width that is not a finite number ≥ 0', () => {
     for (const w of [-0.1, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() => wovenSegmentCount(jumbo, w)).toThrow(RangeError);
+    }
+  });
+});
+
+describe("the woven bomb's segment count", () => {
+  it('is the woven count for the presets', () => {
+    expect(wovenBombSegmentCount(standard)).toBe(9);
+    expect(wovenBombSegmentCount(mini)).toBe(7);
+    expect(wovenBombSegmentCount(jumbo)).toBe(7);
+  });
+
+  it('keeps the default where the woven count leaves no room for crossings 3 segments out', () => {
+    // 114 × 20 mm: 20 mm fits only on 5 segments (22.8 mm), where 3 segments out (68 mm) is past
+    // the 57 mm half-length. The bomb keeps 9 segments, as before #99.
+    const wide = { ...standard, name: 'Wide', widthMm: 20 };
+    expect(wovenSegmentCount(wide, width(wide))).toBe(5);
+    expect(wovenBombSegmentCount(wide)).toBe(9);
+    expect(wovenBombSpacing(wide)).toBeCloseTo((3 * length(wide)) / 9, 12);
+  });
+
+  it.each([
+    { ...standard, name: '114 × 20 mm', widthMm: 20 },
+    { ...jumbo, name: '150 × 25 mm', widthMm: 25 },
+    { ...mini, name: '65 × 10 mm', widthMm: 10 },
+  ])('builds the bomb for a $name stick, every stick on the same count', (stick) => {
+    const scene = new DemoScene({ preset: 'basket-weave', stick });
+    try {
+      const counts = scene.sticks.map((s) => s.stick.params.segmentCount);
+      expect(new Set(counts)).toEqual(new Set([wovenBombSegmentCount(stick)]));
+    } finally {
+      scene.dispose();
     }
   });
 });

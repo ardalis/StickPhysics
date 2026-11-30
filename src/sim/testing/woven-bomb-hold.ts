@@ -118,6 +118,11 @@ export interface ArmAndHoldOptions {
   readonly definition?: StickDefinition;
   /** Least stored energy once armed, sim units. Default 0.1 J (the standard bomb stores ≈ 118 mJ). */
   readonly minStored?: number;
+  /**
+   * Most load-bearing contacts allowed: one per crossing plus a margin, where crossings that cover
+   * a joint split into extra contacts (#99: 20 for 9 crossings). Default: no limit.
+   */
+  readonly maxLoadBearing?: number;
 }
 
 /**
@@ -155,6 +160,9 @@ export function describeArmAndHold(
 
     it('keeps every load-bearing contact inside its friction cone, with margin', () => {
       expect(run.loadBearing).toBeGreaterThanOrEqual(9); // the nine crossings
+      if (options.maxLoadBearing !== undefined) {
+        expect(run.loadBearing).toBeLessThanOrEqual(options.maxLoadBearing);
+      }
       expect(run.maxUtilization).toBeLessThan(MAX_LOAD_BEARING_UTILIZATION);
     });
   });

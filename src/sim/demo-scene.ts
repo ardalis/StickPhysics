@@ -38,6 +38,7 @@ import {
   createStickOnProfile,
   weaveDesignFromDescription,
   wovenBombDesign,
+  wovenBombSegmentCount,
   type Weave,
 } from './weave';
 import { PhysicsWorld, type SimBody, type WorldOptions } from './world';
@@ -247,7 +248,10 @@ function buildWovenBomb(
 ): { sticks: SceneStick[]; loader: WeaveLoader } {
   const design = wovenBombDesign(definition);
   const weave = buildWeave(world, design, {
-    sim: { dampingRatio: STICK_SIM_TUNING.settlingDampingRatio },
+    sim: {
+      dampingRatio: STICK_SIM_TUNING.settlingDampingRatio,
+      segmentCount: wovenBombSegmentCount(definition),
+    },
   });
   const loader = new WeaveLoader(world, weave, { playDampingRatio: definition.dampingRatio });
   const sticks = weave.sticks.map((stick, i) => ({

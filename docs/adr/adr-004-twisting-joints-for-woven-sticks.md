@@ -283,22 +283,40 @@ contacts stay steady, so this is not #84's whole-weave rocking. Kinetic energy s
 0.75–2 × 10⁻⁹ J for 15 s with no trend, and the stored energy stays put.
 
 **Why.** A jumbo stick is wider (18 mm) than its own segments (150 / 9 = 16.7 mm). The stick
-that crosses it therefore always covers a joint. Each crossing splits into a loaded contact and
-lightly loaded slivers (0.04–0.5 N) on the next segment, at 0.65–0.9 of their friction limit: 20
-load-bearing contacts for 9 crossings. `BASKET_WEAVE`'s spacing rule exists to avoid this failure
-("a crossing straddling a joint ... the free tips chattered"), but no spacing avoids it when the
-crossing is wider than a segment. Standard (10 mm on 12.7 mm segments) and mini (6 mm on 9.3 mm)
-sticks fit. Jumbo does not.
+that crosses it therefore always covers a joint. Here each crossing splits into a loaded contact
+and lightly loaded slivers (0.04–0.5 N) on the next segment, at 0.65–0.9 of their friction limit:
+20 load-bearing contacts for 9 crossings. `BASKET_WEAVE`'s spacing rule exists to avoid this
+failure ("a crossing straddling a joint ... the free tips chattered"), and when the crossing is
+wider than a segment, spacing alone cannot keep it off a joint. Standard (10 mm on 12.7 mm
+segments) and mini (6 mm on 9.3 mm) sticks fit; jumbo does not. A crossing over a joint does not
+always chatter, though. On custom sticks, with the bomb as designed (one layout each, arm cap
+10 s, then 5 s at play damping):
+
+| Stick (L × w × t, mm) | At its default N             | On fewer segments (the rule's N) |
+| --------------------- | ---------------------------- | -------------------------------- |
+| 150 × 18 × 1.8, jumbo | N = 9: never at rest         | N = 7: arms at 1.0 s, holds      |
+| 150 × 18 × 2.2        | N = 9: never at rest         | N = 7: arms at 1.25 s, holds     |
+| 114 × 14 × 2          | N = 9: never at rest         | N = 7: arms at 1.19 s, holds     |
+| 114 × 16 × 2          | N = 9: arms at 1.77 s, holds | N = 7: arms at 1.13 s, holds     |
+| 150 × 20 × 1.8        | N = 9: arms at 1.35 s, holds | N = 7: arms at 1.00 s, holds     |
+| 114 × 25 × 2          | N = 9: arms, then 0.23 cm/s  | (nothing narrower fits)          |
+
+None did worse on fewer segments, and three of five came to rest only there.
 
 **Decision.** `wovenSegmentCount` (`stick-mapping.ts`) gives a woven stick its default segment
 count (ADR 002) if the widest stick that crosses it fits on one segment. If not, it gives the
 largest count below that, in steps of two, that it fits on, but no fewer than
 `MIN_TWIST_SEGMENT_COUNT` (5). If even that does not fit, the stick keeps its default count.
-`buildWeave` applies this to every stick unless the caller passes a segment count. The woven bomb
-spaces its crossings 3 segments apart at that count (`wovenBombSpacing`). Standard and mini
-sticks keep 9 and 7 segments at 38 mm and 27.9 mm, so nothing measured before changes. Jumbo
-sticks are woven on 7 segments (21.4 mm) at 64.3 mm. Only woven sticks change: every other jumbo
-scene keeps N = 9.
+`buildWeave` applies this to every stick unless the caller passes a segment count. The width is
+compared as for a square crossing, and the rule does not check where a crossing falls along the
+stick: a builder weave at an angle, or with crossings off segment centres, can still put a
+crossing over a joint. The woven bomb builds its sticks on `wovenBombSegmentCount`, which is that
+count if its outer crossings, 3 segments out, still land on the sticks (7 segments or more). If
+not, it uses the default count, as before #99: at 5 segments, 3 segments out is past the sticks'
+ends, and the bomb could not be built. It spaces its crossings 3 of those segments apart
+(`wovenBombSpacing`). Standard and mini sticks keep 9 and 7 segments at 38.0 mm and 27.9 mm, so
+nothing measured before changes. Jumbo sticks are woven on 7 segments (21.4 mm) at 64.3 mm. Only
+woven sticks change: every other jumbo scene keeps N = 9.
 
 | Jumbo bomb layout (20 perturbations: spacing 0, ±0.05, ±0.1 mm × jitter 0, ±1e-9, 1e-6) | Armed ≤ 8 s, then still for 5 s   | Stored    | Peak stress / rupture |
 | --------------------------------------------------------------------------------------- | --------------------------------- | --------- | --------------------- |

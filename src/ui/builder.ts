@@ -17,6 +17,7 @@ import {
   EMPTY_SCENE,
   addStick,
   duplicateStick,
+  isWoven,
   removeStick,
   sceneDescriptionErrors,
   updateStick,
@@ -174,6 +175,17 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
   const undo = () => restore(history.undo(), 'Undone.', () => history.redo());
   const redo = () => restore(history.redo(), 'Redone.', () => history.undo());
 
+  /**
+   * In a woven scene (#14) the weave sets each stick's height, tilt and bend: says so and returns
+   * true (the edit is not applied). False in a plain scene.
+   */
+  const refuseInWeave = (): boolean => {
+    if (!isWoven(history.present)) return false;
+    status = 'In a woven bomb the weave sets each stick’s height, tilt and bend.';
+    render();
+    return true;
+  };
+
   const panel = bindBuilderPanel({
     onAdd: () =>
       run(() => {
@@ -186,6 +198,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       run(() => {
         const stick = history.present.sticks.find((s) => s.id === id);
         if (!stick) return;
+        if ((field === 'lift' || field === 'tilt') && refuseInWeave()) return;
         const next = updateStick(history.present, id, { pose: posePatch(stick, field, display) });
         // No status message: the field shows the value, and typing would flood a screen reader.
         commit(next, '', `${id}:${field}`);
@@ -193,7 +206,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     onBendEdit: (id, index, field, display) =>
       run(() => {
         const stick = history.present.sticks.find((s) => s.id === id);
-        if (!stick?.pose.bend?.[index]) return;
+        if (!stick?.pose.bend?.[index] || refuseInWeave()) return;
         const next = updateStick(history.present, id, {
           pose: bendPatch(stick, index, field, display),
         });
@@ -201,6 +214,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       }),
     onBendAdd: (id) =>
       run(() => {
+        if (refuseInWeave()) return;
         const stick = history.present.sticks.find((s) => s.id === id);
         const patch = stick && addBendPointPatch(stick);
         if (!patch) return;
@@ -259,7 +273,9 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     if (rebuildPending && !rebuildNow(() => history.discard())) return;
     if (!attached || !attached.settler.startSettle()) return;
     if (!attached.controller.playing) attached.controller.play();
-    status = 'Settling: every stick is released under extra damping.';
+    status = attached.scene.builderWeave
+      ? 'Settling: the weave is loaded and every stick released under extra damping.'
+      : 'Settling: every stick is released under extra damping.';
     options.playbackChanged();
     render();
   }
@@ -324,9 +340,12 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       attached?.unbind();
       attached = undefined;
       if (next) {
+        // A woven scene (#14) is loaded by Settle, and settles for longer.
         const settler = new SceneSettler(
           next.scene.world,
           next.scene.sticks.map((s) => s.stick),
+          undefined,
+          next.scene.builderWeave,
         );
         const unbind = settler.bind(next.controller);
         attached = { ...next, settler, unbind };

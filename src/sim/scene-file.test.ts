@@ -17,6 +17,7 @@ import {
   serializeSceneFile,
   type SceneConfiguration,
 } from './scene-file';
+import { basketWeaveDescription } from './woven-scenes';
 import { STICK_PRESETS, mergeStickDefinition } from './stick-definition';
 
 const standard = STICK_PRESETS.standard;
@@ -181,8 +182,8 @@ describe('version 2: bent builder sticks (#47)', () => {
     }),
   };
 
-  it('is the version written', () => {
-    expect(SCENE_FILE_VERSION).toBe(2);
+  it('is written since version 2', () => {
+    expect(SCENE_FILE_VERSION).toBeGreaterThanOrEqual(2);
   });
 
   it('round-trips a bend, to the micrometre, and writes none for a straight stick', () => {
@@ -231,6 +232,64 @@ describe('version 2: bent builder sticks (#47)', () => {
       offset: i === 1 ? -0.5 : 0.5,
     }));
     expect(errorsFor(tooTight)[0]).toMatch(/^Stick 1: the bend is too tight/);
+  });
+});
+
+describe('version 3: woven scenes (#14)', () => {
+  it('reads a version 2 file (#47, before woven scenes) as a scene without crossings', () => {
+    const v2 = doc();
+    v2.version = 2;
+    delete v2.scene.crossings;
+    expect(parseSceneFile(JSON.stringify(v2))).toEqual({ ok: true, configuration });
+    const v1 = doc();
+    v1.version = 1;
+    delete v1.scene.crossings;
+    for (const stick of v1.scene.sticks) delete stick.pose.bend;
+    expect(parseSceneFile(JSON.stringify(v1))).toEqual({ ok: true, configuration });
+  });
+
+  const woven: SceneConfiguration = {
+    ...configuration,
+    preset: 'builder',
+    description: basketWeaveDescription(standard),
+  };
+
+  it('round-trips a woven description, crossings included', () => {
+    const text = serializeSceneFile(woven);
+    expect(JSON.parse(text).scene.crossings).toHaveLength(9);
+    expect(parseSceneFile(text)).toEqual({ ok: true, configuration: woven });
+    expect(JSON.parse(serializeSceneFile(configuration)).scene.crossings).toEqual([]);
+  });
+
+  it('renumbers the crossings with the sticks', () => {
+    const d = JSON.parse(serializeSceneFile(woven));
+    const renamed = (id: string) => `stick-${100 + Number(id.slice(6))}`;
+    for (const stick of d.scene.sticks) stick.id = renamed(stick.id);
+    for (const c of d.scene.crossings)
+      Object.assign(c, { a: renamed(c.a), b: renamed(c.b), over: renamed(c.over) });
+    expect(parseSceneFile(JSON.stringify(d))).toEqual({ ok: true, configuration: woven });
+  });
+
+  it('refuses crossings that are malformed, unknown, or more than the sticks can make', () => {
+    const withCrossings = (crossings: unknown) => {
+      const d = JSON.parse(serializeSceneFile(woven));
+      d.scene.crossings = crossings;
+      return d;
+    };
+    expect(errorsFor(withCrossings({}))).toEqual(['The builder scene’s crossings must be a list.']);
+    // Absent reads as none: a woven scene without them is a plain one.
+    const plain = parseSceneFile(JSON.stringify(withCrossings(undefined)));
+    expect(plain.ok && plain.configuration.description.crossings).toBeUndefined();
+    expect(errorsFor(withCrossings([{ a: 'stick-1', b: 3, over: 'stick-1' }]))).toEqual([
+      'Crossing 1: a, b and over must be stick ids like stick-1.',
+    ]);
+    expect(errorsFor(withCrossings(['x']))).toEqual(['Crossing 1 is not a crossing.']);
+    expect(errorsFor(withCrossings([{ a: 'stick-1', b: 'stick-9', over: 'stick-1' }]))[0]).toMatch(
+      /not in the scene/,
+    );
+    expect(errorsFor(withCrossings(new Array(16).fill(woven.description.crossings![0])))).toEqual([
+      'The builder scene lists more crossings (16) than its sticks can make.',
+    ]);
   });
 });
 

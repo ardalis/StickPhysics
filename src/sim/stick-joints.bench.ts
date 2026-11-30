@@ -15,7 +15,7 @@
  * within one run, not across runs.
  */
 import { test } from 'vitest';
-import { GROUND_HALF_EXTENTS } from './ground';
+import { addGround } from './ground';
 import { quatFromAxisAngle, vec3 } from './math';
 import { createStick } from './stick-body';
 import { STICK_PRESETS } from './stick-definition';
@@ -52,14 +52,6 @@ function pile(torsion: boolean): PhysicsWorld {
   }
   stepFor(world, 1);
   return world;
-}
-
-function addGround(world: PhysicsWorld): void {
-  world.addBox({
-    halfExtents: GROUND_HALF_EXTENTS,
-    position: vec3(0, -GROUND_HALF_EXTENTS.y, 0),
-    motion: 'static',
-  });
 }
 
 /** The basket weave on the ground, built with `torsion` and stepped into its tensioning ramp. */

@@ -34,7 +34,7 @@ branch, which reads `MAX_JOINT_FREQUENCY` while it is being defined, so the modu
 load. Both now map with `torsion: false` explicitly. The bend frequency does not depend on twist.
 
 **The `src/sim` suite with twist joints as the default** (run on this branch after merging #85's
-explosion triggers): 441 of 454 tests pass, 13 fail. One failure is #85's small-poke test timing
+explosion triggers, before #81 and #88): 441 of 454 tests pass, 13 fail. One failure is #85's small-poke test timing
 out at 5 s in the loaded full run; run alone, `explosion.test.ts` passes 9 of 9 with twist joints
 as the default, the poke taking 2.3–2.5 s on either model. Five
 of the failures only check the default or the mapping's numbers (long-axis inertia × 10, the

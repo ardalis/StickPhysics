@@ -21,7 +21,8 @@ description: How to write deterministic, headless Vitest tests for StickPhysics 
 ## Helpers worth creating (in `src/sim/testing/` or similar)
 
 - `stepFor(world, seconds, dt)`: steps a fixed number of times.
-- `totalKineticEnergy(world)`, `storedElasticEnergy(stick)`
+- `totalKineticEnergy(world)`, `storedElasticEnergy(stick)`. Sum over bodies still in the world
+  (`isInWorld`, `src/sim/ground.ts`): a body that fell off the ground (#83) keeps speeding up.
 - `relativeError(actual, expected)`
 - `buildThreePointBend(def, load)`, `buildPreset(name)`: reusable fixtures.
 

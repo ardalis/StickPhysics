@@ -76,10 +76,11 @@ global 3840 Hz substep rate, and the user learns the limits before applying?
 2. **Stiffness ceiling.** A stick is accepted only if ADR 002's rule finds a tuning within
    N ≥ 3 and bend inertia ≤ × 20. This replaces ADR 002's rule 3: `simTuningFor` in
    `src/sim/stick-mapping.ts` throws a `RangeError` instead of falling back.
-   `stickSimulationErrors(def)` (definition errors, then this rule) is what the stick panel
-   checks. Its message gives the thickest stick allowed for the other values, from
-   `maxThicknessFor(def)`: with ℓ = L/3, t_max = ℓ²·√(C·ρ / (E − C·ρ·ℓ²)), where
-   C = 20·ω_max².
+   `stickSimulationErrors(def)` (the definition errors, plus this rule whenever length,
+   thickness, Young's modulus and density are in range) is what the stick panel checks. Its
+   message gives the thickest stick allowed for the other values, from `maxThicknessFor(def)`:
+   with ℓ = L/3, t_max = ℓ²·√(C·ρ / (E − C·ρ·ℓ²)), where C = 20·ω_max². The value is rounded
+   down to the panel's 0.1 mm step.
 3. **The panel shows them.** Each input of the stick panel (`src/ui/stick-form.ts`,
    `src/ui/stick-panel.ts`) carries its range as `min`/`max`. The form is `novalidate`, so the
    panel's own messages report out-of-range values.
@@ -125,9 +126,10 @@ restitution 1) set the Young's modulus, density and restitution limits.
 
 ### Positive
 
-- Every stick the panel accepts runs stably at 3840 Hz. `src/sim/stick-bounds.test.ts` checks
-  six sticks at the edges (the stiffness ceiling, the size and material corners, the contact
-  extremes): each settles and holds for 5 s, and releases without gaining energy.
+- Sticks at the limits run stably at 3840 Hz in the drop and release scenarios.
+  `src/sim/stick-bounds.test.ts` checks six sticks at the edges (the stiffness ceiling, the size
+  and material corners, the contact extremes): each settles and holds for 5 s, and releases from
+  a 5%-of-span press without gaining energy.
 - The user sees each limit on the input and in the message, including the thickest stick the
   current length and material allow.
 - A too-stiff stick cannot reach Jolt by another path: `mapStickToSim` throws through
@@ -145,12 +147,19 @@ restitution 1) set the Young's modulus, density and restitution limits.
   again (the bound tests catch a regression).
 - **The endRadius ≤ length/2 relation can no longer fail** within these ranges (15 mm ≤ 40/2).
   It stays as a guard in case the ranges change.
+- **Scenes must scale sensibly too.** The limits do not make every scene sensible for every
+  accepted stick. The three-point-bend scene presses to a fixed strain (δ ∝ span²/t), which for
+  the longest, thinnest sticks is deeper than the span. That is tracked in
+  [#50](https://github.com/ardalis/StickPhysics/issues/50).
 
 ## Future Considerations
 
 - If #17 raises the substep rate or wires in the 1920 Hz large-scene setting, re-measure the
   ceiling and the corners at that rate.
 - A real modulus of rupture could add a "this would snap" warning; that is not a stability limit.
+- An explicit `segmentCount` option to `mapStickToSim` skips the ceiling, and its inertia scale
+  is unbounded. The app never passes one today. If #17 wires in `largeSceneSegmentCount`, it
+  needs the same ceiling, measured at its rate.
 
 ## Related Links
 

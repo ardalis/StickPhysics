@@ -16,6 +16,7 @@
  */
 import {
   MAX_DAMPING_RATIO,
+  STICK_LIMITS,
   STICK_PRESETS,
   stickDefinitionErrors,
   stickDefinitionToSI,
@@ -292,8 +293,9 @@ export function maxThicknessFor(def: StickDefinition): number {
 }
 
 function tooStiffError(def: StickDefinition): string {
-  // Rounded down, so the value shown is itself accepted.
-  const max = Math.floor(maxThicknessFor(def) * 100) / 100;
+  // Rounded down to the panel's 0.1 mm step (less a rounding error), so the value shown is
+  // itself accepted.
+  const max = Math.floor(maxThicknessFor(def) * 10 - 1e-9) / 10;
   return (
     `thicknessMm must be at most ${max} mm for this lengthMm, youngsModulusGPa and ` +
     `densityKgPerM3, or the stick is too stiff for the simulation to run stably`
@@ -307,7 +309,19 @@ function tooStiffError(def: StickDefinition): string {
  */
 export function stickSimulationErrors(def: StickDefinition): string[] {
   const errors = stickDefinitionErrors(def);
-  if (errors.length > 0) return errors;
-  const needed = bendInertiaScaleFor(def, MIN_DEFAULT_SEGMENT_COUNT);
-  return needed > STICK_SIM_TUNING.maxBendInertiaScale ? [tooStiffError(def)] : [];
+  // The ceiling depends on these four values only (not the width, ADR 002), so check it whenever
+  // they are valid, alongside any unrelated errors: a stick with only those four of `def`.
+  const core: StickDefinition = {
+    ...STICK_PRESETS.standard,
+    name: def.name,
+    lengthMm: def.lengthMm,
+    thicknessMm: def.thicknessMm,
+    youngsModulusGPa: def.youngsModulusGPa,
+    densityKgPerM3: def.densityKgPerM3,
+    widthMm: STICK_LIMITS.widthMm.max,
+    endRadiusMm: 0,
+  };
+  if (stickDefinitionErrors(core).length > 0) return errors;
+  const needed = bendInertiaScaleFor(core, MIN_DEFAULT_SEGMENT_COUNT);
+  return needed > STICK_SIM_TUNING.maxBendInertiaScale ? [...errors, tooStiffError(core)] : errors;
 }

@@ -112,6 +112,8 @@ bend-inertia scale. `mapStickToSim` uses it whenever the caller gives no overrid
    under a centred load or press.
 3. **Fallback.** If even N = 3 needs more than × 20 (very short, thick custom sticks), use
    N = 3 with whatever scale it needs. Stability comes before spin fidelity.
+   Replaced by [ADR 003](adr-003-stick-value-limits.md): past × 80 this fallback released more
+   energy than it stored, so a stick that needs it is now rejected.
 4. **Overrides.** An explicit `segmentCount` and/or `bendInertiaScale` option still wins. Given
    only `segmentCount`, the scale follows rule 2 for that N.
 

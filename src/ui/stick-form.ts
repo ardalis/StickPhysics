@@ -165,6 +165,24 @@ export function readStickForm(
   return { definition: matchingPreset(definition) ?? definition, errors };
 }
 
+/**
+ * The `max` the input for `field` should carry, given the text in every field: its limit, or the
+ * other field's bound where that is tighter and in range (end radius ≤ width/2, μk ≤ μs), so the
+ * spin button and assistive tech report the range the validation applies.
+ */
+export function fieldMax(field: StickField, values: StickFormValues): number {
+  const bound = (key: StickFieldKey, factor: number) => {
+    const value = parseNumber(values[key]);
+    const { min, max } = STICK_LIMITS[key];
+    return value !== undefined && value >= min && value <= max
+      ? Math.min(field.max, value * factor)
+      : field.max;
+  };
+  if (field.key === 'endRadiusMm') return bound('widthMm', 0.5);
+  if (field.key === 'kineticFriction') return bound('staticFriction', 1);
+  return field.max;
+}
+
 /** The preset with exactly `def`'s values, if there is one. */
 export function matchingPreset(def: StickDefinition): StickDefinition | undefined {
   return PRESET_IDS.map((id) => STICK_PRESETS[id]).find((preset) =>

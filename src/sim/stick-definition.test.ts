@@ -153,7 +153,8 @@ describe('validation', () => {
     ['end radius above half-width', { endRadiusMm: 6 }, 'endRadiusMm'],
     ['negative end radius', { endRadiusMm: -1 }, 'endRadiusMm'],
     ['thicker than wide', { thicknessMm: 12 }, 'thicknessMm'],
-    ['ends longer than the stick', { lengthMm: 8 }, 'endRadiusMm'],
+    // Ends longer than the stick: only possible below the length limit, which reports it.
+    ['ends longer than the stick', { lengthMm: 8 }, 'lengthMm'],
   ];
 
   it.each(invalid)('rejects %s', (_, overrides, field) => {
@@ -165,7 +166,7 @@ describe('validation', () => {
 
   it('reports every problem at once', () => {
     expect(stickDefinitionErrors({ ...DEFAULT_STICK, lengthMm: 0, restitution: 2 })).toHaveLength(
-      3, // lengthMm, restitution, and the end radius no longer fits in a zero-length stick
+      2, // lengthMm and restitution; not also the end radius, which a valid length always fits
     );
   });
 
@@ -251,6 +252,20 @@ describe('limits (#41)', () => {
     expect(stickDefinitionErrors({ ...DEFAULT_STICK, kineticFriction: 0.5 })).toEqual([
       'kineticFriction must be between 0 and 0.4 (got 0.5)',
     ]);
+  });
+
+  it('blames only the out-of-range field, not one bounded by it', () => {
+    // Round ends follow a width typed past the limit only as far as their own limit (15 mm).
+    const wide = mergeStickDefinition({ widthMm: 40 });
+    expect(wide.endRadiusMm).toBe(15);
+    expect(stickDefinitionErrors(wide)).toEqual(['widthMm must be between 3 and 30 mm (got 40)']);
+    // A relation is not reported on top of a range error.
+    expect(stickDefinitionErrors({ ...DEFAULT_STICK, thicknessMm: 12 })).toEqual([
+      'thicknessMm must be between 0.5 and 5 mm (got 12)',
+    ]);
+    expect(
+      stickDefinitionErrors({ ...DEFAULT_STICK, staticFriction: -1, kineticFriction: 0.3 }),
+    ).toEqual(['staticFriction must be between 0 and 2 (got -1)']);
   });
 
   it("refuses the issue's examples", () => {

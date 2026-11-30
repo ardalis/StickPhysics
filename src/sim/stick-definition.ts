@@ -149,7 +149,12 @@ export function mergeStickDefinition(
   const keepsRoundEnds = base.endRadiusMm === base.widthMm / 2;
   const endRadiusMm =
     overrides.endRadiusMm ??
-    (keepsRoundEnds ? widthMm / 2 : Math.min(base.endRadiusMm, widthMm / 2));
+    // A followed radius stays within its own limit, so a width typed out of range is the only
+    // error reported.
+    Math.min(
+      keepsRoundEnds ? widthMm / 2 : Math.min(base.endRadiusMm, widthMm / 2),
+      STICK_LIMITS.endRadiusMm.max,
+    );
   return Object.freeze({
     ...base,
     name: 'Custom',
@@ -175,21 +180,42 @@ export function stickDefinitionErrors(def: StickDefinition): string[] {
     }
   };
 
+  const withinLimits = (key: keyof typeof STICK_LIMITS): boolean => {
+    const value = def[key];
+    const { min, max } = STICK_LIMITS[key];
+    return typeof value === 'number' && value >= min && value <= max;
+  };
+
   inRange('lengthMm', ' mm');
   inRange('widthMm', ' mm');
   inRange('thicknessMm', ' mm');
-  inRange('endRadiusMm', ' mm', Math.min(STICK_LIMITS.endRadiusMm.max, def.widthMm / 2));
+  // A field bounded by another one too uses it only while that one is in range, so one bad value
+  // gets one message (a round end follows a width typed out of range).
+  const endRadiusMax = STICK_LIMITS.endRadiusMm.max;
+  inRange(
+    'endRadiusMm',
+    ' mm',
+    withinLimits('widthMm') ? Math.min(endRadiusMax, def.widthMm / 2) : endRadiusMax,
+  );
   inRange('densityKgPerM3', ' kg/m³');
   inRange('youngsModulusGPa', ' GPa');
   inRange('dampingRatio');
   inRange('staticFriction');
-  inRange('kineticFriction', '', Math.min(STICK_LIMITS.kineticFriction.max, def.staticFriction));
+  const kineticMax = STICK_LIMITS.kineticFriction.max;
+  inRange(
+    'kineticFriction',
+    '',
+    withinLimits('staticFriction') ? Math.min(kineticMax, def.staticFriction) : kineticMax,
+  );
   inRange('restitution');
 
-  if (def.thicknessMm > def.widthMm) {
+  // Relations between fields, only once both are in range (else the range error says it).
+  const both = (a: keyof typeof STICK_LIMITS, b: keyof typeof STICK_LIMITS) =>
+    withinLimits(a) && withinLimits(b);
+  if (both('thicknessMm', 'widthMm') && def.thicknessMm > def.widthMm) {
     errors.push('thicknessMm must not exceed widthMm (the stick bends about its thin axis)');
   }
-  if (2 * def.endRadiusMm > def.lengthMm) {
+  if (both('endRadiusMm', 'lengthMm') && 2 * def.endRadiusMm > def.lengthMm) {
     errors.push('endRadiusMm must be at most half of lengthMm');
   }
   return errors;

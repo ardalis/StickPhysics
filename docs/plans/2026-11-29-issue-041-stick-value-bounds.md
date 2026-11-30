@@ -113,9 +113,22 @@ decision and replaces ADR 002's rule 3.
 
 ### 6. Independent review
 
-- [ ] Fresh-context agent reviews the full diff against the issue (correctness, missed
-      requirements, coverage, regressions, security, performance, accessibility).
-- [ ] Address all significant findings; record any skipped here.
+- [x] Fresh-context agent reviewed the full diff against the issue (correctness, missed
+      requirements, coverage, regressions, security, performance, accessibility). Nothing high.
+- [x] Findings addressed:
+  - Medium: the app's three-point-bend scene presses to a fixed strain, too deep for the longest,
+    thinnest sticks. Out of scope (`demo-scene.ts`): filed as #50 (sub-issue of #1), and ADR 003
+    now says the bound tests cover the drop and 5%-press scenarios.
+  - An out-of-range width or μs no longer adds a second error on the end radius or μk; a
+    followed round end stays within 15 mm; relations are checked only once both fields are in
+    range.
+  - The stiffness error now shows alongside errors in unrelated fields.
+  - The end-radius and μk inputs' `max` follows the width and μs (`fieldMax`).
+  - The offered thickness is rounded down to the input's 0.1 mm step, less a rounding error.
+  - ADR 002 rule 3 now points to ADR 003; ADR 003 notes that an explicit `segmentCount`
+    bypasses the ceiling (relevant to #17).
+  - Skipped: the "ends longer than the stick" case can now fail only below the length limit.
+    The test now expects the length error, and the relation stays as a guard.
 
 ### 7. Verification
 

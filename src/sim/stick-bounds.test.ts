@@ -44,8 +44,8 @@ function stiffestAllowed(): StickDefinition {
     densityKgPerM3: RHO.min,
   };
   const probe = createStickDefinition({ ...corner, thicknessMm: T.min });
-  // Rounded down to 0.01 mm, as the panel's message offers it.
-  const thicknessMm = Math.floor(maxThicknessFor(probe) * 100) / 100;
+  // Just under the exact limit (0.769 mm), to test the edge itself; the panel offers 0.7 mm.
+  const thicknessMm = Math.floor(maxThicknessFor(probe) * 1000) / 1000;
   return createStickDefinition({ ...corner, thicknessMm });
 }
 

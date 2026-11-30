@@ -132,6 +132,11 @@ test('the fields carry the limits, and a stick too stiff to simulate is refused 
   await expect(thickness).toHaveAttribute('min', '0.5');
   await expect(thickness).toHaveAttribute('max', '5');
   await expect(page.getByRole('spinbutton', { name: 'Restitution' })).toHaveAttribute('max', '0.9');
+  // The end radius's max follows the width (r ≤ w/2).
+  const endRadius = page.getByRole('spinbutton', { name: 'End radius (mm)' });
+  await expect(endRadius).toHaveAttribute('max', '5');
+  await page.getByRole('spinbutton', { name: 'Width (mm)' }).fill('12');
+  await expect(endRadius).toHaveAttribute('max', '6');
 
   // The issue's example: far out of range, refused with the limits stated.
   await length.fill('1e9');
@@ -146,15 +151,15 @@ test('the fields carry the limits, and a stick too stiff to simulate is refused 
   await thickness.fill('4');
   await page.getByRole('button', { name: 'Apply' }).click();
   const tooStiff =
-    /^Thickness must be at most 3\.18 mm for this length, Young's modulus and density/;
+    /^Thickness must be at most 3\.1 mm for this length, Young's modulus and density/;
   await expect(length).toHaveAccessibleDescription(tooStiff);
   await expect(thickness).toHaveAccessibleDescription(tooStiff);
   expect((await applied(page)).stick.name).toBe('Standard');
 
   // At the limit it offers, the stick applies.
-  await thickness.fill('3.18');
+  await thickness.fill('3.1');
   await page.getByRole('button', { name: 'Apply' }).click();
-  await expect.poll(async () => (await applied(page)).stick.thicknessMm).toBe(3.18);
+  await expect.poll(async () => (await applied(page)).stick.thicknessMm).toBe(3.1);
   const state = await applied(page);
   expect(state.stick).toMatchObject({ name: 'Custom', lengthMm: 40 });
   expect(state.bodyCount).toBe(state.stick.segmentCount);

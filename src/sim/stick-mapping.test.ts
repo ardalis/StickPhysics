@@ -263,7 +263,7 @@ describe('simTuningFor: per-stick segment count and inertia scale (ADR 002)', ()
     expect(bendInertiaScaleFor(stubby, MIN_DEFAULT_SEGMENT_COUNT)).toBeGreaterThan(
       STICK_SIM_TUNING.maxBendInertiaScale,
     );
-    expect(() => simTuningFor(stubby)).toThrow(/thicknessMm must be at most 3\.18 mm/);
+    expect(() => simTuningFor(stubby)).toThrow(/thicknessMm must be at most 3\.1 mm/);
     expect(() => mapStickToSim(stubby)).toThrow(RangeError);
     // An explicit tuning still maps it (for experiments; the app never asks for one).
     expect(mapStickToSim(stubby, { segmentCount: 3 }).segmentCount).toBe(3);
@@ -315,10 +315,16 @@ describe('stickSimulationErrors: the stiffness ceiling (#41)', () => {
     for (const def of Object.values(STICK_PRESETS)) expect(stickSimulationErrors(def)).toEqual([]);
   });
 
-  it('reports the definition errors first, without the stiffness check', () => {
-    // Too stiff as well, but the stiffness needs a valid definition to compute.
+  it('reports the stiffness alongside errors in unrelated fields', () => {
     expect(stickSimulationErrors({ ...stiffCorner(4), restitution: 2 })).toEqual([
       'restitution must be between 0 and 0.9 (got 2)',
+      expect.stringMatching(/^thicknessMm must be at most 0\.7 mm/),
+    ]);
+  });
+
+  it('skips the stiffness check while a value it depends on is out of range', () => {
+    expect(stickSimulationErrors({ ...stiffCorner(4), lengthMm: 10 })).toEqual([
+      'lengthMm must be between 40 and 300 mm (got 10)',
     ]);
   });
 
@@ -337,7 +343,7 @@ describe('stickSimulationErrors: the stiffness ceiling (#41)', () => {
     expect(stickSimulationErrors(stiffCorner(0.76))).toEqual([]);
     expect(simTuningFor(stiffCorner(0.76))).toMatchObject({ segmentCount: 3 });
     expect(stickSimulationErrors(stiffCorner(0.78))).toEqual([
-      'thicknessMm must be at most 0.76 mm for this lengthMm, youngsModulusGPa and ' +
+      'thicknessMm must be at most 0.7 mm for this lengthMm, youngsModulusGPa and ' +
         'densityKgPerM3, or the stick is too stiff for the simulation to run stably',
     ]);
   });

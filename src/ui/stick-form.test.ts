@@ -9,6 +9,7 @@ import {
 import { mapStickToSim } from '../sim/stick-mapping';
 import {
   STICK_FIELDS,
+  fieldMax,
   fieldName,
   formValuesFor,
   humanizeError,
@@ -35,6 +36,17 @@ describe('stick form fields', () => {
     expect(byKey.densityKgPerM3).toBe('Density (kg/m³)');
     expect(byKey.youngsModulusGPa).toBe("Young's modulus (GPa)");
     expect(byKey.restitution).toBe('Restitution');
+  });
+
+  it('tighten the max of a field another one bounds, while that one is in range', () => {
+    const field = (key: StickFieldKey) => STICK_FIELDS.find((f) => f.key === key)!;
+    const values = formValuesFor(standard);
+    expect(fieldMax(field('endRadiusMm'), values)).toBe(5); // half the 10 mm width
+    expect(fieldMax(field('kineticFriction'), values)).toBe(0.4); // μs
+    expect(fieldMax(field('lengthMm'), values)).toBe(300);
+    // Out of range or not a number: back to the field's own limit.
+    expect(fieldMax(field('endRadiusMm'), { ...values, widthMm: '40' })).toBe(15);
+    expect(fieldMax(field('kineticFriction'), { ...values, staticFriction: 'x' })).toBe(2);
   });
 
   it('carry the definition limits as min and max (#41)', () => {
@@ -144,16 +156,16 @@ describe('readStickForm', () => {
   });
 
   it('refuses a stick too stiff to simulate, on the fields the user edited', () => {
-    // A 4 mm birch stick is fine at 114 mm, too stiff at 40 mm (at most 3.18 mm there).
+    // A 4 mm birch stick is fine at 114 mm, too stiff at 40 mm (at most 3.1 mm there).
     const thick = createStickDefinition({ thicknessMm: 4 });
     const message =
-      "Thickness must be at most 3.18 mm for this length, Young's modulus and density, or the " +
+      "Thickness must be at most 3.1 mm for this length, Young's modulus and density, or the " +
       'stick is too stiff for the simulation to run stably.';
     const { definition, errors } = typeInto(thick, { lengthMm: '40' });
     expect(definition).toBeUndefined();
     expect(errors).toEqual({ lengthMm: message });
     // Its thickness limit, typed in, is accepted.
-    expect(typeInto(thick, { lengthMm: '40', thicknessMm: '3.18' }).errors).toEqual({});
+    expect(typeInto(thick, { lengthMm: '40', thicknessMm: '3.1' }).errors).toEqual({});
   });
 });
 

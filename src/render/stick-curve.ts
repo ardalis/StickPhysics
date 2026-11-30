@@ -347,3 +347,257 @@ export function deformStickMesh(
     normals[v * 3 + 2] = n.z;
   }
 }
+
+/** Floats per curve knot: point, unit tangent, unit width axis (3 each). */
+const KNOT_STRIDE = 9;
+/** Floats per ring frame: position, tangent, normal, binormal (3 each). */
+const FRAME_STRIDE = 12;
+/** Floats per ring of Hermite weights: 4 position, 4 derivative, then the width blend `u`. */
+const WEIGHT_STRIDE = 9;
+
+/**
+ * The per-frame path for {@link StickCurve} + {@link deformStickMesh}, without allocations (#31).
+ *
+ * The same curve and mesh, computed with scalar arithmetic into typed arrays that live as long
+ * as the deformer: knots in {@link setPoses}, ring frames and vertices in {@link deform}. Each
+ * ring's Hermite piece and basis weights depend only on the template and the segment count, so
+ * they are computed once (and again only if the pose count changes). Use one per stick view.
+ */
+export class StickMeshDeformer {
+  private segments = 0;
+  private knots = new Float64Array(0);
+  private ringPiece = new Uint32Array(0);
+  private ringWeights = new Float64Array(0);
+  private readonly frames: Float64Array;
+
+  constructor(
+    private readonly template: StickMeshTemplate,
+    private readonly segmentLength: number,
+  ) {
+    this.frames = new Float64Array(template.ringS.length * FRAME_STRIDE);
+  }
+
+  /** Segment count of the last poses (0 before the first {@link setPoses}). */
+  get segmentCount(): number {
+    return this.segments;
+  }
+
+  /** Loads the curve knots from segment poses, as `new StickCurve(poses, segmentLength)` does. */
+  setPoses(poses: readonly PoseLike[]): void {
+    const n = poses.length;
+    if (n < 1) throw new RangeError('StickMeshDeformer: need at least one segment pose.');
+    if (n !== this.segments) this.resize(n);
+    const knots = this.knots;
+    const half = this.segmentLength / 2;
+    // The previous segment's +x end, x axis and z axis.
+    let ex = 0;
+    let ey = 0;
+    let ez = 0;
+    let pax = 0;
+    let pay = 0;
+    let paz = 0;
+    let pzx = 0;
+    let pzy = 0;
+    let pzz = 0;
+    for (let i = 0; i < n; i++) {
+      const { position: p, rotation: q } = poses[i]!;
+      // rotateVec3(q, X) and rotateVec3(q, Z), expanded.
+      const ax = 1 - 2 * q.y * q.y - 2 * q.z * q.z;
+      const ay = 2 * q.w * q.z + 2 * q.x * q.y;
+      const az = -2 * q.w * q.y + 2 * q.x * q.z;
+      const zx = 2 * q.w * q.y + 2 * q.x * q.z;
+      const zy = -2 * q.w * q.x + 2 * q.y * q.z;
+      const zz = 1 - 2 * q.x * q.x - 2 * q.y * q.y;
+      // This segment's −x end.
+      const sx = p.x - ax * half;
+      const sy = p.y - ay * half;
+      const sz = p.z - az * half;
+      const o = i * KNOT_STRIDE;
+      if (i === 0) {
+        writeTriple(knots, o, sx, sy, sz);
+        writeTriple(knots, o + 3, ax, ay, az);
+        writeTriple(knots, o + 6, zx, zy, zz);
+      } else {
+        // A joint: the mean of the two segment ends, and the mean of the two segments' axes.
+        writeTriple(knots, o, (ex + sx) * 0.5, (ey + sy) * 0.5, (ez + sz) * 0.5);
+        writeNormalized(knots, o + 3, pax + ax, pay + ay, paz + az, ax, ay, az);
+        writeNormalized(knots, o + 6, pzx + zx, pzy + zy, pzz + zz, zx, zy, zz);
+      }
+      ex = p.x + ax * half;
+      ey = p.y + ay * half;
+      ez = p.z + az * half;
+      pax = ax;
+      pay = ay;
+      paz = az;
+      pzx = zx;
+      pzy = zy;
+      pzz = zz;
+    }
+    const o = n * KNOT_STRIDE;
+    writeTriple(knots, o, ex, ey, ez);
+    writeTriple(knots, o + 3, pax, pay, paz);
+    writeTriple(knots, o + 6, pzx, pzy, pzz);
+  }
+
+  /**
+   * Writes the deformed vertex positions (× `scale`, e.g. cm → m) and unit normals for the last
+   * {@link setPoses} into `positions` and `normals` (3 floats per vertex), as
+   * {@link deformStickMesh} does.
+   */
+  deform(scale: number, positions: Float32Array, normals: Float32Array): void {
+    if (this.segments === 0) throw new Error('StickMeshDeformer: call setPoses() first.');
+    this.computeFrames();
+    const { vertexCount, vertexRing, offsets, normalCoefficients: c } = this.template;
+    const f = this.frames;
+    for (let v = 0; v < vertexCount; v++) {
+      const r = vertexRing[v]! * FRAME_STRIDE;
+      const oy = offsets[v * 2]!;
+      const oz = offsets[v * 2 + 1]!;
+      const o = v * 3;
+      // position + normal·oy + binormal·oz
+      positions[o] = (f[r]! + (f[r + 6]! * oy + f[r + 9]! * oz)) * scale;
+      positions[o + 1] = (f[r + 1]! + (f[r + 7]! * oy + f[r + 10]! * oz)) * scale;
+      positions[o + 2] = (f[r + 2]! + (f[r + 8]! * oy + f[r + 11]! * oz)) * scale;
+      const ct = c[o]!;
+      const cn = c[o + 1]!;
+      const cb = c[o + 2]!;
+      // tangent·ct + normal·cn + binormal·cb, normalized (inline: this is the hot loop, and
+      // `normals` is a Float32Array where the helpers write Float64Arrays).
+      const nx = f[r + 3]! * ct + (f[r + 6]! * cn + f[r + 9]! * cb);
+      const ny = f[r + 4]! * ct + (f[r + 7]! * cn + f[r + 10]! * cb);
+      const nz = f[r + 5]! * ct + (f[r + 8]! * cn + f[r + 11]! * cb);
+      const length = Math.sqrt(nx * nx + ny * ny + nz * nz);
+      if (length > 1e-12) {
+        const inv = 1 / length;
+        normals[o] = nx * inv;
+        normals[o + 1] = ny * inv;
+        normals[o + 2] = nz * inv;
+      } else {
+        normals[o] = f[r + 6]!;
+        normals[o + 1] = f[r + 7]!;
+        normals[o + 2] = f[r + 8]!;
+      }
+    }
+  }
+
+  /** Sizes the knot buffer for `n` segments and precomputes each ring's Hermite weights. */
+  private resize(n: number): void {
+    const ringS = this.template.ringS;
+    const l = this.segmentLength;
+    this.knots = new Float64Array((n + 1) * KNOT_STRIDE);
+    this.ringPiece = new Uint32Array(ringS.length);
+    this.ringWeights = new Float64Array(ringS.length * WEIGHT_STRIDE);
+    for (let r = 0; r < ringS.length; r++) {
+      // As StickCurve.frameAt: the piece k and local parameter u of the ring's arc parameter.
+      const t = Math.min(Math.max((ringS[r]! + (n * l) / 2) / l, 0), n);
+      const k = Math.min(Math.floor(t), n - 1);
+      const u = t - k;
+      const u2 = u * u;
+      const u3 = u2 * u;
+      this.ringPiece[r] = k;
+      this.ringWeights.set(
+        [
+          2 * u3 - 3 * u2 + 1,
+          u3 - 2 * u2 + u,
+          -2 * u3 + 3 * u2,
+          u3 - u2,
+          6 * u2 - 6 * u,
+          3 * u2 - 4 * u + 1,
+          -6 * u2 + 6 * u,
+          3 * u2 - 2 * u,
+          u,
+        ],
+        r * WEIGHT_STRIDE,
+      );
+    }
+    this.segments = n;
+  }
+
+  /** Ring frames for the current knots: frame r is `StickCurve.frameAt(ringS[r])`. */
+  private computeFrames(): void {
+    const K = this.knots;
+    const W = this.ringWeights;
+    const f = this.frames;
+    const l = this.segmentLength;
+    const rings = this.template.ringS.length;
+    for (let r = 0; r < rings; r++) {
+      const a = this.ringPiece[r]! * KNOT_STRIDE; // knot k
+      const b = a + KNOT_STRIDE; // knot k + 1
+      const w = r * WEIGHT_STRIDE;
+      const o = r * FRAME_STRIDE;
+      const h00 = W[w]!;
+      const h10 = W[w + 1]!;
+      const h01 = W[w + 2]!;
+      const h11 = W[w + 3]!;
+      const d00 = W[w + 4]!;
+      const d10 = W[w + 5]!;
+      const d01 = W[w + 6]!;
+      const d11 = W[w + 7]!;
+      const u = W[w + 8]!;
+      let dx = 0;
+      let dy = 0;
+      let dz = 0;
+      for (let i = 0; i < 3; i++) {
+        const p0 = K[a + i]!;
+        const p1 = K[b + i]!;
+        const m0 = K[a + 3 + i]! * l;
+        const m1 = K[b + 3 + i]! * l;
+        f[o + i] = p0 * h00 + m0 * h10 + (p1 * h01 + m1 * h11);
+        const d = p0 * d00 + m0 * d10 + (p1 * d01 + m1 * d11);
+        if (i === 0) dx = d;
+        else if (i === 1) dy = d;
+        else dz = d;
+      }
+      writeNormalized(f, o + 3, dx, dy, dz, K[a + 3]!, K[a + 4]!, K[a + 5]!);
+      const tx = f[o + 3]!;
+      const ty = f[o + 4]!;
+      const tz = f[o + 5]!;
+      // Width axis: blend the knots', then make it exactly perpendicular to the tangent.
+      const wx = K[a + 6]! * (1 - u) + K[b + 6]! * u;
+      const wy = K[a + 7]! * (1 - u) + K[b + 7]! * u;
+      const wz = K[a + 8]! * (1 - u) + K[b + 8]! * u;
+      const wt = wx * tx + wy * ty + wz * tz;
+      writeNormalized(
+        f,
+        o + 9,
+        wx - tx * wt,
+        wy - ty * wt,
+        wz - tz * wt,
+        K[a + 6]!,
+        K[a + 7]!,
+        K[a + 8]!,
+      );
+      // normal = binormal × tangent (y = z × x)
+      const bx = f[o + 9]!;
+      const by = f[o + 10]!;
+      const bz = f[o + 11]!;
+      writeTriple(f, o + 6, by * tz - bz * ty, bz * tx - bx * tz, bx * ty - by * tx);
+    }
+  }
+}
+
+function writeTriple(out: Float64Array, o: number, x: number, y: number, z: number) {
+  out[o] = x;
+  out[o + 1] = y;
+  out[o + 2] = z;
+}
+
+/** Writes (x, y, z) normalized into `out` at `o`, or the fallback if it is ~zero (as normalizeVec3). */
+function writeNormalized(
+  out: Float64Array,
+  o: number,
+  x: number,
+  y: number,
+  z: number,
+  fx: number,
+  fy: number,
+  fz: number,
+): void {
+  const n = Math.sqrt(x * x + y * y + z * z);
+  if (n > 1e-12) {
+    const inv = 1 / n;
+    writeTriple(out, o, x * inv, y * inv, z * inv);
+  } else {
+    writeTriple(out, o, fx, fy, fz);
+  }
+}

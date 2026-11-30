@@ -25,6 +25,8 @@ import { createBuilder } from './ui/builder';
 import { GROUND_COLORS, bindControls } from './ui/controls';
 import { createDebugOverlay } from './ui/debug-overlay';
 import { createHelp } from './ui/help';
+import { bindPanelDrawer } from './ui/panel-drawer';
+import { bindQuickBar } from './ui/quick-bar';
 import { bindSceneControls } from './ui/scene-controls';
 import { bindSceneFilePanel } from './ui/scene-file-panel';
 import { bindPressLayoutEditor } from './ui/press-layout-editor';
@@ -151,12 +153,17 @@ const pressLayout = bindPressLayoutEditor({
   // The running scene's preset: the select stays on a preset that failed to build.
   rebuild: () => loadScene(scene?.preset ?? sceneControls.preset, stickPanel.applied),
 });
+// Phones (#111): the panels in a drawer, and the core actions on a bar below the view.
+const drawer = bindPanelDrawer();
+const quickBar = bindQuickBar();
 const help = createHelp({
   // Before the engine is ready nothing builds yet; the first scene it builds is this preset.
   choosePreset(preset) {
     sceneControls.setPreset(preset);
     help.setMode(preset);
     loadScene(preset, stickPanel.applied);
+    // On a phone the builder's controls are in the drawer: show them (the quick bar has the rest).
+    if (preset === 'builder' && drawer.compact) drawer.show('scene');
   },
 });
 help.setMode(sceneControls.preset);
@@ -455,6 +462,7 @@ function removePressPoint(index: number): void {
 function refreshPanel(): void {
   sincePanelRefresh = 0;
   sceneControls.updatePressPoints(scene?.pressPoints?.list());
+  quickBar.refresh();
 }
 
 function failPhysics(what: string, error: unknown): void {

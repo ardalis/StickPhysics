@@ -476,8 +476,25 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     const stick = stickHit && pickableSticks.find((v) => v.mesh === stickHit.object);
     return stick?.onPick ? { onPick: stick.onPick } : undefined;
   };
+  // Touch (#111): fingers on the canvas now. A second finger makes a pinch or a two-finger pan,
+  // never a tap, so it cancels a pending pick, a pending poke and a gizmo drag (committing what
+  // the drag did so far, as a cancelled pointer does). A finger is forgotten when it lifts or is
+  // cancelled anywhere in the window: an ended poke releases its capture, so it may lift elsewhere.
+  const fingers = new Set<number>();
+  const onFingerDown = (event: PointerEvent) => {
+    if (event.pointerType !== 'touch') return;
+    fingers.add(event.pointerId);
+    if (fingers.size < 2) return;
+    downAt = undefined;
+    if (poke) endPoke();
+    gizmo.endDrag();
+  };
+  const onFingerUp = (event: PointerEvent) => {
+    fingers.delete(event.pointerId);
+  };
   const onPointerDown = (event: PointerEvent) => {
-    downAt = event.button === 0 ? { x: event.clientX, y: event.clientY } : undefined;
+    downAt =
+      event.button === 0 && fingers.size < 2 ? { x: event.clientX, y: event.clientY } : undefined;
   };
   const onPointerUp = (event: PointerEvent) => {
     const start = downAt;
@@ -572,7 +589,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     return view && hit ? { view, point: hit.point.clone() } : undefined;
   };
   const onPokeDown = (event: PointerEvent) => {
-    if (!pokeHandler || event.button !== 0) return;
+    if (!pokeHandler || event.button !== 0 || fingers.size > 1) return;
     const hit = stickUnder(event);
     if (!hit) return;
     controls.enabled = false; // this press pokes; it does not rotate the camera
@@ -637,6 +654,10 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     if (stickUnder(event)) canvas.style.cursor = 'crosshair';
     else if (canvas.style.cursor === 'crosshair') canvas.style.cursor = '';
   };
+  // Before the poke and gizmo presses, so they see how many fingers are down.
+  canvas.addEventListener('pointerdown', onFingerDown, { capture: true });
+  window.addEventListener('pointerup', onFingerUp, { capture: true });
+  window.addEventListener('pointercancel', onFingerUp, { capture: true });
   canvas.addEventListener('pointerdown', onPokeDown, { capture: true });
   canvas.addEventListener('pointerup', onPokeUp, { capture: true });
   canvas.addEventListener('pointercancel', endPoke);
@@ -660,7 +681,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       return view && stickViews.includes(view) ? view.mesh : undefined;
     },
     stickMeshes: () => stickViews.map((v) => v.mesh),
-    blocked: () => pokeHandler !== undefined,
+    blocked: () => pokeHandler !== undefined || fingers.size > 1,
     cancelClick: () => {
       downAt = undefined;
     },
@@ -922,6 +943,9 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerdown', onFingerDown, { capture: true });
+      window.removeEventListener('pointerup', onFingerUp, { capture: true });
+      window.removeEventListener('pointercancel', onFingerUp, { capture: true });
       canvas.removeEventListener('pointerdown', onPokeDown, { capture: true });
       canvas.removeEventListener('pointerup', onPokeUp, { capture: true });
       canvas.removeEventListener('pointercancel', endPoke);

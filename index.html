@@ -2,10 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="description" content="Simulate popsicle stick bombs in your browser." />
     <title>StickPhysics</title>
     <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/mobile.css" />
   </head>
   <body>
     <main id="app">
@@ -20,9 +21,46 @@
       ></canvas>
       <!-- Replay mode (#29): visible over the view while a recording is shown, not live. -->
       <p id="replay-badge" class="replay-badge" aria-hidden="true" hidden>Replay</p>
-      <!-- Narrow screens stack these two panels in one scrolling column (style.css). -->
+      <!--
+        Phones (#111): the three panels below show one at a time in a sheet with this header, opened
+        from the quick bar (mobile.css, src/ui/panel-drawer.ts). Wide screens show no header.
+      -->
+      <div id="panel-drawer" class="drawer-header">
+        <div class="drawer-tabs" role="group" aria-label="Show panel">
+          <button
+            type="button"
+            class="drawer-tab"
+            data-tab="scene"
+            aria-pressed="true"
+            aria-controls="settings-panel"
+          >
+            Scene
+          </button>
+          <button
+            type="button"
+            class="drawer-tab"
+            data-tab="stick"
+            aria-pressed="false"
+            aria-controls="stick-panel"
+          >
+            Stick
+          </button>
+          <button
+            type="button"
+            class="drawer-tab"
+            data-tab="playback"
+            aria-pressed="false"
+            aria-controls="sim-panel"
+          >
+            Playback
+          </button>
+        </div>
+        <button id="drawer-close" type="button" class="drawer-close" aria-label="Close controls">
+          <span aria-hidden="true">✕</span>
+        </button>
+      </div>
       <div class="panel-stack">
-        <section class="panel settings-panel" aria-label="Scene settings">
+        <section id="settings-panel" class="panel settings-panel" aria-label="Scene settings">
           <label>
             Scene
             <select id="scene-preset" disabled></select>
@@ -282,7 +320,7 @@
           </section>
           <p id="status" class="hint" role="status">Loading physics engine…</p>
         </section>
-        <section class="panel stick-panel" aria-labelledby="stick-panel-title">
+        <section id="stick-panel" class="panel stick-panel" aria-labelledby="stick-panel-title">
           <h2 id="stick-panel-title">Stick</h2>
           <figure class="stick-figure">
             <svg
@@ -327,7 +365,7 @@
           <p id="stick-status" class="hint stick-status" role="status"></p>
         </section>
       </div>
-      <section class="panel sim-panel" aria-label="Simulation controls">
+      <section id="sim-panel" class="panel sim-panel" aria-label="Simulation controls">
         <div class="button-row">
           <button id="play-pause" type="button" disabled>Pause</button>
           <button id="step" type="button" disabled>Step</button>
@@ -390,6 +428,27 @@
         </p>
         <p id="sim-announcer" class="visually-hidden" role="status"></p>
       </section>
+      <!-- Phones only (#111): the core actions without opening a panel. -->
+      <div id="quick-bar" class="quick-bar" role="group" aria-label="Quick controls">
+        <p id="quick-status" class="quick-status" aria-hidden="true" hidden></p>
+        <p id="quick-announcer" class="visually-hidden" role="status"></p>
+        <div class="quick-buttons">
+          <button
+            id="quick-drawer"
+            type="button"
+            aria-expanded="false"
+            aria-controls="panel-drawer"
+          >
+            Panels
+          </button>
+          <button id="quick-play" type="button" disabled>Pause</button>
+          <button id="quick-slow" type="button" aria-pressed="false" disabled>Slow</button>
+          <button id="quick-poke" type="button" aria-pressed="false" disabled>Poke</button>
+          <button id="quick-friction" type="button" disabled>Lower μ</button>
+          <button id="quick-reset" type="button" disabled>Reset</button>
+          <button id="quick-release" type="button" hidden>Release</button>
+        </div>
+      </div>
       <section
         id="debug-overlay"
         class="panel debug-overlay"

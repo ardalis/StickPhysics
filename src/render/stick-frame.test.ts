@@ -20,6 +20,7 @@ import {
   type PoseLike,
   type StickMeshTemplate,
 } from './stick-curve';
+import { SegmentPoseInterpolator } from './pose-interpolation';
 import { TensionColorizer, type TensionStops } from './tension-colors';
 import { heapGrowthPerCall } from './testing/heap';
 
@@ -299,5 +300,22 @@ describe('stick render frame allocations (#36)', () => {
     const geometry = geometryFor(before);
     expect(measure(() => bufferFrame(stick, after))).toBeLessThan(BOUND);
     expect(measure(() => objectFrame(stick, before, geometry))).toBeGreaterThan(BOUND);
+  });
+
+  it('runs an interpolated stick frame (#30) without allocating', () => {
+    const stick = movingStick();
+    const v = view(stick);
+    const interpolator = new SegmentPoseInterpolator(stick.segmentCount);
+    let call = 0;
+    const frame = () => {
+      call++;
+      // A new physics frame every 5 display frames, as at 0.05×, so swaps and blends both run.
+      const count = interpolator.update(stick, Math.floor(call / 5), (call % 5) / 5);
+      v.deformer.setPoseBuffer(interpolator.output, count);
+      v.deformer.deform(SCALE, v.positions, v.normals);
+      v.colorizer.colorizeBuffer(interpolator.output, count, v.colors);
+      v.deformer.boundingSphere(SCALE, v.sphere);
+    };
+    expect(measure(frame)).toBeLessThan(BOUND);
   });
 });

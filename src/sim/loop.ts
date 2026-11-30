@@ -52,6 +52,8 @@ export const DEFAULT_MAX_TICK_SECONDS = 0.25;
 
 /** Relative tolerance for float rounding when counting whole frames. */
 const FRAME_EPSILON = 1e-9;
+/** {@link FixedStepLoop.alpha}'s upper bound: the largest double below 1. */
+const MAX_ALPHA = 1 - Number.EPSILON / 2;
 
 export class FixedStepLoop {
   readonly frameDt: number;
@@ -125,6 +127,16 @@ export class FixedStepLoop {
   /** True if the last {@link advance} call had to drop simulated time. */
   get isBehind(): boolean {
     return this.lastBehind;
+  }
+
+  /**
+   * How far the simulation is into the next fixed frame, as a fraction in [0, 1): the accumulated
+   * time not yet stepped over {@link frameDt}. The renderer draws between the previous and the
+   * latest frame by this much (#30), so slow motion moves on every display frame. 0 right after
+   * {@link reset}.
+   */
+  get alpha(): number {
+    return Math.min(Math.max(this.accumulator / this.frameDt, 0), MAX_ALPHA);
   }
 
   /** Total simulated time dropped so far, s. */

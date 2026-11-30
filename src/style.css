@@ -68,6 +68,18 @@ body,
   }
 }
 
+.bomb-preset {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.bomb-preset[hidden],
+.bomb-preset .hint:empty {
+  display: none;
+}
+
 .press-points {
   display: flex;
   flex-direction: column;

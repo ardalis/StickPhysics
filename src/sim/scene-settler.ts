@@ -10,6 +10,12 @@
  * Jolt snapshots (`PhysicsWorld.saveState`) hold neither motion types nor spring settings, so a
  * restored snapshot keeps whatever the bodies had before the restore. {@link SceneSettler.bind}
  * records the settler's state with each save and re-applies the matching one after each reset.
+ *
+ * A woven scene (#14) also needs loading: given its weave, Settle ramps the sticks' rest shapes
+ * from the built (stress-free) bend to straight over `STICK_SIM_TUNING.weaveTensionSeconds`, as a
+ * function of the sim time since Settle started, so a restored snapshot gets exactly the rest
+ * shapes it was saved with. It settles for {@link WEAVE_SETTLE_SECONDS}, and once settled it
+ * keeps the settling damping ratio: at the play ratio the woven sticks' free tips flutter (#61).
  */
 import type { ResetTarget, SimController } from './sim-controller';
 import type { SegmentedStick } from './stick-body';
@@ -18,6 +24,17 @@ import type { PhysicsWorld } from './world';
 
 /** How long Settle runs the damped simulation, s of sim time. */
 export const SETTLE_SECONDS = 1;
+/**
+ * How long Settle runs for a woven scene, s: the `STICK_SIM_TUNING.weaveTensionSeconds` ramp plus time to
+ * come to rest (the presets reach equilibrium 1.3–1.5 s after loading starts, `bomb-presets.test.ts`).
+ */
+export const WEAVE_SETTLE_SECONDS = 2.5;
+
+/** What the settler needs of a woven scene's weave (`Weave`). */
+export interface SettlerWeave {
+  /** 0 = the built, stress-free shape; 1 = straight (`Weave.setTension`). */
+  setTension(fraction: number): void;
+}
 
 export type BuildPhase = 'building' | 'settling' | 'settled';
 
@@ -35,16 +52,37 @@ export class SceneSettler {
   /** Each stick's damping ratio as built (its definition's ζ): the play damping. */
   private readonly playRatios: readonly number[];
 
+  private readonly settleSeconds: number;
+
+  /**
+   * `weave`: the scene's weave, if it is woven; Settle then loads it (see the module comment).
+   * `settleSeconds` defaults to {@link WEAVE_SETTLE_SECONDS} for a weave, else
+   * {@link SETTLE_SECONDS}.
+   */
   constructor(
     private readonly world: PhysicsWorld,
     private readonly sticks: readonly SegmentedStick[],
-    private readonly settleSeconds = SETTLE_SECONDS,
+    settleSeconds?: number,
+    private readonly weave?: SettlerWeave,
   ) {
-    if (!(settleSeconds > 0) || !Number.isFinite(settleSeconds)) {
+    this.settleSeconds = settleSeconds ?? (weave ? WEAVE_SETTLE_SECONDS : SETTLE_SECONDS);
+    if (!(this.settleSeconds > 0) || !Number.isFinite(this.settleSeconds)) {
       throw new RangeError(`settleSeconds must be a positive number, got ${settleSeconds}`);
     }
     this.buildHolds = sticks.map((s) => s.held);
     this.playRatios = sticks.map((s) => s.dampingRatio);
+    if (weave) {
+      // Once per frame is enough: the ramp spans 120 frames.
+      world.onBeforeSubstep(() => {
+        if (this.state.phase === 'settling') weave.setTension(this.tensionFraction());
+      });
+    }
+  }
+
+  /** How far the weave's loading ramp has got while settling, 0–1. */
+  private tensionFraction(): number {
+    const elapsed = this.world.time - (this.state.settleStart ?? 0);
+    return Math.min(1, Math.max(0, elapsed / STICK_SIM_TUNING.weaveTensionSeconds));
   }
 
   get phase(): BuildPhase {
@@ -107,13 +145,20 @@ export class SceneSettler {
   }
 
   private apply(state: SettlerState): void {
+    // A settled weave keeps the settling ratio (#61).
+    const settlingRatio = state.phase === 'settling' || (state.phase === 'settled' && this.weave);
     this.sticks.forEach((stick, i) => {
       const held = state.phase === 'building' && this.buildHolds[i]!;
-      const zeta =
-        state.phase === 'settling' ? STICK_SIM_TUNING.settlingDampingRatio : this.playRatios[i]!;
+      const zeta = settlingRatio ? STICK_SIM_TUNING.settlingDampingRatio : this.playRatios[i]!;
       if (stick.held !== held) stick.setHeld(held);
       if (stick.dampingRatio !== zeta) stick.setDampingRatio(zeta);
     });
     this.state = state;
+    if (this.weave) {
+      const { phase } = state;
+      this.weave.setTension(
+        phase === 'building' ? 0 : phase === 'settled' ? 1 : this.tensionFraction(),
+      );
+    }
   }
 }

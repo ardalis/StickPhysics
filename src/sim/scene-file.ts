@@ -3,8 +3,8 @@
  * exported to a file, imported again, or shared in a link (`app/share-link.ts`).
  *
  * A configuration holds the scene preset, the Stick panel's applied stick, the builder's scene
- * description (each stick's definition, pose and held flag) and the scene settings (surface,
- * gravity). It never holds physics state: loading one rebuilds the world from the description,
+ * description (each stick's definition, pose and held flag, and a woven scene's crossings, #14)
+ * and the scene settings (surface, gravity). It never holds physics state: loading one rebuilds the world from the description,
  * as every builder edit does.
  *
  * Units: stick definitions are in real-world units (mm, kg/m³, GPa) as in `stick-definition.ts`;
@@ -27,6 +27,7 @@ import {
   MAX_SCENE_STICKS,
   SCENE_DESCRIPTION_VERSION,
   sceneDescriptionErrors,
+  type SceneCrossing,
   type SceneDescription,
   type SceneStickDescription,
   type StickPose,
@@ -37,8 +38,11 @@ import { stickSimulationErrors } from './stick-mapping';
 
 /** The `format` field: tells a StickPhysics configuration from other JSON. */
 export const SCENE_FILE_FORMAT = 'stick-physics-scene';
-/** The version this app writes, and the newest it reads. */
-export const SCENE_FILE_VERSION = 1;
+/**
+ * The version this app writes, and the newest it reads. Version 2 (#14) adds the builder scene's
+ * `crossings` (woven scenes).
+ */
+export const SCENE_FILE_VERSION = 2;
 /**
  * Longest configuration text accepted, characters. A 40-stick scene, pretty-printed, is about
  * 20 000; the cap leaves room while keeping a hostile file or link from costing much to parse.
@@ -94,11 +98,14 @@ const POSE_KEYS = [
 const STICK_ID = /^stick-[1-9]\d{0,5}$/;
 
 /**
- * Upgrades a document of version N to N + 1, indexed by N. Version 1 is the first, so there are
- * none yet. A migration receives a plain JSON object and returns one; validation happens after
- * the last step.
+ * Upgrades a document of version N to N + 1, indexed by N. A migration receives a plain JSON
+ * object and returns one; validation happens after the last step.
  */
-const MIGRATIONS: Migrations = Object.freeze({});
+const MIGRATIONS: Migrations = Object.freeze({
+  /** Version 1 had no woven scenes: its builder scene crosses nothing. */
+  1: (doc: Record<string, unknown>) =>
+    isRecord(doc.scene) ? { ...doc, scene: { ...doc.scene, crossings: [] } } : doc,
+});
 
 export type Migrations = Readonly<
   Record<number, (doc: Record<string, unknown>) => Record<string, unknown>>
@@ -139,6 +146,7 @@ export function serializeSceneFile(
           pose: Object.fromEntries(POSE_KEYS.map((k) => [k, s.pose[k]])),
           held: s.held,
         })),
+        crossings: (description.crossings ?? []).map(({ a, b, over }) => ({ a, b, over })),
       },
     },
     null,
@@ -286,16 +294,66 @@ function readDescription(value: unknown, errors: string[]): SceneDescription | u
     const stick = readStick(entry, i, errors);
     if (stick) sticks.push(stick);
   });
-  if (errors.length > before) return undefined;
-  const problems = sceneDescriptionErrors({ version: SCENE_DESCRIPTION_VERSION, sticks });
+  const crossings = readCrossings(value.crossings, sticks.length, errors);
+  if (errors.length > before || !crossings) return undefined;
+  const problems = sceneDescriptionErrors({
+    version: SCENE_DESCRIPTION_VERSION,
+    sticks,
+    crossings,
+  });
   for (const p of problems) errors.push(`${capitalize(readableIds(p))}.`);
   if (problems.length > 0) return undefined;
   // Renumbered stick-1, stick-2, … in order: the ids only need to be unique, and the builder
   // numbers new sticks after the highest, so a file's ids (say stick-999999) must not carry over.
+  // The crossings are renumbered with them.
+  const renumbered = new Map(sticks.map((s, i) => [s.id, `stick-${i + 1}`]));
+  const id = (old: string) => renumbered.get(old)!;
   return Object.freeze({
     version: SCENE_DESCRIPTION_VERSION,
-    sticks: Object.freeze(sticks.map((s, i) => Object.freeze({ ...s, id: `stick-${i + 1}` }))),
+    sticks: Object.freeze(sticks.map((s) => Object.freeze({ ...s, id: id(s.id) }))),
+    ...(crossings.length > 0 && {
+      crossings: Object.freeze(
+        crossings.map((c) => Object.freeze({ a: id(c.a), b: id(c.b), over: id(c.over) })),
+      ),
+    }),
   });
+}
+
+/**
+ * A woven scene's crossings (#14), shape only: {@link sceneDescriptionErrors} checks they name
+ * the scene's sticks. At most one per pair of sticks.
+ */
+function readCrossings(
+  value: unknown,
+  stickCount: number,
+  errors: string[],
+): SceneCrossing[] | undefined {
+  if (!Array.isArray(value)) {
+    errors.push('The builder scene is missing its list of crossings.');
+    return undefined;
+  }
+  const raw: unknown[] = value;
+  const max = (stickCount * (stickCount - 1)) / 2;
+  if (raw.length > max) {
+    errors.push(`The builder scene lists more crossings (${raw.length}) than its sticks can make.`);
+    return undefined;
+  }
+  const before = errors.length;
+  const crossings: SceneCrossing[] = [];
+  raw.forEach((entry, i) => {
+    const at = `Crossing ${i + 1}`;
+    if (!isRecord(entry)) {
+      errors.push(`${at} is not a crossing.`);
+      return;
+    }
+    const { a, b, over } = entry;
+    if (![a, b, over].every((v) => typeof v === 'string' && STICK_ID.test(v))) {
+      errors.push(`${at}: a, b and over must be stick ids like stick-1.`);
+      return;
+    }
+    crossings.push({ a: a as string, b: b as string, over: over as string });
+  });
+  return errors.length > before ? undefined : crossings;
 }
 
 function readStick(

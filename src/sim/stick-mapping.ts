@@ -59,6 +59,11 @@ export const STICK_SIM_TUNING = Object.freeze({
   playDampingRatio: 0.05,
   /** Damping ratio ζ while settling a bomb into equilibrium (0.3–0.7 per ADR 001). */
   settlingDampingRatio: 0.5,
+  /**
+   * How long a woven bomb's rest shapes take to ramp from the built bend to straight when it is
+   * loaded, s (#13's `weave.test.ts`; #14's presets and the builder's Settle).
+   */
+  weaveTensionSeconds: 0.5,
 });
 
 /** A segment's long axis (local x); hinge anchors sit at ±ℓ/2 along it. */

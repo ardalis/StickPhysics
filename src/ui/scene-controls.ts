@@ -5,6 +5,7 @@ import {
   isScenePreset,
   type ScenePreset,
 } from '../sim/scene-presets';
+import { isBombPreset, type BombPreset } from '../sim/bomb-presets';
 import { acceptsShortcut } from './sim-controls';
 
 /**
@@ -15,11 +16,16 @@ import { acceptsShortcut } from './sim-controls';
  * Resetting is #11's "Reset simulation": it restores a Jolt snapshot, and the press points
  * follow the restored world (`PressPoints.syncFromWorld`).
  *
- * It imports only `sim/scene-presets` (no dependencies) and types from `sim`, so it stays out of
- * the lazy-loaded Jolt chunk.
+ * For a stick bomb preset (#14) it shows an "Edit in builder" button, which loads the bomb's
+ * woven description into the builder.
+ *
+ * It imports only `sim/scene-presets`, `sim/bomb-presets` (no Jolt) and types from `sim`, so it
+ * stays out of the lazy-loaded Jolt chunk.
  */
 export interface SceneControlsCallbacks {
   onPresetChange(preset: ScenePreset): void;
+  /** Load this stick bomb preset (#14) into the builder ("Edit in builder"). */
+  onEditBomb(preset: BombPreset): void;
   /** Remove the press point with this 1-based index. */
   onRemovePressPoint(index: number): void;
   /** Whether keyboard shortcuts are on. */
@@ -43,6 +49,9 @@ export function bindSceneControls(callbacks: SceneControlsCallbacks): SceneContr
   const presetSelect = requireElement('#scene-preset', HTMLSelectElement);
   const pressSection = requireElement('#press-points', HTMLElement);
   const pressList = requireElement('#press-point-list', HTMLUListElement);
+  const bombSection = requireElement('#bomb-preset', HTMLElement);
+  const bombEdit = requireElement('#bomb-edit', HTMLButtonElement);
+  const bombStatus = requireElement('#bomb-status', HTMLElement);
 
   presetSelect.replaceChildren(
     ...Object.entries(SCENE_PRESETS).map(
@@ -53,10 +62,38 @@ export function bindSceneControls(callbacks: SceneControlsCallbacks): SceneContr
   let enabled = false;
   let rows: { force: HTMLElement; button: HTMLButtonElement; item: HTMLLIElement }[] = [];
 
+  /** The bomb section shows for a bomb preset (#14). */
+  const showBomb = () => {
+    bombSection.hidden = !isBombPreset(preset);
+  };
+  /** Bumped by every preset change, so only the latest deferred bomb build runs. */
+  let changeCount = 0;
   presetSelect.addEventListener('change', () => {
     if (!isScenePreset(presetSelect.value)) return;
     preset = presetSelect.value;
-    callbacks.onPresetChange(preset);
+    showBomb();
+    const chosen = preset;
+    const change = ++changeCount;
+    if (!isBombPreset(chosen)) {
+      callbacks.onPresetChange(chosen);
+      return;
+    }
+    // A bomb settles while it is built, which blocks the page for a few seconds: say so, and let
+    // the message paint (next frame, then a task) before starting.
+    bombStatus.textContent = 'Settling the bomb…';
+    requestAnimationFrame(() =>
+      setTimeout(() => {
+        if (change !== changeCount) return;
+        try {
+          callbacks.onPresetChange(chosen);
+        } finally {
+          bombStatus.textContent = '';
+        }
+      }),
+    );
+  });
+  bombEdit.addEventListener('click', () => {
+    if (isBombPreset(preset)) callbacks.onEditBomb(preset);
   });
 
   document.addEventListener('keydown', (event) => {
@@ -73,18 +110,23 @@ export function bindSceneControls(callbacks: SceneControlsCallbacks): SceneContr
     enable() {
       enabled = true;
       presetSelect.disabled = false;
+      bombEdit.disabled = false;
     },
     disable() {
       enabled = false;
       presetSelect.disabled = true;
+      bombEdit.disabled = true;
       for (const row of rows) row.button.disabled = true;
     },
     get preset() {
       return preset;
     },
     setPreset(value) {
+      changeCount++; // a deferred bomb build for an earlier choice is no longer wanted
+      bombStatus.textContent = '';
       preset = value;
       presetSelect.value = value;
+      showBomb();
     },
     showPressPoints(points) {
       pressSection.hidden = !points || points.length === 0;

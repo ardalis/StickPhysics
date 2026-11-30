@@ -17,6 +17,7 @@ import {
   serializeSceneFile,
   type SceneConfiguration,
 } from './scene-file';
+import { BOMB_PRESETS } from './bomb-presets';
 import { STICK_PRESETS, mergeStickDefinition } from './stick-definition';
 
 const standard = STICK_PRESETS.standard;
@@ -140,15 +141,15 @@ describe('parseSceneFile: presets, ids and versions', () => {
   });
 
   it('migrates an older version step by step before validating it', () => {
-    // A pretend version 3 that renamed `settings.gravity` (v2) and added `settings.note` (v3).
+    // A pretend version 4 that renamed `settings.gravity` (v3) and renamed it back (v4).
     const schema = {
-      version: 3,
+      version: 4,
       migrations: {
-        1: (old: Record<string, any>) => ({
+        2: (old: Record<string, any>) => ({
           ...old,
           settings: { surface: old.settings.surface, g: old.settings.gravity },
         }),
-        2: (old: Record<string, any>) => ({
+        3: (old: Record<string, any>) => ({
           ...old,
           settings: { surface: old.settings.surface, gravity: old.settings.g },
         }),
@@ -161,6 +162,58 @@ describe('parseSceneFile: presets, ids and versions', () => {
     expect(
       parseSceneFile(JSON.stringify({ ...doc(), version: 2 }), { version: 3, migrations: {} }),
     ).toEqual({ ok: false, errors: ['Format version 2 is not supported.'] });
+  });
+
+  it('reads a version 1 file (#16, before woven scenes) as a scene without crossings', () => {
+    const v1 = doc();
+    v1.version = 1;
+    delete v1.scene.crossings;
+    expect(parseSceneFile(JSON.stringify(v1))).toEqual({ ok: true, configuration });
+  });
+});
+
+describe('woven scenes (#14)', () => {
+  const woven: SceneConfiguration = {
+    ...configuration,
+    preset: 'basket-weave',
+    description: BOMB_PRESETS['basket-weave'].description,
+  };
+
+  it('round-trips a bomb preset and its woven description, crossings included', () => {
+    const text = serializeSceneFile(woven);
+    expect(JSON.parse(text).scene.crossings).toHaveLength(9);
+    expect(parseSceneFile(text)).toEqual({ ok: true, configuration: woven });
+    expect(JSON.parse(serializeSceneFile(configuration)).scene.crossings).toEqual([]);
+  });
+
+  it('renumbers the crossings with the sticks', () => {
+    const d = JSON.parse(serializeSceneFile(woven));
+    const renamed = (id: string) => `stick-${100 + Number(id.slice(6))}`;
+    for (const stick of d.scene.sticks) stick.id = renamed(stick.id);
+    for (const c of d.scene.crossings)
+      Object.assign(c, { a: renamed(c.a), b: renamed(c.b), over: renamed(c.over) });
+    expect(parseSceneFile(JSON.stringify(d))).toEqual({ ok: true, configuration: woven });
+  });
+
+  it('refuses crossings that are malformed, unknown, or more than the sticks can make', () => {
+    const withCrossings = (crossings: unknown) => {
+      const d = JSON.parse(serializeSceneFile(woven));
+      d.scene.crossings = crossings;
+      return d;
+    };
+    expect(errorsFor(withCrossings(undefined))).toEqual([
+      'The builder scene is missing its list of crossings.',
+    ]);
+    expect(errorsFor(withCrossings([{ a: 'stick-1', b: 3, over: 'stick-1' }]))).toEqual([
+      'Crossing 1: a, b and over must be stick ids like stick-1.',
+    ]);
+    expect(errorsFor(withCrossings(['x']))).toEqual(['Crossing 1 is not a crossing.']);
+    expect(errorsFor(withCrossings([{ a: 'stick-1', b: 'stick-9', over: 'stick-1' }]))[0]).toMatch(
+      /not in the scene/,
+    );
+    expect(errorsFor(withCrossings(new Array(16).fill(woven.description.crossings![0])))).toEqual([
+      'The builder scene lists more crossings (16) than its sticks can make.',
+    ]);
   });
 });
 
@@ -194,7 +247,7 @@ describe('parseSceneFile rejects bad input without throwing', () => {
 
   it('rejects an unknown scene preset, surface or out-of-range gravity', () => {
     expect(errorsFor({ ...doc(), preset: 'moon' })).toEqual([
-      'Scene must be one of drop, three-point-bend, builder (got "moon").',
+      'Scene must be one of drop, three-point-bend, builder, basket-weave, mini-basket-weave (got "moon").',
     ]);
     expect(errorsFor({ ...doc(), settings: { surface: 'ice', gravity: 9.81 } })).toEqual([
       'Surface must be one of table, wood-floor, carpet (got "ice").',

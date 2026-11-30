@@ -230,7 +230,9 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     if (rebuildPending && !rebuildNow(() => history.discard())) return;
     if (!attached || !attached.settler.startSettle()) return;
     if (!attached.controller.playing) attached.controller.play();
-    status = 'Settling: every stick is released under extra damping.';
+    status = attached.scene.weave
+      ? 'Settling: the weave is loaded and every stick released under extra damping.'
+      : 'Settling: every stick is released under extra damping.';
     options.playbackChanged();
     render();
   }
@@ -295,9 +297,12 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       attached?.unbind();
       attached = undefined;
       if (next) {
+        // A woven scene (#14) is loaded by Settle, and settles for longer.
         const settler = new SceneSettler(
           next.scene.world,
           next.scene.sticks.map((s) => s.stick),
+          undefined,
+          next.scene.weave,
         );
         const unbind = settler.bind(next.controller);
         attached = { ...next, settler, unbind };

@@ -18,6 +18,7 @@ import type {
   StickDefinition,
 } from './sim';
 import { installTestHook, type SimTestHook } from './test-hook';
+import { BOMB_PRESETS } from './sim/bomb-presets';
 import { createBuilder } from './ui/builder';
 import { GROUND_COLORS, bindControls } from './ui/controls';
 import { createDebugOverlay } from './ui/debug-overlay';
@@ -97,6 +98,14 @@ const builder = createBuilder({
 hook.builder = builder.hook;
 const sceneControls = bindSceneControls({
   onPresetChange: (preset) => void loadScene(preset, stickPanel.applied),
+  // A bomb preset (#14) goes into the builder as its woven description, to edit, settle and save.
+  onEditBomb: (preset) =>
+    void applyConfiguration({
+      preset: 'builder',
+      stick: stickPanel.applied,
+      settings: { surface: controls.surface, gravitySI: controls.gravitySI },
+      description: BOMB_PRESETS[preset].description,
+    }),
   onRemovePressPoint: (index) => removePressPoint(index),
   shortcutsEnabled: () => simControls.shortcutsEnabled,
 });

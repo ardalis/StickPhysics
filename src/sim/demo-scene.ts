@@ -1,7 +1,9 @@
 /**
  * The app's scenes: a ground slab, gravity, and either one flexible stick, dropped onto the
  * ground (`'drop'`, the default) or held bent between three press points
- * (`'three-point-bend'`, #10), or the sticks of a {@link SceneDescription} (`'builder'`, #12).
+ * (`'three-point-bend'`, #10), or the sticks of a {@link SceneDescription} (`'builder'`, #12;
+ * woven descriptions, #14, are built as a weave), or a stick bomb preset (`bomb-presets.ts`,
+ * #14), built and settled before the scene is returned.
  *
  * Headless: Vitest builds the same scene the browser shows. Inputs from the UI arrive in SI
  * (m/s²) and are converted here with `units.ts`.
@@ -15,9 +17,12 @@ import {
 } from './ground';
 import { vec3, type Quat, type Vec3 } from './math';
 import { PressPoints, type PressPointSpec } from './press-points';
+import { BOMB_PRESETS, isBombPreset, type BombPreset } from './bomb-presets';
 import {
   EMPTY_SCENE,
+  isWoven,
   sceneDescriptionErrors,
+  setAllHeld,
   stickRotation,
   type SceneDescription,
 } from './scene-description';
@@ -29,7 +34,9 @@ import {
   stickDefinitionToSI,
   type StickDefinition,
 } from './stick-definition';
+import { STICK_SIM_TUNING, type StickSimOptions } from './stick-mapping';
 import { STANDARD_GRAVITY_SI, accelerationFromSim, accelerationToSim, lengthToSim } from './units';
+import { buildWeave, settleWeave, weaveDesignFromDescription, type Weave } from './weave';
 import { PhysicsWorld, type SimBody, type WorldOptions } from './world';
 
 /**
@@ -131,8 +138,9 @@ export interface DemoSceneOptions {
   readonly preset?: ScenePreset;
   /**
    * The demo stick's definition (#24: the stick panel's preset or custom stick), in the
-   * single-stick scenes; in the builder, the ground friction is solved against it. Default
-   * {@link DEMO_STICK}'s, the standard preset. Throws a `RangeError` if it is invalid.
+   * single-stick scenes; in the builder, the ground friction is solved against it; bomb presets
+   * (#14) ignore it and use their own sticks. Default {@link DEMO_STICK}'s, the standard preset.
+   * Throws a `RangeError` if it is invalid.
    */
   readonly stick?: StickDefinition;
   /**
@@ -174,13 +182,23 @@ export class DemoScene {
   readonly stickDefinition: StickDefinition;
   /** The press points holding the stick (three-point bend only). */
   readonly pressPoints: PressPoints | undefined;
+  /**
+   * The weave, in a woven builder scene (#14: built stress-free; `SceneSettler` loads it) or a
+   * bomb preset (loaded and settled when the scene is built).
+   */
+  readonly weave: Weave | undefined;
   private currentSurface: SurfaceId;
   /** The stick's Jolt coefficient (its static μ, as `mapStickToSim` maps it). */
   private readonly stickFriction: number;
 
   constructor(options: DemoSceneOptions = {}) {
     const gravitySI = options.gravitySI ?? STANDARD_GRAVITY_SI;
-    this.stickDefinition = options.stick ?? DEMO_STICK.definition;
+    this.preset = options.preset ?? DEFAULT_PRESET;
+    if (!isScenePreset(this.preset)) throw new RangeError(`Unknown preset: ${this.preset}`);
+    // A bomb preset is made of its own sticks; the ground is solved against them.
+    this.stickDefinition = isBombPreset(this.preset)
+      ? BOMB_PRESETS[this.preset].description.sticks[0]!.definition
+      : (options.stick ?? DEMO_STICK.definition);
     this.stickFriction = stickDefinitionToSI(this.stickDefinition).staticFriction; // validates
     this.world = new PhysicsWorld({
       ...options.world,
@@ -195,10 +213,15 @@ export class DemoScene {
       this.currentSurface = options.surface ?? DEFAULT_SURFACE;
       this.applySurface();
 
-      this.preset = options.preset ?? DEFAULT_PRESET;
-      if (!isScenePreset(this.preset)) throw new RangeError(`Unknown preset: ${this.preset}`);
       if (this.preset === 'builder') {
-        this.sticks = buildDescription(this.world, options.description ?? EMPTY_SCENE);
+        const built = buildDescription(this.world, options.description ?? EMPTY_SCENE);
+        this.sticks = built.sticks;
+        this.weave = built.weave;
+        this.pressPoints = undefined;
+      } else if (isBombPreset(this.preset)) {
+        const built = buildBomb(this.world, this.preset);
+        this.sticks = built.sticks;
+        this.weave = built.weave;
         this.pressPoints = undefined;
       } else {
         const bend = this.preset === 'three-point-bend';
@@ -218,6 +241,7 @@ export class DemoScene {
             )
           : undefined;
         this.sticks = [{ name: DEMO_STICK.name, stick, spawnPosition }];
+        this.weave = undefined;
       }
       this.bodies = this.sticks.flatMap(({ name, stick }) =>
         stick.segments.map((body, i) => ({
@@ -268,11 +292,27 @@ export class DemoScene {
   }
 }
 
-/** One segmented stick per description entry, at its pose, held if the entry says so. */
-function buildDescription(world: PhysicsWorld, description: SceneDescription): SceneStick[] {
+/**
+ * One segmented stick per description entry, held if the entry says so: at its pose, or, in a
+ * woven description (#14), on the weave, built stress-free (`buildWeave`).
+ */
+function buildDescription(
+  world: PhysicsWorld,
+  description: SceneDescription,
+  sim?: StickSimOptions,
+): { sticks: SceneStick[]; weave: Weave | undefined } {
   const errors = sceneDescriptionErrors(description);
   if (errors.length > 0) throw new RangeError(`Invalid scene: ${errors.join('; ')}`);
-  return description.sticks.map(({ id, definition, pose, held }) => {
+  if (isWoven(description)) {
+    const weave = buildWeave(world, weaveDesignFromDescription(description), sim && { sim });
+    const sticks = description.sticks.map(({ id, held }, i) => {
+      const stick = weave.sticks[i]!;
+      if (held) stick.setHeld(true);
+      return { name: id, stick, spawnPosition: stick.centerOfMass() };
+    });
+    return { sticks, weave };
+  }
+  const sticks = description.sticks.map(({ id, definition, pose, held }) => {
     const spawnPosition = vec3(pose.x, pose.height, pose.z);
     const stick = createStick(world, definition, {
       position: spawnPosition,
@@ -281,6 +321,26 @@ function buildDescription(world: PhysicsWorld, description: SceneDescription): S
     if (held) stick.setHeld(true);
     return { name: id, stick, spawnPosition };
   });
+  return { sticks, weave: undefined };
+}
+
+/**
+ * A bomb preset (#14): its woven description, built with every stick released under the settling
+ * damping ratio, then loaded and stepped until it is at rest (`settleWeave`), so the scene starts
+ * settled and its initial snapshot (what Reset restores) is the settled bomb. The sticks keep
+ * the settling ratio: at the play ratio the woven sticks' free tips flutter (#61).
+ */
+function buildBomb(
+  world: PhysicsWorld,
+  preset: BombPreset,
+): { sticks: SceneStick[]; weave: Weave } {
+  const description = setAllHeld(BOMB_PRESETS[preset].description, false);
+  const built = buildDescription(world, description, {
+    dampingRatio: STICK_SIM_TUNING.settlingDampingRatio,
+  });
+  const weave = built.weave!;
+  settleWeave(world, weave);
+  return { sticks: built.sticks, weave };
 }
 
 function validGravity(value: number): number {

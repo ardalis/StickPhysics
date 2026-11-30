@@ -1,7 +1,7 @@
 // Press points (#10) and the three-point-bend release (story #2). Standard stick, recommended
 // settings (ADR 001: N = 9, bend inertia × 10, 3840 Hz, 20 velocity steps).
 import { afterEach, describe, expect, it } from 'vitest';
-import { DemoScene, THREE_POINT_BEND } from './demo-scene';
+import { DemoScene, THREE_POINT_BEND, threePointBendFor } from './demo-scene';
 import { SimController } from './sim-controller';
 import { STICK_SIM_TUNING } from './stick-mapping';
 import { vec3 } from './math';
@@ -12,7 +12,7 @@ import {
   rampFraction,
 } from './press-points';
 import { createStick, type SegmentedStick } from './stick-body';
-import { DEFAULT_STICK } from './stick-definition';
+import { DEFAULT_STICK, STICK_PRESETS } from './stick-definition';
 import { relativeError, stepFor } from './testing/helpers';
 import { applyForce, centrelineHeightAt, length3 } from './testing/stick-fixtures';
 import { DEFAULT_PHYSICS_SETTINGS, PhysicsWorld } from './world';
@@ -250,6 +250,41 @@ describe('three-point-bend preset: held', () => {
     // And it is held at rest.
     expect(stick.kineticEnergy('solver') / stick.elasticEnergy()).toBeLessThan(1e-8);
   });
+});
+
+describe('three-point bend of other sticks (#24)', () => {
+  it('scales the layout to the stick, giving the standard stick the documented one', () => {
+    expect(threePointBendFor(DEFAULT_STICK)).toEqual(THREE_POINT_BEND.pressPoints);
+    for (const def of [STICK_PRESETS.jumbo, STICK_PRESETS.mini]) {
+      const [left, right, centre] = threePointBendFor(def);
+      const half = def.lengthMm / 20; // half the length, cm
+      expect(right!.x).toBeCloseTo(half * (100 / 114), 4);
+      expect(left!.x).toBe(-right!.x);
+      // Same peak strain as the standard stick: ε = 6·δ·t/span² = 0.006.
+      const span = 2 * right!.x;
+      expect((6 * centre!.depth * (def.thicknessMm / 10)) / span ** 2).toBeCloseTo(0.006, 6);
+    }
+  });
+
+  for (const id of ['jumbo', 'mini'] as const) {
+    it(`holds the ${id} stick bent by its press depth`, SLOW_TEST, () => {
+      const def = STICK_PRESETS[id];
+      const scene = new DemoScene({ preset: 'three-point-bend', stick: def });
+      scenes.push(scene);
+      stepFor(scene.world, HOLD_TIME + SETTLE_AFTER_RAMP);
+      const stick = scene.sticks[0]!.stick;
+      const [left, right, centre] = threePointBendFor(def);
+      const poses = stick.segmentPoses();
+      const l = stick.params.segmentLength;
+      const supportLine =
+        (centrelineHeightAt(poses, l, left!.x) + centrelineHeightAt(poses, l, right!.x)) / 2;
+      const delta = supportLine - centrelineHeightAt(poses, l, 0);
+      expect(relativeError(delta, centre!.depth)).toBeLessThan(BEAM_THEORY_TOLERANCE);
+      expect(scene.pressPoints!.list().every((p) => p.touching && p.rampProgress === 1)).toBe(true);
+      // Held at rest, as the standard stick is.
+      expect(stick.kineticEnergy('solver') / stick.elasticEnergy()).toBeLessThan(1e-8);
+    });
+  }
 });
 
 describe('three-point-bend preset: release', () => {

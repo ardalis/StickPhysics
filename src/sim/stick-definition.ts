@@ -45,8 +45,47 @@ export interface StickDefinition {
   readonly restitution: number;
 }
 
+/** The inclusive range a numeric definition field accepts. */
+export interface StickFieldLimit {
+  readonly min: number;
+  readonly max: number;
+}
+
+/**
+ * The range of each numeric field (#41): plausible craft sticks, widened for "what if" play, and
+ * kept to what the simulation runs stably at its 3840 Hz substeps (measured headless; see
+ * `docs/plans/2026-11-29-issue-041-stick-value-bounds.md` and ADR 002). Relations between fields
+ * are checked too: thickness ≤ width, end radius ≤ width/2 and ≤ length/2, μk ≤ μs. The
+ * simulation adds one more rule, a stiffness ceiling (`stickSimulationErrors` in
+ * `stick-mapping.ts`).
+ */
+export const STICK_LIMITS: Readonly<
+  Record<Exclude<keyof StickDefinition, 'name'>, StickFieldLimit>
+> = Object.freeze({
+  /** Mini is 65 mm and jumbo 150; 300 is a ruler. */
+  lengthMm: { min: 40, max: 300 },
+  /** A coffee stirrer to past a tongue depressor. The joint frequency does not depend on width. */
+  widthMm: { min: 3, max: 30 },
+  /** 0.5 mm is 5× the world's 0.1 mm penetration slop. Also at most the width. */
+  thicknessMm: { min: 0.5, max: 5 },
+  /** At most width/2 (fully round) as well; 15 is half the widest stick. */
+  endRadiusMm: { min: 0, max: 15 },
+  /** Balsa (≈ 150) to dense hardwoods and plastics. */
+  densityKgPerM3: { min: 100, max: 1200 },
+  /** Balsa (≈ 3), birch (12), bamboo (≈ 20). E = 1 GPa at ρ = 1500 flopped about on release. */
+  youngsModulusGPa: { min: 2, max: 30 },
+  /** Well past critical; ζ = 0 and ζ = 10 both settle. */
+  dampingRatio: { min: 0, max: 10 },
+  /** Rubber on rubber is about 1–2 (wood on wood 0.4). */
+  staticFriction: { min: 0, max: 2 },
+  /** At most μs as well. */
+  kineticFriction: { min: 0, max: 2 },
+  /** A restitution of 1 never settles: the stick bounces for good (birch ≈ 0.3). */
+  restitution: { min: 0, max: 0.9 },
+});
+
 /** Upper bound accepted for a damping ratio ζ (well past critical; anything higher is a typo). */
-export const MAX_DAMPING_RATIO = 10;
+export const MAX_DAMPING_RATIO = STICK_LIMITS.dampingRatio.max;
 
 /** Birch, along the grain, dry (the `stick-physics-domain` defaults). */
 export const BIRCH_MATERIAL = Object.freeze({
@@ -93,53 +132,90 @@ export function createStickDefinition(
   overrides: Partial<StickDefinition> = {},
   base: StickDefinition = DEFAULT_STICK,
 ): StickDefinition {
+  const def = mergeStickDefinition(overrides, base);
+  validateStickDefinition(def);
+  return def;
+}
+
+/**
+ * What {@link createStickDefinition} builds, without validating it: lets a form check a
+ * candidate with {@link stickDefinitionErrors} before applying it.
+ */
+export function mergeStickDefinition(
+  overrides: Partial<StickDefinition> = {},
+  base: StickDefinition = DEFAULT_STICK,
+): StickDefinition {
   const widthMm = overrides.widthMm ?? base.widthMm;
   const keepsRoundEnds = base.endRadiusMm === base.widthMm / 2;
   const endRadiusMm =
     overrides.endRadiusMm ??
-    (keepsRoundEnds ? widthMm / 2 : Math.min(base.endRadiusMm, widthMm / 2));
-  const def: StickDefinition = Object.freeze({
+    // A followed radius stays within its own limit, so a width typed out of range is the only
+    // error reported.
+    Math.min(
+      keepsRoundEnds ? widthMm / 2 : Math.min(base.endRadiusMm, widthMm / 2),
+      STICK_LIMITS.endRadiusMm.max,
+    );
+  return Object.freeze({
     ...base,
     name: 'Custom',
     ...overrides,
     widthMm,
     endRadiusMm,
   });
-  validateStickDefinition(def);
-  return def;
 }
 
 /** Returns a list of problems with `def`; empty when it is valid. */
 export function stickDefinitionErrors(def: StickDefinition): string[] {
   const errors: string[] = [];
-  const positive = (key: keyof StickDefinition): void => {
+  const inRange = (
+    key: keyof typeof STICK_LIMITS,
+    unit = '',
+    // A field also bounded by another one gets the tighter of the two upper limits.
+    max = STICK_LIMITS[key].max,
+  ): void => {
     const value = def[key];
-    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-      errors.push(`${key} must be a positive finite number (got ${String(value)})`);
-    }
-  };
-  const inRange = (key: keyof StickDefinition, min: number, max: number): void => {
-    const value = def[key];
+    const { min } = STICK_LIMITS[key];
     if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
-      errors.push(`${key} must be between ${min} and ${max} (got ${String(value)})`);
+      errors.push(`${key} must be between ${min} and ${max}${unit} (got ${String(value)})`);
     }
   };
 
-  positive('lengthMm');
-  positive('widthMm');
-  positive('thicknessMm');
-  positive('densityKgPerM3');
-  positive('youngsModulusGPa');
-  inRange('endRadiusMm', 0, def.widthMm / 2);
-  inRange('dampingRatio', 0, MAX_DAMPING_RATIO);
-  inRange('staticFriction', 0, 10);
-  inRange('kineticFriction', 0, def.staticFriction);
-  inRange('restitution', 0, 1);
+  const withinLimits = (key: keyof typeof STICK_LIMITS): boolean => {
+    const value = def[key];
+    const { min, max } = STICK_LIMITS[key];
+    return typeof value === 'number' && value >= min && value <= max;
+  };
 
-  if (def.thicknessMm > def.widthMm) {
+  inRange('lengthMm', ' mm');
+  inRange('widthMm', ' mm');
+  inRange('thicknessMm', ' mm');
+  // A field bounded by another one too uses it only while that one is in range, so one bad value
+  // gets one message (a round end follows a width typed out of range).
+  const endRadiusMax = STICK_LIMITS.endRadiusMm.max;
+  inRange(
+    'endRadiusMm',
+    ' mm',
+    withinLimits('widthMm') ? Math.min(endRadiusMax, def.widthMm / 2) : endRadiusMax,
+  );
+  inRange('densityKgPerM3', ' kg/m³');
+  inRange('youngsModulusGPa', ' GPa');
+  inRange('dampingRatio');
+  inRange('staticFriction');
+  const kineticMax = STICK_LIMITS.kineticFriction.max;
+  inRange(
+    'kineticFriction',
+    '',
+    withinLimits('staticFriction') ? Math.min(kineticMax, def.staticFriction) : kineticMax,
+  );
+  inRange('restitution');
+
+  // Relations between fields, only once both are in range (else the range error says it).
+  const both = (a: keyof typeof STICK_LIMITS, b: keyof typeof STICK_LIMITS) =>
+    withinLimits(a) && withinLimits(b);
+  if (both('thicknessMm', 'widthMm') && def.thicknessMm > def.widthMm) {
     errors.push('thicknessMm must not exceed widthMm (the stick bends about its thin axis)');
   }
-  if (2 * def.endRadiusMm > def.lengthMm) {
+  if (both('endRadiusMm', 'lengthMm') && 2 * def.endRadiusMm > def.lengthMm) {
     errors.push('endRadiusMm must be at most half of lengthMm');
   }
   return errors;

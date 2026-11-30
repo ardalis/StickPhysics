@@ -33,36 +33,41 @@ Decision record: [ADR 006](../adr/adr-006-physics-in-a-web-worker.md).
 
 ### 2. Headless pieces
 
-- [ ] `src/sim/time-scale.ts` (time-scale limits, re-exported from `sim-controller.ts`) and
+- [x] `src/sim/time-scale.ts` (time-scale limits, re-exported from `sim-controller.ts`) and
       `src/sim/scene-load.ts` (`sceneLoadErrors`, the checks `DemoScene` runs before Jolt), so the
       main thread validates without importing Jolt
-- [ ] `src/worker/protocol.ts`: message types and pose / velocity / stick array layouts
-- [ ] `src/worker/sim-host.ts`: `SimHost` owning scene, controller, recorder, replay, settler,
+- [x] `src/worker/protocol.ts`: message types and pose / velocity / stick array layouts
+- [x] `src/worker/sim-host.ts`: `SimHost` owning scene, controller, recorder, replay, settler,
       friction settings; `apply(batch)`, `tick(dt)`, `takeMessage()`
-- [ ] `src/app/sim-client.ts`: `SimClient`, command batching, optimistic mirror, `RemoteScene`,
+- [x] `src/app/sim-client.ts`: `SimClient`, command batching, optimistic mirror, `RemoteScene`,
       `RemoteController`, `RemoteStick`, `RemotePressPoints`
 
 ### 3. Worker and app wiring
 
-- [ ] `src/worker/physics.worker.ts` (Jolt `.wasm` via `?url`), `worker.format: 'es'` in Vite
-- [ ] `src/main.ts` on the client; `physics-loader.ts` replaced by the worker start-up
-- [ ] UI modules on the remote types: builder (Settle in the host), trigger panel (friction
+- [x] `src/worker/physics.worker.ts` (Jolt `.wasm` via `?url`), `worker.format: 'es'` in Vite
+- [x] `src/main.ts` on the client; `physics-loader.ts` replaced by the worker start-up
+- [x] UI modules on the remote types: builder (Settle in the host), trigger panel (friction
       settings, poke, holding threshold query), sim controls, replay controls, scene controls
-- [ ] Interpolation α extrapolated from the last message (ADR 006 Consequences)
-- [ ] Main bundle no longer contains Jolt's glue (check the build)
+- [x] Interpolation α extrapolated from the last message (ADR 006 Consequences)
+- [x] Main bundle no longer contains Jolt's glue (check the build): main chunk 1.69 MB → 705 kB,
+      worker chunk 1.03 MB
+- [x] Worker scheduling on a busy machine: behind ticks continue through a `MessageChannel`
+      (zero-delay timers woke so late the woven bomb loaded at 0.02× instead of 0.2×)
+- [x] Software WebGL: at most 2 draws per physics frame while the worker does not keep up
+      (`Snapshot.keepingUp`), measured below; replay sends explicit play / pause
 
 ### 4. Tests
 
-- [ ] Vitest `src/worker/sim-host.test.ts`: load, play/pause/step/reset/save through batches;
+- [x] Vitest `src/worker/sim-host.test.ts`: load, play/pause/step/reset/save through batches;
       snapshot poses equal the scene's `readSegmentPoses`; poke, press point removal, settle
       outcome event, replay enter/seek/exit, friction settings with the weave loading rule,
       holding-friction query, load failure keeps the old scene, idle host posts nothing
-- [ ] Vitest `src/app/sim-client.test.ts` (client ↔ host in-process): batching per task,
+- [x] Vitest `src/app/sim-client.test.ts` (client ↔ host in-process): batching per task,
       optimistic values until acknowledged, reset prediction equals the host's result,
       `sceneLoadErrors` agrees with `DemoScene`'s errors
-- [ ] E2E: the existing 45 tests through `window.__stickPhysics`; changes only where a value
+- [x] E2E: the existing 45 tests through `window.__stickPhysics`; changes only where a value
       now arrives one message later
-- [ ] Measure fps and input latency at 10 and 40 sticks after (same probe)
+- [x] Measure fps and input latency at 10 and 40 sticks after (same probe)
 
 ### 5. Independent review
 
@@ -88,7 +93,40 @@ pairs dropped from staggered heights, playing at 1×, 5 s windows; this workstat
 agents running. Ad-hoc probe, not committed. Input latency: a key's event timestamp to the next
 animation frame after its handler ran.
 
-| Sticks | Variant | rAF / s | Drawn / s | Sim speed | Input latency median / p95 |
-| ------ | ------- | ------- | --------- | --------- | -------------------------- |
-| 10     | before  | 17      | 17        | 0.14×     | 54 / 94 ms                 |
-| 40     | before  | 8.5     | 8.5       | 0.036×    | 160 / 202 ms               |
+| Sticks | Variant                               | rAF / s | Drawn / s | Sim speed | Input latency median / p95 |
+| ------ | ------------------------------------- | ------- | --------- | --------- | -------------------------- |
+| 10     | before (main-thread physics)          | 17      | 17        | 0.14×     | 54 / 94 ms                 |
+| 40     | before                                | 8.5     | 8.5       | 0.036×    | 160 / 202 ms               |
+| 10     | worker, no draw cap                   | 33      | 33        | 0.15×     | 16 / 28 ms                 |
+| 40     | worker, no draw cap                   | 33      | 33        | 0.035×    | 14 / 34 ms                 |
+| 10     | worker, final (cap on software WebGL) | 42      | 36        | 0.17×     | 14 / 24 ms                 |
+| 40     | worker, final                         | 46      | 25        | 0.051×    | 10 / 26 ms                 |
+
+"No draw cap" is the first working build (also what a GPU-rendered page does: the cap applies to
+software WebGL only). rAF / s is the main thread's frame rate (input, camera, panels); drawn / s
+is frames the renderer drew.
+
+Parallel pages on one machine (separate browsers, software WebGL, like the e2e workers), woven
+bomb loading to armed (3.3 s of sim time), wall time:
+
+| Pages | Before  | Worker, no cap, setTimeout ticks | + MessageChannel ticks | Final (cap) |
+| ----- | ------- | -------------------------------- | ---------------------- | ----------- |
+| 1     | 10 s    | 13 s                             | —                      | —           |
+| 5     | 16–20 s | 123–129 s                        | 290 s (load varied)    | 66–69 s     |
+
+The last column still trails the old main-thread loop with five pages, because the page's
+draws and the physics now run at the same time; the e2e woven bomb tests allow 90 s. With one
+page and 20 busy processes on the machine: before 0.25×, worker with timer ticks 0.017×, with
+MessageChannel ticks 0.20×.
+
+## E2E test changes (values that now arrive one message later)
+
+- `e2e/support/sim.ts`: `waitForSynced` waits for `window.__stickPhysics.sim.synced` (new hook
+  field: every command sent so far is reflected).
+- `controls.spec.ts`: the `sim()` reader waits for `synced` first (positions after Reset).
+- `press-points.spec.ts`: reads the saved time after `synced` (the worker saves at its own time);
+  a share link that only changes the hash polls for the shared layout.
+- `render-on-demand.spec.ts`: slow motion starts counting after Reset has been applied.
+- `builder.spec.ts`: polls the body count after Delete (the rebuilt scene arrives later).
+- `replay.spec.ts`: records 240 samples instead of 30 before pressing Pause replay, so the
+  replay is still playing when its controls show it (one message after the click).

@@ -387,7 +387,8 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
       focused instanceof HTMLButtonElement && overlapList.contains(focused)
         ? focused.getAttribute('data-raise')
         : null;
-    overlapsFieldset.hidden = v.overlaps.length === 0;
+    // Settle parts them (or has): the warning is for building only.
+    overlapsFieldset.hidden = v.overlaps.length === 0 || v.phase !== 'building';
     const building = v.enabled && v.phase === 'building';
     overlapsHelp.textContent = v.woven
       ? 'Settle would push them apart hard. The weave sets heights: move one apart.'
@@ -413,9 +414,12 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
       }),
     );
     if (focusedRaise) {
-      overlapList
-        .querySelector<HTMLButtonElement>(`button[data-raise="${CSS.escape(focusedRaise)}"]`)
-        ?.focus();
+      // The pair a Raise fixed leaves the list: go on to the next Raise, else to Settle.
+      const same = overlapList.querySelector<HTMLButtonElement>(
+        `button[data-raise="${CSS.escape(focusedRaise)}"]`,
+      );
+      const next = same ?? overlapList.querySelector<HTMLButtonElement>('button[data-raise]');
+      (overlapsFieldset.hidden || !next ? settleButton : next).focus();
     }
   }
 
@@ -532,7 +536,9 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
     grid.setAttribute('d', d);
     grid.setAttribute('class', 'plan-grid');
     children.push(grid);
-    const overlapping = new Set(v.overlaps.flatMap((o) => [o.a, o.b]));
+    const overlapping = new Set(
+      v.phase === 'building' ? v.overlaps.flatMap((o) => [o.a, o.b]) : [],
+    );
     const stickClass = (stick: SceneStickDescription, extra?: string) => {
       const classes = ['plan-stick'];
       if (extra) classes.push(extra);

@@ -41,39 +41,70 @@ stick turned 90° still lands inside the original, since +z is then along its le
 
 ## Phase 1: Overlap model (Vitest first)
 
-- [ ] `src/sim/scene-overlaps.ts`: stick boxes, box–box SAT depth, `sceneOverlaps`, `raiseClear`
-- [ ] `src/sim/scene-overlaps.test.ts`: crossing (overlap), touching (no overlap), separated,
+- [x] `src/sim/scene-overlaps.ts`: stick boxes, box–box SAT depth, `sceneOverlaps`, `raiseClear`
+- [x] `src/sim/scene-overlaps.test.ts`: crossing (overlap), touching (no overlap), separated,
       parallel on top of each other, tilted through another, bent stick over a neighbour (clear)
       and through it (overlap), woven crossings ignored but stacked woven sticks found,
-      `raiseClear` result clears and is near the analytic height; duplicate of a turned stick
-      overlaps; a 40-stick scene runs fast enough
+      `raiseClear` result clears and is near the analytic height (also bent, and giving up above
+      the highest start); duplicate of a turned stick overlaps; all 780 pairs of a 40-stick
+      scene; bent boxes match `posesOnProfile`
 
 ## Phase 2: Builder UI
 
-- [ ] `builder.ts`: memoised overlaps, Raise action, Settle confirmation, 3D warning colour,
+- [x] `builder.ts`: memoised overlaps, Raise action, Settle confirmation, 3D warning colour,
       relaxed hint; hook gets `overlaps`
-- [ ] `builder-panel.ts`, `index.html`, `style.css`: overlap group, top view highlight,
+- [x] `builder-panel.ts`, `index.html`, `style.css`: overlap group, top view highlight,
       "Settle anyway"
-- [ ] `main.ts`: warning colour for the 3D views
-- [ ] `settle-format.ts` (+ test): relaxed hint
+- [x] `main.ts`: warning colour for the 3D views
+- [x] `settle-format.ts` (+ test): relaxed hint
 
 ## Phase 3: E2E (lean)
 
-- [ ] `e2e/builder.spec.ts`: two sticks crossed at the same lift → warning lists the pair;
+- [x] `e2e/builder.spec.ts`: two sticks crossed at the same lift → warning lists the pair;
       Settle warns and becomes "Settle anyway"; Raise clears the warning; Settle runs
 
 ## Phase 4: Independent review
 
-- [ ] Fresh-context review agent on the full diff: correctness, missed requirements, tests,
+- [x] Fresh-context review agent on the full diff: correctness, missed requirements, tests,
       security, performance, accessibility
-- [ ] Address significant findings (or record why not, below)
+- [x] Address significant findings (or record why not, below)
 
 ## Phase 5: Verification
 
-- [ ] Merge `origin/main`
-- [ ] `npm run verify`
-- [ ] `npm run test:e2e`
+- [x] Merge `origin/main`
+- [x] `npm run verify`
+- [x] `npm run test:e2e`
 
 ## Review findings
 
-(filled in after the review)
+A fresh-context agent reviewed the full diff. It found no significant bugs: bent-stick boxes
+match `posesOnProfile` exactly, the SAT test is correct, `raiseClear` always ends (33 repeated
+raises cleared a scattered 40-stick scene), and there is no injection path. Measured: 40 stacked
+bent sticks (780 overlapping pairs) take about 18.5 ms per `sceneOverlaps`; 40 scattered straight
+sticks about 1 ms.
+
+Addressed:
+
+1. Overlaps were computed up to three times per edit (one-entry memo): now a `WeakMap` per
+   description.
+2. The warning stayed up (and sticks stayed magenta) while settling after "Settle anyway": the
+   group, the top-view outline and the 3D colour now show only while building.
+3. Focus fell to the page after Raise removed its button: it moves to the next Raise, else Settle.
+4. A field edit that made the first overlap was silent: the status says so once.
+5. Top-view outline and group border contrast: darker magenta (lighter in dark mode), ≥ 3:1
+   against the top view's ground.
+6. Tests: raising a bent stick, giving up above `MAX_START_HEIGHT`, and `stickBoxes` against
+   `posesOnProfile` (the layout is repeated because `weave.ts` imports Jolt).
+7. Comments: `createStickOnProfile`'s ground lift, shallow woven crossings trusted to the weave,
+   and why `raiseClear`'s passes suffice for bent sticks.
+
+Not changed:
+
+- No timing assertion for 40 sticks (machine-speed dependent; the skill keeps timings out of
+  the gate). Measured above instead.
+- The relaxed hint is tested in `settle-format.test.ts` only; the builder passes it the weave's
+  `elasticEnergy()`, a one-line wiring.
+- The selected stick shows the selection colour in 3D even when it overlaps; its partner, the
+  top view outline and the list still flag it.
+- An unheld stick may be pushed out of a held one while the world plays during building; the
+  warning still shows the description's overlap, which is where Settle starts.

@@ -493,9 +493,18 @@ body,
   stroke: #6f9fe0; /* SELECTED_STICK_COLOR */
 }
 
-/* A stick that starts inside another (#49): OVERLAP_STICK_COLOR, as in the 3D view. */
+/*
+ * A stick that starts inside another (#49): the 3D view's OVERLAP_STICK_COLOR magenta, darkened
+ * (lightened in dark mode) for at least 3:1 against the top view's ground.
+ */
 .builder-plan .plan-stick.overlapping .plan-stick-edge {
-  stroke: #c64fd0;
+  stroke: #8e2a96;
+}
+
+@media (prefers-color-scheme: dark) {
+  .builder-plan .plan-stick.overlapping .plan-stick-edge {
+    stroke: #f0a0f5;
+  }
 }
 
 .builder-plan .plan-label {
@@ -523,8 +532,14 @@ body,
 
 /* Overlapping sticks (#49): a warning, with the 3D view's overlap colour as its border. */
 .builder fieldset.builder-overlaps {
-  border-color: #c64fd0;
+  border-color: #8e2a96;
   border-width: 2px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .builder fieldset.builder-overlaps {
+    border-color: #f0a0f5;
+  }
 }
 
 .builder-overlap-list {

@@ -14,7 +14,8 @@
  * A woven scene (#14) is built by its weave, which sets heights, tilts and bends and leaves a
  * clearance at every listed crossing: listed crossings are intended contacts and never count.
  * Its other pairs are checked lying flat on the ground (no lift, tilt or bend), a fair stand-in
- * for the weave's low layout, so two sticks placed on top of each other there still count.
+ * for the weave's low layout, so two sticks placed on top of each other there still count. A
+ * listed crossing is trusted to the weave's plan even at a shallow angle.
  *
  * Pure data: no Jolt, no DOM. Sim units (cm, rad).
  */
@@ -101,8 +102,10 @@ export function stickBoxes(
   if (isStraight(pose.bend)) {
     return [box(centre, rotation, [params.length / 2, ht, hw])];
   }
-  // As `posesOnProfile`: the middle segment on the profile, then each neighbour hinged onto the
-  // end of the last one, pitched to the profile's slope at its far end.
+  // As `posesOnProfile` (weave.ts imports Jolt, so it is repeated here; a test keeps the two in
+  // step): the middle segment on the profile, then each neighbour hinged onto the end of the last
+  // one, pitched to the profile's slope at its far end. `createStickOnProfile` also lifts a chain
+  // that dips below the ground; at a valid pose's height it does not (`poseErrors`).
   const profile = bendProfileFor(stick.definition, pose.bend!);
   const n = params.segmentCount;
   const l = params.segmentLength;
@@ -217,8 +220,10 @@ export function raiseClear(scene: SceneDescription, id: string): number | undefi
   const others = scene.sticks.filter((s) => s !== stick).map((s) => shapeOf(s, s.pose));
   const at = (height: number) => shapeOf(stick, { ...stick.pose, height });
   let height = stick.pose.height;
-  // Each pass clears one stick it overlaps by raising it; raising only goes up, so a stick it
-  // has cleared is never met again from below, and each pass clears at least one.
+  // Each pass clears one stick it overlaps by raising it. A straight stick overlaps another over
+  // one range of heights, so once cleared, raising further never meets it again; a bent one is
+  // still a straight strip in plan view, so in practice neither does it. The pass budget bounds
+  // the loop either way.
   for (let pass = 0; pass <= others.length; pass++) {
     const shape = at(height);
     const hit = others.find((o) => shapePenetration(shape, o) > 0);

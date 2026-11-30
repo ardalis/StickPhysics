@@ -129,11 +129,12 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
   let lastRebuildAt = -Infinity;
   /** The description Settle last warned about overlaps in: a second press settles it (#49). */
   let settleWarnedFor: SceneDescription | undefined;
-  /** {@link sceneOverlaps} of the last description asked about (descriptions are immutable). */
-  let overlapMemo: { scene: SceneDescription; overlaps: readonly StickOverlap[] } | undefined;
+  /** {@link sceneOverlaps} of each description asked about (descriptions are immutable). */
+  const overlapMemo = new WeakMap<SceneDescription, readonly StickOverlap[]>();
   const overlapsOf = (scene: SceneDescription): readonly StickOverlap[] => {
-    if (overlapMemo?.scene !== scene) overlapMemo = { scene, overlaps: sceneOverlaps(scene) };
-    return overlapMemo.overlaps;
+    let overlaps = overlapMemo.get(scene);
+    if (!overlaps) overlapMemo.set(scene, (overlaps = sceneOverlaps(scene)));
+    return overlaps;
   };
 
   const addDefinition = () => attached?.scene.stickDefinition ?? options.definition();
@@ -277,16 +278,20 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
 
   /**
    * `message`, plus a warning when an edit leaves more overlapping pairs than before (#49). A
-   * field edit's (empty) message stays empty: the Overlapping sticks group shows them.
+   * field edit's (empty) message gets one only when the first overlap appears, so typing does
+   * not flood a screen reader; the Overlapping sticks group shows the rest.
    */
   const withOverlapNews = (
     before: SceneDescription,
     next: SceneDescription,
     message: string,
   ): string => {
-    if (!message) return message;
     const n = overlapsOf(next).length;
-    if (n <= overlapsOf(before).length) return message;
+    const was = overlapsOf(before).length;
+    if (!message) {
+      return was === 0 && n > 0 ? 'Sticks start inside each other: see Overlapping sticks.' : '';
+    }
+    if (n <= was) return message;
     return `${message} ${n === 1 ? 'Two sticks start' : `${n} pairs of sticks start`} inside each other.`;
   };
 
@@ -451,6 +456,8 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     if (rebuildPending && !rebuildNow(() => history.discard())) return;
     if (!attached || !attached.settler.startSettle()) return;
     if (!attached.controller.playing) attached.controller.play();
+    // Settle parts any overlap: the warning colour is for building only.
+    paintSelection();
     status = attached.scene.builderWeave
       ? 'Settling: the weave is loaded and every stick released under extra damping until it comes to rest.'
       : 'Settling: every stick is released under extra damping until it comes to rest.';
@@ -467,7 +474,10 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
   }
 
   function paintSelection(): void {
-    const overlapping = new Set(overlapsOf(history.present).flatMap((o) => [o.a, o.b]));
+    // Only while building: Settle pushes overlapping sticks apart.
+    const building = (attached?.settler.phase ?? 'building') === 'building';
+    const overlaps = building ? overlapsOf(history.present) : [];
+    const overlapping = new Set(overlaps.flatMap((o) => [o.a, o.b]));
     for (const [id, view] of attached?.views ?? []) {
       view.setColor(
         id === selectedId
@@ -590,6 +600,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       if (settler.phase === 'settling') panel.showProgress(settler.elapsed);
       // Otherwise only a Reset changes the phase (it restores the saved or the initial state).
       if (settler.phase !== shownPhase) {
+        paintSelection();
         status = RESET_MESSAGES[settler.phase];
         render();
       }

@@ -2,12 +2,16 @@
 // separated sticks, tilted and bent ones, woven scenes, and raising a stick clear. Pure data:
 // no Jolt. Standard sticks: 11.4 cm × 1 cm × 0.2 cm, resting with their centre 0.1 cm up.
 import { describe, expect, it } from 'vitest';
+import { bendProfileFor } from './bend-profile';
+import { addVec3, lengthVec3, multiplyQuat, rotateVec3, subVec3, vec3 } from './math';
 import {
   EMPTY_SCENE,
   MAX_SCENE_STICKS,
+  MAX_START_HEIGHT,
   addStick,
   duplicateStick,
   minimumHeight,
+  stickRotation,
   updateStick,
   type SceneDescription,
   type StickPose,
@@ -21,6 +25,8 @@ import {
   stickBoxes,
 } from './scene-overlaps';
 import { STICK_PRESETS } from './stick-definition';
+import { mapStickToSim } from './stick-mapping';
+import { posesOnProfile } from './weave';
 import { syncCrossings } from './scene-crossings';
 import { basketWeaveDescription } from './woven-scenes';
 
@@ -95,9 +101,6 @@ describe('sceneOverlaps', () => {
     const through = sceneOverlaps(arch(0.1));
     expect(through).toHaveLength(1);
     expect(through[0]!.depth).toBeGreaterThan(0.05);
-    // Bent sticks are their segments, laid on the bend.
-    const stick = arch(0.25).sticks[1]!;
-    expect(stickBoxes(stick).length).toBeGreaterThan(1);
   });
 
   it('finds the copy Duplicate makes of a turned stick (#12 offsets it along its length)', () => {
@@ -125,6 +128,43 @@ describe('sceneOverlaps', () => {
     }));
     const n = MAX_SCENE_STICKS;
     expect(sceneOverlaps(scene(...poses))).toHaveLength((n * (n - 1)) / 2);
+  });
+});
+
+describe('stickBoxes', () => {
+  it('lays a bent stick’s segments where createStickOnProfile does (posesOnProfile)', () => {
+    const bend = [
+      { at: -4, offset: 0.2 },
+      { at: 0, offset: -0.2 },
+      { at: 4, offset: 0.2 },
+    ];
+    const pose = {
+      x: 1,
+      z: 2,
+      height: minimumHeight(STANDARD, 0.3, bend) + 1,
+      yaw: 0.7,
+      tilt: 0.3,
+      bend,
+    };
+    const params = mapStickToSim(STANDARD);
+    // posesOnProfile reads only the segment count and parameters of the stick it is given.
+    const stub = { segments: new Array(params.segmentCount), params } as unknown as Parameters<
+      typeof posesOnProfile
+    >[0];
+    const local = posesOnProfile(
+      stub,
+      { name: '', center: { x: 0, z: 0 }, heading: 0 },
+      bendProfileFor(STANDARD, bend),
+    );
+    const boxes = stickBoxes({ definition: STANDARD, pose });
+    expect(boxes).toHaveLength(params.segmentCount);
+    const rotation = stickRotation(pose);
+    local.forEach((p, i) => {
+      const at = addVec3(vec3(pose.x, pose.height, pose.z), rotateVec3(rotation, p.position));
+      const axis = rotateVec3(multiplyQuat(rotation, p.rotation), vec3(1, 0, 0));
+      expect(lengthVec3(subVec3(at, boxes[i]!.center))).toBeLessThan(1e-12);
+      expect(lengthVec3(subVec3(axis, boxes[i]!.axes[0]))).toBeLessThan(1e-12);
+    });
   });
 });
 
@@ -175,6 +215,26 @@ describe('raiseClear', () => {
     // Bound: the whole stick above stick 1's top.
     expect(height).toBeLessThan(before + THICKNESS + 3 * RAISE_CLEARANCE);
     expect(sceneOverlaps(updateStick(tilted, 'stick-2', { pose: { height } }))).toEqual([]);
+  });
+
+  it('raises a bent stick clear of the stick it dips through', () => {
+    const bend = [
+      { at: 0, offset: 0.1 },
+      { at: -5.7, offset: 0 },
+      { at: 5.7, offset: 0 },
+    ];
+    const arch = scene({}, { yaw: HALF_PI, height: minimumHeight(STANDARD, 0, bend), bend });
+    expect(sceneOverlaps(arch)).toHaveLength(1);
+    const height = raiseClear(arch, 'stick-2')!;
+    expect(height).toBeGreaterThan(arch.sticks[1]!.pose.height);
+    expect(sceneOverlaps(updateStick(arch, 'stick-2', { pose: { height } }))).toEqual([]);
+  });
+
+  it('gives up where clearing would start a stick above the highest start', () => {
+    const top = MAX_START_HEIGHT - 0.1;
+    expect(raiseClear(scene({ height: top }, { yaw: HALF_PI, height: top }), 'stick-2')).toBe(
+      undefined,
+    );
   });
 
   it('does not raise in a woven scene, and refuses unknown sticks', () => {

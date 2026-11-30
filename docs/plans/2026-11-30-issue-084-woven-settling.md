@@ -176,8 +176,8 @@ sentence now says it was measured on single sticks; ±0.05–0.1 mm wording. Not
 
 ### Phase 6: verification and PR
 
-- [ ] `npm run verify` and `npm run test:e2e` pass
-- [ ] Merge `origin/main`, push, open the PR with `Closes #84` (do not merge)
+- [x] `npm run verify` and `npm run test:e2e` pass
+- [x] Merge `origin/main`, push, open the PR with `Closes #84` (do not merge)
 
 ## Assumptions
 

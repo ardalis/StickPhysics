@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { BIRCH_MATERIAL, STICK_PRESETS, createStickDefinition } from './stick-definition';
 import {
+  MAX_JOINT_FREQUENCY,
   MAX_SEGMENT_COUNT,
+  MIN_DEFAULT_SEGMENT_COUNT,
   SEGMENT_BEND_AXIS,
   SEGMENT_LONG_AXIS,
   STICK_SIM_TUNING,
+  bendInertiaScaleFor,
+  jointFrequency,
   mapStickToSim,
+  simTuningFor,
 } from './stick-mapping';
 import { relativeError } from './testing/helpers';
 import {
@@ -181,5 +186,102 @@ describe('mapStickToSim options', () => {
   it('splits the mini stick into 7 segments of L/7', () => {
     const p = mapStickToSim(STICK_PRESETS.mini, { segmentCount: 7 });
     expect(lengthFromSim(p.segmentLength)).toBeCloseTo(0.065 / 7, 15);
+  });
+});
+
+describe('simTuningFor: per-stick segment count and inertia scale (ADR 002)', () => {
+  /** ω² = E·t² / (s·ρ·ℓ²·(ℓ² + t²)) for a box segment, rad/s: an independent closed form. */
+  const closedFormFrequency = (lengthMm: number, thicknessMm: number, n: number, s: number) => {
+    const l = lengthMm / 1000 / n;
+    const t = thicknessMm / 1000;
+    return Math.sqrt((12e9 * t * t) / (s * 650 * l * l * (l * l + t * t)));
+  };
+
+  it('takes ω_max from the standard stick at N = 9 × 10, ≈ 1.67e4 rad/s', () => {
+    expect(relativeError(MAX_JOINT_FREQUENCY, closedFormFrequency(114, 2, 9, 10))).toBeLessThan(
+      1e-9,
+    );
+    expect(MAX_JOINT_FREQUENCY).toBeCloseTo(16730, -1);
+  });
+
+  it('computes ω = √(k/I_z) from the mapping output (solver inertia)', () => {
+    const p = mapStickToSim(STICK_PRESETS.jumbo, { segmentCount: 9, bendInertiaScale: 10 });
+    expect(jointFrequency(p)).toBe(Math.sqrt(p.jointStiffness / p.segmentInertia.z));
+    expect(relativeError(jointFrequency(p), closedFormFrequency(150, 1.8, 9, 10))).toBeLessThan(
+      1e-9,
+    );
+  });
+
+  it('keeps the standard and jumbo sticks at ADR 001 defaults: N = 9, × 10', () => {
+    for (const def of [STICK_PRESETS.standard, STICK_PRESETS.jumbo]) {
+      expect(simTuningFor(def)).toEqual({
+        segmentCount: STICK_SIM_TUNING.segmentCount,
+        bendInertiaScale: STICK_SIM_TUNING.bendInertiaScale,
+      });
+    }
+    // Jumbo's joints run at about half the limit (the issue's estimate).
+    const jumbo = mapStickToSim(STICK_PRESETS.jumbo);
+    expect(jointFrequency(jumbo) / MAX_JOINT_FREQUENCY).toBeCloseTo(0.52, 2);
+  });
+
+  it('gives the mini stick N = 7 with inertia × 19.45, because N = 9 would need × ≈ 52', () => {
+    const mini = STICK_PRESETS.mini;
+    // At the old default its joints are 2.3× too fast (the issue's estimate).
+    const old = mapStickToSim(mini, { segmentCount: 9, bendInertiaScale: 10 });
+    expect(jointFrequency(old) / MAX_JOINT_FREQUENCY).toBeCloseTo(2.29, 2);
+    expect(bendInertiaScaleFor(mini, 9)).toBeGreaterThan(STICK_SIM_TUNING.maxBendInertiaScale);
+
+    const tuning = simTuningFor(mini);
+    expect(tuning.segmentCount).toBe(7);
+    expect(tuning.bendInertiaScale).toBeCloseTo(19.45, 2);
+    expect(tuning.bendInertiaScale).toBeLessThanOrEqual(STICK_SIM_TUNING.maxBendInertiaScale);
+  });
+
+  it.each(Object.entries(STICK_PRESETS))(
+    '%s: the default mapping keeps every joint at or below ω_max, with an odd N',
+    (_, def) => {
+      const p = mapStickToSim(def);
+      expect(p.segmentCount).toBe(simTuningFor(def).segmentCount);
+      expect(p.bendInertiaScale).toBe(simTuningFor(def).bendInertiaScale);
+      expect(p.segmentCount % 2).toBe(1);
+      expect(jointFrequency(p)).toBeLessThanOrEqual(MAX_JOINT_FREQUENCY * (1 + 1e-12));
+    },
+  );
+
+  it('falls back to N = 3 with whatever scale it takes for a short, thick custom stick', () => {
+    const stubby = createStickDefinition({ lengthMm: 40, thicknessMm: 4 });
+    const tuning = simTuningFor(stubby);
+    expect(tuning.segmentCount).toBe(MIN_DEFAULT_SEGMENT_COUNT);
+    expect(tuning.bendInertiaScale).toBeGreaterThan(STICK_SIM_TUNING.maxBendInertiaScale);
+    const p = mapStickToSim(stubby);
+    expect(relativeError(jointFrequency(p), MAX_JOINT_FREQUENCY)).toBeLessThan(1e-12);
+  });
+
+  it('never goes above N = 9 or below × 10 for a long, thin stick', () => {
+    expect(simTuningFor(createStickDefinition({ lengthMm: 200, thicknessMm: 1 }))).toEqual({
+      segmentCount: 9,
+      bendInertiaScale: 10,
+    });
+  });
+
+  it('lets explicit options win, and scales inertia for an explicit N', () => {
+    const mini = STICK_PRESETS.mini;
+    const forced = mapStickToSim(mini, { segmentCount: 9, bendInertiaScale: 10 });
+    expect([forced.segmentCount, forced.bendInertiaScale]).toEqual([9, 10]);
+    // Only N given: the scale follows the rule for that N, so the joints stay stable.
+    const nineOnly = mapStickToSim(mini, { segmentCount: 9 });
+    expect(nineOnly.bendInertiaScale).toBe(bendInertiaScaleFor(mini, 9));
+    expect(relativeError(jointFrequency(nineOnly), MAX_JOINT_FREQUENCY)).toBeLessThan(1e-12);
+    // Only the scale given: N still comes from the rule.
+    expect(mapStickToSim(mini, { bendInertiaScale: 30 }).segmentCount).toBe(7);
+  });
+
+  it('does not depend on the width (ω² = E·t²/(s·ρ·ℓ²·(ℓ² + t²)))', () => {
+    const wide = createStickDefinition({ widthMm: 18 });
+    expect(simTuningFor(wide)).toEqual(simTuningFor(STICK_PRESETS.standard));
+  });
+
+  it('rejects an invalid segment count', () => {
+    expect(() => bendInertiaScaleFor(STICK_PRESETS.standard, 1)).toThrow(/segmentCount/);
   });
 });

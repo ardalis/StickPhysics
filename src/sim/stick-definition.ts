@@ -7,6 +7,10 @@
  *
  * The stick's frame: length along x, thickness along y, width along z. It bends about its thin
  * axis (z, the width direction), with second moment of area I = w·t³/12.
+ *
+ * A definition holds material and geometry only. How many segments a stick is simulated with,
+ * and its bend-inertia scale, are simulation tuning chosen per definition by `simTuningFor` in
+ * `stick-mapping.ts` (ADR 002): standard and jumbo get N = 9, mini gets N = 7.
  */
 
 export interface StickDefinition {

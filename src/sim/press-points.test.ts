@@ -344,7 +344,42 @@ describe('three-point-bend preset: release', () => {
     // The press point is back and holding the same bend.
     expect(press.list().every((p) => !p.removed && p.touching)).toBe(true);
     expect(stick.elasticEnergy()).toBe(stored);
+    // It really holds (the restored body collides again): 0.2 s later, still bent and at rest.
+    controller.saveState();
+    stepFor(scene.world, 0.2);
+    expect(relativeError(stick.elasticEnergy(), stored)).toBeLessThan(0.01);
+    expect(stick.kineticEnergy('solver') / stored).toBeLessThan(1e-8);
+    controller.reset();
     expect(releaseAndLand()).toEqual(first);
+    controller.dispose();
+  });
+
+  it('a state saved mid-ramp replays bit-exactly after Step and Reset', SLOW_TEST, () => {
+    const scene = new DemoScene({ preset: 'three-point-bend' });
+    scenes.push(scene);
+    const stick = scene.sticks[0]!.stick;
+    const controller = new SimController(scene.world, { countContacts: false, paused: true });
+    controller.onReset(() => scene.pressPoints!.syncFromWorld());
+    stepFor(scene.world, 0.1); // a quarter of the way into the ramp
+    controller.saveState();
+
+    const run = () => {
+      let peakKe = 0;
+      for (let i = 0; i < 24; i++) {
+        controller.stepOnce();
+        peakKe = Math.max(peakKe, stick.kineticEnergy());
+      }
+      return { pose: stick.segmentPoses(), peakKe };
+    };
+    controller.stepOnce(); // a partial run before the reset, as in "Step, then Reset"
+    controller.reset();
+    const first = run();
+    controller.reset();
+    const second = run();
+
+    expect(second.pose).toEqual(first.pose);
+    // No kinematic jump: the ramp stays gentle (see the ramp test).
+    expect(first.peakKe / stick.elasticEnergy()).toBeLessThan(1e-4);
     controller.dispose();
   });
 

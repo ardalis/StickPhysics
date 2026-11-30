@@ -29,7 +29,7 @@ between two rollers, then one roller is removed), #9's `createStick` / `Segmente
 - **Scene selection**: the app keeps the drop scene as its default (existing e2e tests rely on
   it) and gains a "Scene" select with "Three-point bend". A select is also the hook #11 can
   reuse for "Reset".
-- **Reset = rebuild the preset scene** (dispose the world, build a new `DemoScene` with the
+- **Reset = rebuild the preset scene** _(superseded: see "Changes after #11 merged")_ (dispose the world, build a new `DemoScene` with the
   same preset, surface and gravity). The bend ramps in again, which restores the pre-release
   state. #11's general reset can call the same `loadScene()`; the button here is labelled
   "Reset scene" and lives in the panel. Rendering gains `clearViews()` so a rebuilt scene can
@@ -40,52 +40,105 @@ between two rollers, then one roller is removed), #9's `createStick` / `Segmente
 
 ## Phase 1 — Simulation: press points (`src/sim/press-points.ts`)
 
-- [ ] `PressPointSpec { name, x, side: 'above' | 'below', depth, rampTime? }` (sim units, cm)
-- [ ] `PressPoints` controller for one stick: creates kinematic capsule bodies, drives them on
+- [x] `PressPointSpec { name, x, side: 'above' | 'below', depth, rampTime? }` (sim units, cm)
+- [x] `PressPoints` controller for one stick: creates kinematic capsule bodies, drives them on
       `onBeforeSubstep` with a smoothstep ramp, `remove(name)` removes the body,
       `list()` returns name/side/x/contact point/direction/force (N) for UI and test hook,
       `dispose()` unregisters the listener
-- [ ] `estimatePressForces(stick, pressPoints)`: least-squares fit of joint moments
-- [ ] Unit tests (`press-points.test.ts`): ramp is gradual (no jump in KE at contact); held bend
+- [x] `estimatePressForces(stick, pressPoints)`: least-squares fit of joint moments
+- [x] Unit tests (`press-points.test.ts`): ramp is gradual (no jump in KE at contact); held bend
       matches beam theory (δ and stored ≈ 24·EI·δ²/L³); force estimate within 10% of
       48·EI·δ/L³ at the press and half that at each support; removing returns the body count
-- [ ] **Release test**: three-point bend, remove one support → leaves its supports (centre of
+- [x] **Release test**: three-point bend, remove one support → leaves its supports (centre of
       mass rises > 1 cm), spins (peak |ω| > 20 rad/s), peak KE ≤ 1.05 × stored elastic energy
       (ADR 001 margin), and settles on the ground (all segments at rest at ground height)
 
 ## Phase 2 — Preset scene (`src/sim/demo-scene.ts`)
 
-- [ ] `DemoSceneOptions.preset: 'drop' | 'three-point-bend'` (default `'drop'`)
-- [ ] Three-point-bend: stick on the supports, `pressPoints` exposed on the scene
-- [ ] Tests: preset builds three press points and holds the bend
+- [x] `DemoSceneOptions.preset: 'drop' | 'three-point-bend'` (default `'drop'`)
+- [x] Three-point-bend: stick on the supports, `pressPoints` exposed on the scene
+- [x] Tests: preset builds three press points and holds the bend
 
 ## Phase 3 — Rendering and UI
 
-- [ ] `SceneHandle.addPressPointView(source)`: capsule mesh + arrow showing direction and force
+- [x] `SceneHandle.addPressPointView(source)`: capsule mesh + arrow showing direction and force
       (length ∝ N), hidden when removed; click picking with a callback; `clearViews()`
-- [ ] Panel: Scene select, a press point list (name, force, Remove button), Reset scene button,
+- [x] Panel: Scene select, a press point list (name, force, Remove button), ~~Reset scene button~~ (see below),
       key 1–9 shortcut; hint text
-- [ ] `main.ts`: `loadScene(preset)` builds scene + loop + views; reset calls it again
-- [ ] Test hook: `sim.preset`, `sim.pressPoints`, `sim.stickCenterOfMass`, `sim.stickKineticEnergy`
+- [x] `main.ts`: `loadScene(preset)` builds scene + loop + views; reset calls it again
+- [x] Test hook: `sim.preset`, `sim.pressPoints`, `sim.stickCenterOfMass`, `sim.stickKineticEnergy`
 
 ## Phase 4 — E2E (`e2e/press-points.spec.ts`)
 
-- [ ] Load "Three-point bend", wait for three press points, remove one (button), assert the
+- [x] Load "Three-point bend", wait for three press points, remove one (button), assert the
       stick's centre of mass rises above its held height and then comes back to rest on the
       ground
-- [ ] Reset scene restores three press points and the bent, held stick
+- [x] Reset (#11's Reset simulation, see below) restores three press points and the bent, held stick
 
 ## Phase 5 — Independent review
 
-- [ ] Fresh-context review agent on the full diff vs. the issue and story #2 acceptance
+- [x] Fresh-context review agent on the full diff vs. the issue and story #2 acceptance
       criteria, including security, performance and accessibility
-- [ ] Address all significant findings (or record why not, below)
+- [x] Address all significant findings (or record why not, below)
 
 ## Phase 6 — Verification
 
-- [ ] `npm run verify` clean
-- [ ] `npm run test:e2e` clean
+- [x] `npm run verify` clean
+- [x] `npm run test:e2e` clean
+
+## Changes after #11 merged (mid-implementation)
+
+#11 (simulation controls) merged to `main` while this was in progress; its Reset restores a Jolt
+snapshot, and adding or removing a body makes older snapshots unusable. So:
+
+- Removing a press point **parks** its body 100 m below its spot (`SetPositionAndRotation`,
+  zero velocity) instead of deleting it; the world's bodies, and therefore snapshots, stay valid.
+- The ramp clock is the world's frame count, and `PressPoints.syncFromWorld()` re-reads which
+  press points are parked; `main.ts` registers it with `SimController.onReset`. A restore to a
+  saved or initial state brings back exactly the press points of that moment.
+- The planned "Reset scene" button is dropped: the reset is #11's **Reset simulation**. With
+  nothing saved it returns to the start and the bend ramps in again (0.4 s); after **Save state**
+  it returns straight to the held bend. Changing the Scene select rebuilds the world and the
+  `SimController`.
+- Number keys 1–9 go through #11's `acceptsShortcut` and its keyboard-shortcut toggle.
 
 ## Review notes
 
-(filled in after Phase 5)
+First review (fresh agent) findings and outcome:
+
+1. Clash with #11's snapshots: fixed as above; unit and e2e tests cover Save → release → Reset
+   and Reset to the start.
+2. Scene rebuild error path used a disposed world: `loadScene` now builds into locals and swaps
+   only on success, disposing the new scene on failure.
+3. `hidden` press point panel showed in the drop scene: `.press-points[hidden]` rule plus an e2e
+   check.
+4. Number keys ignored #11's shortcut toggle: fixed.
+5. Focus lost after Remove: buttons use `aria-disabled`.
+6. Press point Jolt temporaries leaked on rebuild: `DemoScene.dispose` disposes them first.
+7. Stale render cache while paused: keyed on `frameCount` and `PressPoints.version`.
+8. Remaining press points float after a release: intended (they mark where the stick was held);
+   the tested releases land on the ground, deterministically.
+9. `isTouching` missed contacts on the outside of a bent joint: radius margin on x.
+   `ArrowHelper.dispose()` freed three's shared geometry: only its materials are disposed now.
+
+- Test quality: the held-bend force check derived from k·θ only; added an independent check
+  that fits a known 10 N load applied by force on a real Jolt bend.
+- Missed criterion: placing press points by hand is deferred to #35 (sub-issue of story #2).
+
+Second review (same agent, after the #11 rework):
+
+1. Restoring a state saved mid-ramp drove the press points one frame ahead (the substep counter
+   keyed on `frameCount`, which does not change across a restore): fixed with a counter that
+   wraps at `world.substeps`; a new test (save mid-ramp, Step, Reset, replay) fails without it.
+2. Restore test never showed a restored press point holding again: it now steps 0.2 s after the
+   reset and checks the bend is held and at rest.
+3. A failed preset rebuild froze the working scene: the old scene now keeps running (error
+   logged); clicks do nothing while no simulation runs.
+4. Changing preset reset playback: the new controller keeps paused/time scale.
+
+## Verification
+
+- `npm run verify`: clean (215 unit tests).
+- `npm run test:e2e`: 16/16 pass with `--workers=4` and on some default (8-worker) runs. On this
+  machine the default worker count intermittently times out the 15 s engine-ready wait, on
+  `origin/main` too (pre-existing, CI green): filed as #39.

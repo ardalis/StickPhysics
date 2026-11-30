@@ -340,15 +340,13 @@ export class PressPoints {
     const J = this.world.jolt;
     const target = new J.RVec3(0, 0, 0);
     const rotation = new J.Quat(this.rotation.x, this.rotation.y, this.rotation.z, this.rotation.w);
-    // Substep within the current frame, so the target follows the ramp inside a frame too.
-    let frame = -1;
+    // Substep within the current frame (1..substeps), so the target follows the ramp inside a
+    // frame too. `world.step()` always runs exactly `substeps` of them and snapshots are only
+    // restored between steps, so a wrapping counter stays aligned (frameCount does not change
+    // until a step's substeps are done, so it cannot mark a new frame after a restore).
     let substep = 0;
     const stop = this.world.onBeforeSubstep((h) => {
-      if (this.world.frameCount !== frame) {
-        frame = this.world.frameCount;
-        substep = 0;
-      }
-      substep++;
+      substep = (substep % this.world.substeps) + 1;
       const next = this.time + substep * h; // where the press should be after this substep
       for (const p of this.points) {
         if (p.removed) continue;

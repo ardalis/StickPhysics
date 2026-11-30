@@ -131,7 +131,13 @@ function loadScene(preset: ScenePreset): void {
     });
     const d = demo;
     controller = new physics.SimController(d.world, {
-      loop: { budgetSeconds: STEP_BUDGET_SECONDS, now: nowSeconds },
+      // A new scene keeps the user's playback choices (paused, slow motion).
+      paused: sim ? !sim.playing : false,
+      loop: {
+        budgetSeconds: STEP_BUDGET_SECONDS,
+        now: nowSeconds,
+        ...(sim && { timeScale: sim.timeScale }),
+      },
       countContacts: overlay.visible,
       elasticEnergySource: () => d.sticks.reduce((sum, s) => sum + s.stick.elasticEnergy(), 0),
     });
@@ -141,7 +147,12 @@ function loadScene(preset: ScenePreset): void {
   } catch (error) {
     controller?.dispose();
     demo?.dispose();
-    failPhysics('the scene could not be built', error);
+    if (!sim) {
+      failPhysics('the scene could not be built', error);
+    } else {
+      // Keep the scene that works; the select stays on the preset that failed to build.
+      console.error(`StickPhysics: the ${preset} scene could not be built`, error);
+    }
     return;
   }
 
@@ -180,7 +191,7 @@ function addPressPointViews(demo: DemoScene): void {
 
 /** Releases that side of the stick (Remove button, number key, or a click in the view). */
 function removePressPoint(index: number): void {
-  if (scene?.pressPoints?.removeIndex(index)) refreshPanel();
+  if (sim && scene?.pressPoints?.removeIndex(index)) refreshPanel();
 }
 
 function refreshPanel(): void {

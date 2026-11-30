@@ -16,6 +16,7 @@
  */
 import {
   MAX_DAMPING_RATIO,
+  STICK_PRESETS,
   stickDefinitionToSI,
   type StickDefinition,
   type StickPropertiesSI,
@@ -34,7 +35,10 @@ import { vec3, type Vec3 } from './math';
  * of mass, friction and every energy formula.
  */
 export const STICK_SIM_TUNING = Object.freeze({
-  /** Segments per stick by default (ℓ = 12.7 mm for the standard stick). */
+  /**
+   * Segments per stick by default, and the most {@link simTuningFor} picks (ℓ = 12.7 mm for the
+   * standard stick). Sticks whose joints would be too stiff at this N get fewer (ADR 002).
+   */
   segmentCount: 9,
   /** Large-scene fallback (pairs with 1920 Hz substeps; loses ~26% of release energy). */
   largeSceneSegmentCount: 7,
@@ -44,6 +48,11 @@ export const STICK_SIM_TUNING = Object.freeze({
    * stay physical.
    */
   bendInertiaScale: 10,
+  /**
+   * The largest bend-inertia scale {@link simTuningFor} uses before it drops to fewer segments
+   * (ADR 002). A scale s adds about (s − 1)/N² to the stick's spin inertia about its width axis.
+   */
+  maxBendInertiaScale: 20,
   /** Damping ratio ζ for normal play (the definition's default). */
   playDampingRatio: 0.05,
   /** Damping ratio ζ while settling a bomb into equilibrium (0.3–0.7 per ADR 001). */
@@ -58,9 +67,12 @@ export const SEGMENT_BEND_AXIS: Vec3 = Object.freeze(vec3(0, 0, 1));
 export const MAX_SEGMENT_COUNT = 64;
 
 export interface StickSimOptions {
-  /** Number of rigid segments, an integer ≥ 2. Defaults to `STICK_SIM_TUNING.segmentCount`. */
+  /** Number of rigid segments, an integer ≥ 2. Defaults to {@link simTuningFor}'s choice. */
   readonly segmentCount?: number;
-  /** Bend-axis inertia multiplier, ≥ 1. Defaults to `STICK_SIM_TUNING.bendInertiaScale`. */
+  /**
+   * Bend-axis inertia multiplier, ≥ 1. Defaults to {@link bendInertiaScaleFor} at the segment
+   * count in use (`STICK_SIM_TUNING.bendInertiaScale` unless the joints need more).
+   */
   readonly bendInertiaScale?: number;
   /** Overrides the definition's damping ratio ζ (e.g. `STICK_SIM_TUNING.settlingDampingRatio`). */
   readonly dampingRatio?: number;
@@ -124,14 +136,15 @@ export function mapStickToSim(
   def: StickDefinition,
   options: StickSimOptions = {},
 ): StickSimParameters {
-  const segmentCount = options.segmentCount ?? STICK_SIM_TUNING.segmentCount;
-  const bendInertiaScale = options.bendInertiaScale ?? STICK_SIM_TUNING.bendInertiaScale;
+  // With no segment count given, both defaults come from the rule; with one given, the default
+  // scale follows the rule for that N.
+  const tuning: Partial<StickSimTuning> =
+    options.segmentCount === undefined ? simTuningFor(def) : { segmentCount: options.segmentCount };
+  const segmentCount = tuning.segmentCount ?? STICK_SIM_TUNING.segmentCount;
+  assertSegmentCount(segmentCount);
+  const bendInertiaScale =
+    options.bendInertiaScale ?? tuning.bendInertiaScale ?? bendInertiaScaleFor(def, segmentCount);
   const dampingRatio = options.dampingRatio ?? def.dampingRatio;
-  if (!Number.isInteger(segmentCount) || segmentCount < 2 || segmentCount > MAX_SEGMENT_COUNT) {
-    throw new RangeError(
-      `segmentCount must be an integer from 2 to ${MAX_SEGMENT_COUNT} (got ${segmentCount})`,
-    );
-  }
   if (!Number.isFinite(bendInertiaScale) || bendInertiaScale < 1) {
     throw new RangeError(`bendInertiaScale must be a finite number ≥ 1 (got ${bendInertiaScale})`);
   }
@@ -176,4 +189,83 @@ export function mapStickToSim(
     friction: si.staticFriction,
     restitution: si.restitution,
   });
+}
+
+function assertSegmentCount(segmentCount: number): void {
+  if (!Number.isInteger(segmentCount) || segmentCount < 2 || segmentCount > MAX_SEGMENT_COUNT) {
+    throw new RangeError(
+      `segmentCount must be an integer from 2 to ${MAX_SEGMENT_COUNT} (got ${segmentCount})`,
+    );
+  }
+}
+
+/**
+ * Natural frequency of one hinge, ω = √(k/I_z), rad/s, from the spring stiffness and the
+ * **solver** (scaled) bend-axis inertia. This stiff mode limits the substep: Jolt goes unstable
+ * abruptly once it rises too far for the step (ADR 001, ADR 002).
+ */
+export function jointFrequency(
+  params: Pick<StickSimParameters, 'jointStiffness' | 'segmentInertia'>,
+): number {
+  return Math.sqrt(params.jointStiffness / params.segmentInertia.z);
+}
+
+/**
+ * The highest joint frequency the default tuning allows, rad/s (≈ 1.67e4, so h·ω ≈ 4.4 at
+ * 3840 Hz): the standard stick at N = 9 and bend inertia × 10, the configuration ADR 001
+ * validated at the world's 3840 Hz substep rate. {@link simTuningFor} keeps every stick at or
+ * below it (ADR 002).
+ */
+export const MAX_JOINT_FREQUENCY = jointFrequency(
+  mapStickToSim(STICK_PRESETS.standard, {
+    segmentCount: STICK_SIM_TUNING.segmentCount,
+    bendInertiaScale: STICK_SIM_TUNING.bendInertiaScale,
+  }),
+);
+
+/**
+ * The bend-inertia scale `def` needs at `segmentCount` to keep its joints at or below
+ * {@link MAX_JOINT_FREQUENCY}, and never less than `STICK_SIM_TUNING.bendInertiaScale`. Since
+ * ω² ∝ 1/scale, the needed scale is (ω at × 1 / ω_max)².
+ */
+export function bendInertiaScaleFor(def: StickDefinition, segmentCount: number): number {
+  assertSegmentCount(segmentCount);
+  const unscaled = jointFrequency(mapStickToSim(def, { segmentCount, bendInertiaScale: 1 }));
+  return Math.max(STICK_SIM_TUNING.bendInertiaScale, (unscaled / MAX_JOINT_FREQUENCY) ** 2);
+}
+
+/** A stick's default segment count and bend-inertia scale, from {@link simTuningFor}. */
+export interface StickSimTuning {
+  readonly segmentCount: number;
+  readonly bendInertiaScale: number;
+}
+
+/** Fewest segments {@link simTuningFor} picks: three, so one segment still sits at mid-span. */
+export const MIN_DEFAULT_SEGMENT_COUNT = 3;
+
+/**
+ * The default segment count and bend-inertia scale for `def` (ADR 002). The rule keeps every
+ * stick's joints at or below {@link MAX_JOINT_FREQUENCY}, so the world's single 3840 Hz substep
+ * rate stays stable whatever sticks a scene mixes:
+ *
+ * 1. Take the largest **odd** N from `STICK_SIM_TUNING.segmentCount` (9) down to 3 whose needed
+ *    scale ({@link bendInertiaScaleFor}) is at most `STICK_SIM_TUNING.maxBendInertiaScale` (20).
+ *    Odd, so a segment sits at mid-span under a centred load or press.
+ * 2. Use that scale: max(10, needed).
+ * 3. If even N = 3 needs more than 20, use N = 3 with the needed scale (stability first).
+ *
+ * The presets get: standard and jumbo 9 × 10, mini 7 × 19.45.
+ */
+export function simTuningFor(def: StickDefinition): StickSimTuning {
+  const maxOdd = STICK_SIM_TUNING.segmentCount - (1 - (STICK_SIM_TUNING.segmentCount % 2));
+  let segmentCount = maxOdd;
+  let bendInertiaScale = bendInertiaScaleFor(def, segmentCount);
+  while (
+    segmentCount > MIN_DEFAULT_SEGMENT_COUNT &&
+    bendInertiaScale > STICK_SIM_TUNING.maxBendInertiaScale
+  ) {
+    segmentCount -= 2;
+    bendInertiaScale = bendInertiaScaleFor(def, segmentCount);
+  }
+  return Object.freeze({ segmentCount, bendInertiaScale });
 }

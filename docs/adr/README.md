@@ -5,3 +5,4 @@ append-only: a decision that changes gets a new ADR that supersedes the old one.
 `architecture:adr-writing` skill; files are `adr-NNN-short-slug.md`.
 
 - [ADR 001 - Jolt Physics With Segmented Spring-Hinge Sticks](adr-001-jolt-segmented-stick-bending.md)
+- [ADR 002 - Per-Stick Segment Count and Bend Inertia From a Joint-Frequency Limit](adr-002-per-stick-segment-tuning.md)

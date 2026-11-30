@@ -38,6 +38,21 @@
               its Remove button. Reset simulation bends it again; Save state first to return to the
               held bend directly.
             </p>
+            <fieldset id="press-layout" class="press-layout" disabled>
+              <legend>Layout</legend>
+              <p id="press-layout-help" class="hint">
+                Along is from the stick's centre; a point above presses down, one below pushes up.
+                Up and down arrows nudge a field, Shift nudges further. Each valid change bends the
+                stick again and clears a saved state.
+              </p>
+              <div id="press-layout-rows" class="press-layout-rows"></div>
+              <p id="press-layout-error" class="error" aria-live="polite"></p>
+              <div class="button-row">
+                <button id="press-layout-add" type="button">Add point</button>
+                <button id="press-layout-reset" type="button">Reset layout</button>
+              </div>
+              <p id="press-layout-status" class="hint" role="status"></p>
+            </fieldset>
           </section>
           <section id="builder" class="builder" aria-labelledby="builder-heading" hidden>
             <h2 id="builder-heading">Build</h2>
@@ -69,11 +84,35 @@
             ></progress>
             <p id="builder-settle-time" class="hint" hidden></p>
             <p id="builder-status" class="hint" role="status"></p>
+            <fieldset
+              id="builder-overlaps"
+              class="builder-overlaps"
+              aria-describedby="builder-overlaps-help"
+              hidden
+            >
+              <legend>Overlapping sticks</legend>
+              <p id="builder-overlaps-help" class="hint"></p>
+              <ul id="builder-overlap-list" class="builder-overlap-list"></ul>
+            </fieldset>
             <svg id="builder-plan" class="builder-plan" aria-hidden="true"></svg>
             <p id="builder-empty" class="hint">No sticks yet. Add one to start building.</p>
             <fieldset id="builder-sticks" class="builder-sticks">
               <legend>Sticks</legend>
               <div id="builder-list" class="builder-list"></div>
+            </fieldset>
+            <fieldset
+              id="builder-crossings"
+              class="builder-crossings"
+              aria-describedby="builder-crossings-help"
+              hidden
+            >
+              <legend>Crossings</legend>
+              <label class="checkbox">
+                <input id="builder-woven" type="checkbox" />
+                Weave crossing sticks over and under
+              </label>
+              <p id="builder-crossings-help" class="hint"></p>
+              <ul id="builder-crossing-list" class="builder-crossing-list"></ul>
             </fieldset>
             <fieldset
               id="builder-editor"
@@ -83,6 +122,9 @@
               <legend id="builder-editor-legend">Stick</legend>
               <div id="builder-fields" class="builder-fields"></div>
               <p id="builder-field-error" class="error" aria-live="polite" hidden></p>
+              <p id="builder-woven-hint" class="hint" hidden>
+                Woven: the weave sets this stick’s lift, tilt and bend.
+              </p>
               <fieldset id="builder-bend" class="builder-bend" aria-describedby="builder-bend-help">
                 <legend>Bend</legend>
                 <p id="builder-bend-help" class="hint">

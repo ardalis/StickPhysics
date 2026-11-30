@@ -107,11 +107,10 @@ export {
   type StabilityReport,
   type ResetTarget,
 } from './sim-controller';
+export * from './press-layout';
 export {
   DemoScene,
   DEMO_STICK,
-  THREE_POINT_BEND,
-  threePointBendFor,
   type DemoSceneOptions,
   type SceneBody,
   type SceneStick,
@@ -129,7 +128,6 @@ export {
   PressPoints,
   estimatePressForces,
   rampFraction,
-  PRESS_POINT_RADIUS,
   PRESS_POINT_HALF_LENGTH,
   DEFAULT_PRESS_RAMP_TIME,
   type PressPointSpec,

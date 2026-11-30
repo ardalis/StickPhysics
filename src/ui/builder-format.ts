@@ -172,7 +172,7 @@ export function posePatch(
  * 1 mm gives 13 mm. Stays within the field's range; a turn wraps around instead.
  */
 export function nudgedValue(
-  spec: PoseFieldSpec | BendFieldSpec,
+  spec: Pick<PoseFieldSpec, 'step' | 'coarseStep' | 'min' | 'max'> & { readonly key: string },
   current: number,
   direction: 1 | -1,
   coarse: boolean,

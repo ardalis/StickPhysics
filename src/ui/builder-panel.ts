@@ -4,11 +4,22 @@
  * and an "Offset" field), hold or release it, duplicate, delete, undo/redo, and
  * Settle. A to-scale top view shows the layout, with higher sticks drawn over lower ones.
  *
+ * Crossings (#78): a woven scene lists every crossing with a Flip button, and the top view draws
+ * each crossing's upper stick over the lower one; clicking a crossing there flips it too (the
+ * top view is hidden from assistive technology, so the list is the accessible way). A checkbox
+ * weaves a plain scene's crossing sticks, or makes a woven scene plain again. In a woven scene
+ * the weave sets each stick's height, tilt and bend, so those fields are read-only.
+ *
+ * Overlaps (#49): sticks that start inside each other are listed in an "Overlapping sticks"
+ * group, each pair with a Raise button (plain scenes), and outlined in the top view. Settle
+ * reads "Settle anyway" once it has warned about them.
+ *
  * DOM only: it renders a {@link BuilderPanelView} and reports what the user did. `builder.ts`
  * owns the scene description and the simulation.
  */
-import type { SceneStickDescription } from '../sim/scene-description';
+import type { SceneCrossing, SceneStickDescription } from '../sim/scene-description';
 import type { BuildPhase } from '../sim/scene-settler';
+import type { StickOverlap } from '../sim/scene-overlaps';
 import { formatSettling } from './settle-format';
 import { MAX_BEND_POINTS, MIN_BEND_POINT_SPACING } from '../sim/bend-profile';
 import {
@@ -38,6 +49,20 @@ export interface BuilderPanelView {
   readonly enabled: boolean;
   /** Name of the stick "Add stick" adds: the Stick panel's applied stick (#24). */
   readonly addName: string;
+  /** Whether the scene is woven (#14): the weave sets heights from the crossings. */
+  readonly woven: boolean;
+  /** A woven scene's crossings, where they are in plan view (description order). */
+  readonly crossings: readonly CrossingView[];
+  /** Pairs of sticks that start inside each other (#49), description order. */
+  readonly overlaps: readonly StickOverlap[];
+  /** Settle has warned about the overlaps: the next press settles anyway. */
+  readonly settleConfirm: boolean;
+}
+
+/** A crossing of a woven scene, and where it is in plan view (cm). */
+export interface CrossingView extends SceneCrossing {
+  readonly x: number;
+  readonly z: number;
 }
 
 export interface BuilderPanelCallbacks {
@@ -56,6 +81,12 @@ export interface BuilderPanelCallbacks {
   onHeld(id: string, held: boolean): void;
   onDuplicate(id: string): void;
   onDelete(id: string): void;
+  /** Swap which stick goes over where `a` and `b` cross (#78). */
+  onFlip(a: string, b: string): void;
+  /** Weave the scene (list its crossings) or make it plain again (#78). */
+  onWeave(woven: boolean): void;
+  /** Raise the stick `id` clear of the sticks it overlaps (#49). */
+  onRaise(id: string): void;
   onUndo(): void;
   onRedo(): void;
   onSettle(): void;
@@ -81,6 +112,19 @@ const PLAN_MARGIN = 2;
 const PLAN_MIN_SIZE = 16;
 /** Grid spacing, cm: the 3D view's 5 cm squares. */
 const PLAN_GRID = 5;
+/** How far a crossing's upper stick is drawn past the lower one's edges, cm. */
+const CROSSING_OVERHANG = 0.25;
+/** How much wider a stick's outline is than the stick, cm; an overlapping stick's (#49). */
+const PLAN_OUTLINE = 0.15;
+const PLAN_OVERLAP_OUTLINE = 0.6;
+/** The pose fields a woven scene's weave sets (#14), read-only there. */
+const WEAVE_SET_FIELDS: ReadonlySet<PoseField> = new Set<PoseField>(['lift', 'tilt']);
+
+/** A point in the top view: world x, z (cm). */
+interface Point {
+  readonly x: number;
+  readonly z: number;
+}
 
 export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanelHandle {
   const section = requireElement('#builder', HTMLElement);
@@ -105,6 +149,15 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
   const progress = requireElement('#builder-progress', HTMLProgressElement);
   const settleTime = requireElement('#builder-settle-time', HTMLElement);
   const status = requireElement('#builder-status', HTMLParagraphElement);
+  const crossingsFieldset = requireElement('#builder-crossings', HTMLFieldSetElement);
+  const wovenBox = requireElement('#builder-woven', HTMLInputElement);
+  const crossingsHelp = requireElement('#builder-crossings-help', HTMLParagraphElement);
+  const crossingList = requireElement('#builder-crossing-list', HTMLUListElement);
+  const bendFieldset = requireElement('#builder-bend', HTMLFieldSetElement);
+  const wovenHint = requireElement('#builder-woven-hint', HTMLParagraphElement);
+  const overlapsFieldset = requireElement('#builder-overlaps', HTMLFieldSetElement);
+  const overlapsHelp = requireElement('#builder-overlaps-help', HTMLParagraphElement);
+  const overlapList = requireElement('#builder-overlap-list', HTMLUListElement);
 
   let view: BuilderPanelView | undefined;
   const selected = () => view?.sticks.find((s) => s.id === view?.selectedId);
@@ -144,7 +197,7 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
     });
     input.addEventListener('keydown', (event) => {
       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.ctrlKey || event.metaKey || event.altKey || input.readOnly) return;
       const stick = selected();
       if (!stick) return;
       event.preventDefault();
@@ -303,11 +356,114 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
     if (target instanceof HTMLInputElement && target.checked) callbacks.onSelect(target.value);
   });
   plan.addEventListener('click', (event) => {
-    const id = (event.target as Element | null)
-      ?.closest('[data-stick]')
-      ?.getAttribute('data-stick');
+    const target = event.target as Element | null;
+    const crossing = target?.closest('[data-crossing]')?.getAttribute('data-crossing');
+    if (crossing) {
+      if (!view?.enabled || view.phase !== 'building') return;
+      const [a, b] = crossing.split(' ');
+      callbacks.onFlip(a!, b!);
+      return;
+    }
+    const id = target?.closest('[data-stick]')?.getAttribute('data-stick');
     if (id) callbacks.onSelect(id);
   });
+  wovenBox.addEventListener('change', () => callbacks.onWeave(wovenBox.checked));
+  crossingList.addEventListener('click', (event) => {
+    const button = (event.target as Element | null)?.closest('button[data-crossing]');
+    if (!button || button.getAttribute('aria-disabled') === 'true') return;
+    const [a, b] = button.getAttribute('data-crossing')!.split(' ');
+    callbacks.onFlip(a!, b!);
+  });
+
+  overlapList.addEventListener('click', (event) => {
+    const button = (event.target as Element | null)?.closest('button[data-raise]');
+    if (!button || button.getAttribute('aria-disabled') === 'true') return;
+    callbacks.onRaise(button.getAttribute('data-raise')!);
+  });
+
+  function renderOverlaps(v: BuilderPanelView): void {
+    const focused = document.activeElement;
+    const focusedRaise =
+      focused instanceof HTMLButtonElement && overlapList.contains(focused)
+        ? focused.getAttribute('data-raise')
+        : null;
+    // Settle parts them (or has): the warning is for building only.
+    overlapsFieldset.hidden = v.overlaps.length === 0 || v.phase !== 'building';
+    const building = v.enabled && v.phase === 'building';
+    overlapsHelp.textContent = v.woven
+      ? 'Settle would push them apart hard. The weave sets heights: move one apart.'
+      : 'Settle would push them apart hard. Raise one to rest on the other, or move it.';
+    overlapList.replaceChildren(
+      ...v.overlaps.map((o) => {
+        const item = document.createElement('li');
+        if (o.a === v.selectedId || o.b === v.selectedId) item.className = 'selected';
+        const text = document.createElement('span');
+        text.textContent =
+          `${stickLabel(o.a)} and ${stickLabel(o.b)} overlap by ` +
+          `${Math.max(0.1, o.depth * 10).toFixed(1)} mm`;
+        item.append(text);
+        if (o.raise) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = `Raise ${stickLabel(o.raise)}`;
+          button.setAttribute('data-raise', o.raise);
+          button.setAttribute('aria-disabled', String(!building));
+          item.append(button);
+        }
+        return item;
+      }),
+    );
+    if (focusedRaise) {
+      // The pair a Raise fixed leaves the list: go on to the next Raise, else to Settle.
+      const same = overlapList.querySelector<HTMLButtonElement>(
+        `button[data-raise="${CSS.escape(focusedRaise)}"]`,
+      );
+      const next = same ?? overlapList.querySelector<HTMLButtonElement>('button[data-raise]');
+      (overlapsFieldset.hidden || !next ? settleButton : next).focus();
+    }
+  }
+
+  function renderCrossings(v: BuilderPanelView): void {
+    const focused = document.activeElement;
+    const focusedKey =
+      focused instanceof HTMLButtonElement && crossingList.contains(focused)
+        ? focused.getAttribute('data-crossing')
+        : null;
+    crossingsFieldset.hidden = v.sticks.length < 2;
+    const building = v.enabled && v.phase === 'building';
+    wovenBox.checked = v.woven;
+    wovenBox.disabled = !building;
+    crossingsHelp.textContent = v.woven
+      ? 'Where two sticks cross, the weave bends one over the other; it sets every stick’s ' +
+        'lift and tilt. Flip a crossing here, or click it in the top view.'
+      : 'Sticks stack by their lift. Weave them to choose which goes over where they cross.';
+    crossingList.hidden = v.crossings.length === 0;
+    crossingList.replaceChildren(
+      ...v.crossings.map((c) => {
+        const under = c.over === c.a ? c.b : c.a;
+        const item = document.createElement('li');
+        if (c.a === v.selectedId || c.b === v.selectedId) item.className = 'selected';
+        const text = document.createElement('span');
+        text.textContent = `${stickLabel(c.over)} over ${stickLabel(under)}`;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = 'Flip';
+        button.setAttribute('data-crossing', `${c.a} ${c.b}`);
+        button.setAttribute(
+          'aria-label',
+          `Flip: put ${stickLabel(under)} over ${stickLabel(c.over)}`,
+        );
+        button.setAttribute('aria-disabled', String(!building));
+        item.append(text, button);
+        return item;
+      }),
+    );
+    if (focusedKey) {
+      crossingList
+        .querySelector<HTMLButtonElement>(`button[data-crossing="${CSS.escape(focusedKey)}"]`)
+        ?.focus();
+    }
+  }
 
   function renderList(v: BuilderPanelView): void {
     const focusedId =
@@ -342,7 +498,8 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
   function renderPlan(v: BuilderPanelView): void {
     const segments = v.sticks.map((s) => {
       const lengthCm = s.definition.lengthMm / 10;
-      const half = (lengthCm / 2) * Math.cos(s.pose.tilt);
+      // A woven stick lies along the weave: its tilt is not used.
+      const half = (lengthCm / 2) * (v.woven ? 1 : Math.cos(s.pose.tilt));
       // World +x right, +z down (the camera looks from +z); yaw turns +x towards −z.
       const dx = half * Math.cos(s.pose.yaw);
       const dz = -half * Math.sin(s.pose.yaw);
@@ -379,34 +536,99 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
     grid.setAttribute('d', d);
     grid.setAttribute('class', 'plan-grid');
     children.push(grid);
-    // Lowest first, so a stick drawn later lies over the ones it crosses above.
-    const byHeight = [...segments].sort((a, b) => a.stick.pose.height - b.stick.pose.height);
-    for (const s of byHeight) {
-      const group = document.createElementNS(SVG_NS, 'g');
-      group.setAttribute('data-stick', s.stick.id);
+    const overlapping = new Set(
+      v.phase === 'building' ? v.overlaps.flatMap((o) => [o.a, o.b]) : [],
+    );
+    const stickClass = (stick: SceneStickDescription, extra?: string) => {
       const classes = ['plan-stick'];
-      if (s.stick.id === v.selectedId) classes.push('selected');
-      if (!s.stick.held) classes.push('released');
-      group.setAttribute('class', classes.join(' '));
+      if (extra) classes.push(extra);
+      if (stick.id === v.selectedId) classes.push('selected');
+      if (overlapping.has(stick.id)) classes.push('overlapping');
+      if (!stick.held) classes.push('released');
+      return classes.join(' ');
+    };
+    /** A stick's outline (`outline` cm wider) and body along `from` → `to`, `width` cm wide. */
+    const drawLines = (
+      group: SVGElement,
+      from: Point,
+      to: Point,
+      width: number,
+      outline = PLAN_OUTLINE,
+    ) => {
       for (const part of ['plan-stick-edge', 'plan-stick-body']) {
         const line = document.createElementNS(SVG_NS, 'line');
-        line.setAttribute('x1', String(s.x1));
-        line.setAttribute('y1', String(s.z1));
-        line.setAttribute('x2', String(s.x2));
-        line.setAttribute('y2', String(s.z2));
+        line.setAttribute('x1', String(from.x));
+        line.setAttribute('y1', String(from.z));
+        line.setAttribute('x2', String(to.x));
+        line.setAttribute('y2', String(to.z));
         line.setAttribute('class', part);
-        line.style.strokeWidth = String(part === 'plan-stick-edge' ? s.width + 0.15 : s.width);
+        line.style.strokeWidth = String(part === 'plan-stick-edge' ? width + outline : width);
         group.append(line);
       }
+    };
+    // Plain: lowest first, so a stick drawn later lies over the ones it crosses above. Woven:
+    // in order, then each crossing's upper stick is drawn again over the lower one.
+    const ordered = v.woven
+      ? segments
+      : [...segments].sort((a, b) => a.stick.pose.height - b.stick.pose.height);
+    const labels: SVGElement[] = [];
+    for (const s of ordered) {
+      const group = document.createElementNS(SVG_NS, 'g');
+      group.setAttribute('data-stick', s.stick.id);
+      group.setAttribute('class', stickClass(s.stick));
+      // An overlapping stick gets a broad warning outline (#49).
+      const outline = overlapping.has(s.stick.id) ? PLAN_OVERLAP_OUTLINE : PLAN_OUTLINE;
+      drawLines(group, { x: s.x1, z: s.z1 }, { x: s.x2, z: s.z2 }, s.width, outline);
+      children.push(group);
       const label = document.createElementNS(SVG_NS, 'text');
       label.setAttribute('x', String(s.stick.pose.x));
       label.setAttribute('y', String(s.stick.pose.z));
-      label.setAttribute('class', 'plan-label');
+      label.setAttribute(
+        'class',
+        s.stick.id === v.selectedId ? 'plan-label selected' : 'plan-label',
+      );
+      label.setAttribute('data-stick', s.stick.id);
       label.textContent = stickLabel(s.stick.id).replace('Stick ', '');
-      group.append(label);
+      // Woven: over the crossings drawn after the sticks. Plain: with its stick, so a higher
+      // stick covers a lower one's label.
+      if (v.woven) labels.push(label);
+      else group.append(label);
+    }
+    const byId = new Map(segments.map((s) => [s.stick.id, s]));
+    const direction = (s: { x1: number; z1: number; x2: number; z2: number }): Point => {
+      const length = Math.hypot(s.x2 - s.x1, s.z2 - s.z1) || 1;
+      return { x: (s.x2 - s.x1) / length, z: (s.z2 - s.z1) / length };
+    };
+    for (const c of v.crossings) {
+      const over = byId.get(c.over);
+      const under = byId.get(c.over === c.a ? c.b : c.a);
+      if (!over || !under) continue;
+      // The upper stick across the lower one's width, and a little beyond its edges.
+      const u = direction(over);
+      const w = direction(under);
+      const sin = Math.max(0.2, Math.abs(u.x * w.z - u.z * w.x));
+      const reach = under.width / sin / 2 + CROSSING_OVERHANG;
+      const group = document.createElementNS(SVG_NS, 'g');
+      group.setAttribute('data-crossing', `${c.a} ${c.b}`);
+      group.setAttribute('class', stickClass(over.stick, 'plan-crossing'));
+      const title = document.createElementNS(SVG_NS, 'title');
+      title.textContent = `${stickLabel(c.over)} over ${stickLabel(under.stick.id)}: click to flip`;
+      group.append(title);
+      drawLines(
+        group,
+        { x: c.x - u.x * reach, z: c.z - u.z * reach },
+        { x: c.x + u.x * reach, z: c.z + u.z * reach },
+        over.width,
+      );
+      const marker = document.createElementNS(SVG_NS, 'circle');
+      marker.setAttribute('cx', String(c.x));
+      marker.setAttribute('cy', String(c.z));
+      marker.setAttribute('r', String(Math.min(over.width, under.width) / 5));
+      marker.setAttribute('class', 'plan-crossing-marker');
+      group.append(marker);
       children.push(group);
     }
-    plan.replaceChildren(...children);
+    plan.replaceChildren(...children, ...labels);
   }
 
   const setApplicable = (button: HTMLButtonElement, applicable: boolean) =>
@@ -426,12 +648,22 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
       plan.classList.toggle('empty', !hasSticks);
       renderList(v);
       renderPlan(v);
+      renderCrossings(v);
+      renderOverlaps(v);
 
       editor.hidden = !stick;
       editor.disabled = !v.enabled;
       if (stick) {
         legend.textContent = stickLabel(stick.id);
+        wovenHint.hidden = !v.woven;
+        bendFieldset.disabled = v.woven;
         for (const [key, input] of inputs) {
+          input.readOnly = v.woven && WEAVE_SET_FIELDS.has(key);
+          // The hint is hidden in a plain scene, but a hidden description is still read out.
+          input.setAttribute(
+            'aria-describedby',
+            input.readOnly ? 'builder-field-error builder-woven-hint' : 'builder-field-error',
+          );
           // Never overwrite what the user is typing.
           if (document.activeElement === input) continue;
           input.value = formatDisplay(displayValue(stick, key));
@@ -447,7 +679,7 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
             input.removeAttribute('aria-invalid');
           }
         });
-        const canAdd = canAddBendPoint(stick);
+        const canAdd = !v.woven && canAddBendPoint(stick);
         setApplicable(bendAdd, canAdd);
         bendAdd.title = canAdd
           ? ''
@@ -463,7 +695,8 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
       for (const b of [undoButton, redoButton, settleButton]) b.disabled = !v.enabled;
       setApplicable(undoButton, v.canUndo);
       setApplicable(redoButton, v.canRedo);
-      settleButton.textContent = v.phase === 'building' ? 'Settle' : 'Back to building';
+      settleButton.textContent =
+        v.phase !== 'building' ? 'Back to building' : v.settleConfirm ? 'Settle anyway' : 'Settle';
       setApplicable(settleButton, v.phase !== 'building' || hasSticks);
       progress.hidden = v.phase !== 'settling';
       settleTime.hidden = v.phase !== 'settling';

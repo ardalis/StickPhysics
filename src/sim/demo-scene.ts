@@ -11,7 +11,14 @@
 import { bendProfileFor, isStraight } from './bend-profile';
 import { DEFAULT_SURFACE, SURFACES, addGround, groundFrictionFor, type SurfaceId } from './ground';
 import { vec3, type Quat, type Vec3 } from './math';
-import { PressPoints, type PressPointSpec } from './press-points';
+import {
+  THREE_POINT_BEND,
+  defaultPressLayout,
+  pressLayoutErrors,
+  pressLayoutSpecs,
+  type PressLayout,
+} from './press-layout';
+import { PressPoints } from './press-points';
 import {
   EMPTY_SCENE,
   isWoven,
@@ -24,13 +31,8 @@ import { mapStickToSim, STICK_SIM_TUNING, type StickSimOptions } from './stick-m
 import { WeaveLoader } from './weave-loader';
 import { StickFriction } from './friction-control';
 import { createStick, type SegmentedStick } from './stick-body';
-import {
-  DEFAULT_STICK,
-  mmToMetres,
-  stickDefinitionToSI,
-  type StickDefinition,
-} from './stick-definition';
-import { STANDARD_GRAVITY_SI, accelerationFromSim, accelerationToSim, lengthToSim } from './units';
+import { DEFAULT_STICK, stickDefinitionToSI, type StickDefinition } from './stick-definition';
+import { STANDARD_GRAVITY_SI, accelerationFromSim, accelerationToSim } from './units';
 import {
   basketWeave,
   buildWeave,
@@ -54,82 +56,7 @@ export const DEMO_STICK = Object.freeze({
   rotation: Object.freeze(normalizedQuat(0.02, 0, 0.05, 1)),
 });
 
-/**
- * The three-point-bend preset (#10, story #2) for the standard stick: two supports below the
- * stick 5 cm either side of its centre (span 100 mm, as in ADR 001's spike and #9's beam test)
- * and one press above at mid-span that ramps 5 mm down. That stores ≈ 45 mJ (24·EI·δ²/L³ = 48 mJ
- * for the beam) at a peak bending stress of ≈ 72 MPa, under birch's 100 MPa modulus of rupture.
- *
- * The stick is held 10 cm above the ground. Lower, a released end hits the ground within a few
- * milliseconds and jams the stick against the remaining supports instead of flipping it.
- *
- * The centre press is also a **guide** (#55, `PressPointSpec.guide`): a notched tip that keeps the
- * stick's centre from sliding along or across it, or turning, until any press point is removed. A
- * frictionless stick needs it. Turned by ψ across the rollers, the stick spans span/cos ψ between
- * them, so at a fixed press depth it stores E₀·cos³ψ: turning releases energy, and without
- * friction to resist it the stick twists off within 0.2 s. (The segmented stick is also mildly
- * unstable along its length: its stored energy falls 4% for a 6 mm offset, where a continuous
- * beam is neutral.) In the symmetric held bend the guided point neither slides nor turns, so the
- * guide does no work and changes nothing for a stick with friction; once any press point is
- * removed it lets go, so every release is as free as before.
- *
- * Other sticks (#24) get the same layout scaled to them by {@link threePointBendFor}, with the
- * press depth capped for long, thin ones (#50).
- */
-export const THREE_POINT_BEND = Object.freeze({
-  /** Height of the straight stick's centre above the ground, cm. */
-  height: 10,
-  pressPoints: Object.freeze([
-    { name: 'Left support', x: -5, side: 'below', depth: 0 },
-    { name: 'Right support', x: 5, side: 'below', depth: 0 },
-    { name: 'Centre press', x: 0, side: 'above', depth: 0.5, guide: true },
-  ] as const satisfies readonly PressPointSpec[]),
-});
-
-/** Support span as a fraction of the stick's length (100 mm of the standard 114 mm). */
-const BEND_SPAN_FRACTION = 100 / 114;
-/**
- * Peak bending strain of the bend, ε = 6·δ·t/span² (Euler–Bernoulli, centre load): 0.6% for the
- * standard stick's 5 mm press, i.e. 72 MPa at E = 12 GPa.
- */
-const BEND_PEAK_STRAIN = 0.006;
-/**
- * Deepest press, as a fraction of the span (#50). The constant-strain depth grows as span²/t, and
- * at `STICK_LIMITS`' longest, thinnest stick (300 × 0.5 mm) it is 13.9 cm on a 26.3 cm span,
- * which pushes the stick through its supports. At δ = 0.1·span:
- * - the slope at the supports, 3δ/span = 0.3 rad, is still small (tan θ is 3% above θ), so the
- *   Euler–Bernoulli formulas the scene is checked against still hold;
- * - the supports' contact forces tilt by ±θ, symmetrically, so they cancel sideways and the
- *   stick stays centred while its ends slide in over them;
- * - the bend draws the ends in by ≈ 2.4·δ²/span in all, 1.2% of the span each, well inside the
- *   overhang past each support (6% of the length).
- * Every preset is under it (standard 5.0%, jumbo 7.3%, mini 3.8%), so they keep the strain.
- */
-export const BEND_MAX_DEPTH_FRACTION = 0.1;
-
-/**
- * {@link THREE_POINT_BEND}'s press points for `def`: supports at the same fraction of its length,
- * and a press deep enough for the same peak strain, δ = ε·span²/(6·t), but at most
- * {@link BEND_MAX_DEPTH_FRACTION} of the span. So a mini stick is bent as hard (relative to its
- * strength) as the standard one, a long, thin custom stick less hard (it stays on its supports),
- * and the standard stick gets exactly {@link THREE_POINT_BEND}'s values.
- */
-export function threePointBendFor(def: StickDefinition): readonly PressPointSpec[] {
-  const span = lengthToSim(mmToMetres(def.lengthMm)) * BEND_SPAN_FRACTION;
-  const thickness = lengthToSim(mmToMetres(def.thicknessMm));
-  const depth = Math.min(
-    (BEND_PEAK_STRAIN * span * span) / (6 * thickness),
-    BEND_MAX_DEPTH_FRACTION * span,
-  );
-  // Rounded to 0.1 µm, so the standard stick's layout is exactly the documented one.
-  const round = (cm: number) => Math.round(cm * 1e5) / 1e5;
-  const [left, right, centre] = THREE_POINT_BEND.pressPoints;
-  return [
-    { ...left, x: round(-span / 2) },
-    { ...right, x: round(span / 2) },
-    { ...centre, depth: round(depth) },
-  ];
-}
+export { BEND_MAX_DEPTH_FRACTION, THREE_POINT_BEND, threePointBendFor } from './press-layout';
 
 export interface DemoSceneOptions {
   /** Gravity magnitude, m/s², pointing down -y. Default 9.81. */
@@ -148,6 +75,12 @@ export interface DemoSceneOptions {
    * Held sticks start kinematic (`SegmentedStick.setHeld`).
    */
   readonly description?: SceneDescription;
+  /**
+   * Where the three-point bend's press points go (#35; ignored by the other presets). Default:
+   * `threePointBendFor`'s layout for {@link stick}. Throws a `RangeError` if it cannot bend the
+   * stick (`pressLayoutErrors`).
+   */
+  readonly pressLayout?: PressLayout | undefined;
   /** Passed to {@link PhysicsWorld} (gravity is set from {@link gravitySI}). */
   readonly world?: Omit<WorldOptions, 'gravity'>;
 }
@@ -242,7 +175,7 @@ export class DemoScene {
               this.world,
               stick,
               { position: spawnPosition },
-              threePointBendFor(this.stickDefinition),
+              pressLayoutSpecs(validLayout(options.pressLayout, this.stickDefinition)),
             )
           : undefined;
         this.sticks = [{ name: DEMO_STICK.name, stick, spawnPosition }];
@@ -328,6 +261,7 @@ function buildWovenBomb(
  * woven description (#14), on the weave, built stress-free (`buildWeave`). A bent entry (#47) of
  * a plain description is laid on its bend (`createStickOnProfile`) with twisting joints, as woven
  * sticks need (ADR 004); straight ones keep ADR 001's hinges, which stay the default (ADR 005).
+ * A bent stick with fewer than `MIN_TWIST_SEGMENT_COUNT` segments gets hinges as well (#86).
  */
 function buildDescription(
   world: PhysicsWorld,
@@ -359,6 +293,13 @@ function buildDescription(
     return { name: id, stick, spawnPosition };
   });
   return { sticks, weave: undefined };
+}
+
+function validLayout(layout: PressLayout | undefined, def: StickDefinition): PressLayout {
+  if (!layout) return defaultPressLayout(def);
+  const errors = pressLayoutErrors(layout, def);
+  if (errors.length > 0) throw new RangeError(`Invalid press layout: ${errors.join('; ')}`);
+  return layout;
 }
 
 function validGravity(value: number): number {

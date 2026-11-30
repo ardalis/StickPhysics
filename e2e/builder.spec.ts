@@ -1,4 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
+import { DEFAULT_SURFACE } from '../src/sim/ground';
+import { serializeSceneFile } from '../src/sim/scene-file';
+import { STICK_PRESETS } from '../src/sim/stick-definition';
+import { STANDARD_GRAVITY_SI } from '../src/sim/units';
+import { basketWeaveDescription } from '../src/sim/woven-scenes';
 import { waitForSim } from './support/sim';
 
 // The stick bomb builder (#12). Assertions read the builder's scene description and the
@@ -190,4 +195,100 @@ test('bend a stick with bend points (#47)', async ({ page }) => {
   await bend.getByRole('button', { name: 'Remove bend point 1' }).click();
   await expect.poll(async () => (await builder(page)).sticks[0]!.pose.bend).toHaveLength(2);
   await expect(bend.getByRole('spinbutton', { name: 'Bend point 3 along (mm)' })).toBeHidden();
+});
+
+test('add a stick to a woven basket, flip crossings, Settle (#78)', async ({ page }) => {
+  await page.getByRole('button', { name: 'Pause' }).click();
+  const basket = serializeSceneFile({
+    preset: 'builder',
+    stick: STICK_PRESETS.standard,
+    settings: { surface: DEFAULT_SURFACE, gravitySI: STANDARD_GRAVITY_SI },
+    description: basketWeaveDescription(STICK_PRESETS.standard),
+  });
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Import file' }).click();
+  await (
+    await chooser
+  ).setFiles({ name: 'basket.json', mimeType: 'application/json', buffer: Buffer.from(basket) });
+  await expect.poll(async () => (await builder(page)).crossings.length).toBe(9);
+  const crossings = page.getByRole('group', { name: 'Crossings' });
+  await expect(crossings.getByRole('checkbox', { name: /Weave crossing sticks/ })).toBeChecked();
+  // The weave sets lift and tilt.
+  await expect(page.getByRole('spinbutton', { name: 'Lift (mm)' })).toHaveAttribute('readonly');
+
+  // Add stick lists the new stick's crossings instead of failing.
+  await page.getByRole('button', { name: 'Add stick' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Added Stick 7.' })).toContainText(
+    '3 new crossings',
+  );
+  expect((await builder(page)).crossings).toHaveLength(12);
+  await expect.poll(() => stickIds(page)).toHaveLength(7);
+  const over = async (a: string, b: string) =>
+    (await builder(page)).crossings.find((c) => c.a === a && c.b === b)?.over;
+  // The default alternates along column stick-4: over the new row, as it is under row 3.
+  expect(await over('stick-4', 'stick-7')).toBe('stick-4');
+
+  // Flip it from the list (keyboard accessible) ...
+  await crossings.getByRole('button', { name: 'Flip: put Stick 7 over Stick 4' }).click();
+  await expect(page.locator('#builder-status')).toContainText('Stick 7 now goes over Stick 4.');
+  expect(await over('stick-4', 'stick-7')).toBe('stick-7');
+  // ... and the centre crossing by clicking it in the top view.
+  const centre = await over('stick-2', 'stick-5');
+  await page.locator('#builder-plan [data-crossing="stick-2 stick-5"] circle').click();
+  await expect.poll(() => over('stick-2', 'stick-5')).not.toBe(centre);
+
+  // The world is rebuilt as the edited weave, and Settle starts loading it.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          window.__stickPhysics!.sim!.bodies.filter((b) => b.name.startsWith('stick-7/')).length,
+      ),
+    )
+    .toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Settle' }).click();
+  await expect(page.locator('#builder-status')).toContainText('Settling: the weave is loaded');
+  expect((await builder(page)).phase).toBe('settling');
+});
+
+test('warn about overlapping sticks, raise one, and Settle anyway (#49)', async ({ page }) => {
+  await page.getByRole('button', { name: 'Pause' }).click();
+  const add = page.getByRole('button', { name: 'Add stick' });
+  await add.click();
+  await add.click();
+  // Turned across stick 1 at the same lift: one inside the other by a thickness (2 mm).
+  await page.getByRole('spinbutton', { name: 'Turn (degrees)' }).fill('90');
+  await page.getByRole('spinbutton', { name: 'Z (mm)' }).fill('0');
+  const overlaps = page.getByRole('group', { name: 'Overlapping sticks' });
+  await expect(overlaps).toContainText('Stick 1 and Stick 2 overlap by 2.0 mm');
+  expect((await builder(page)).overlaps).toMatchObject([
+    { a: 'stick-1', b: 'stick-2', raise: 'stick-2' },
+  ]);
+  await expect(page.locator('#builder-plan .plan-stick.overlapping')).toHaveCount(2);
+
+  // Settle warns first, and does not settle.
+  const settle = page.locator('#builder-settle');
+  await settle.click();
+  await expect(page.locator('#builder-status')).toContainText(
+    'Stick 1 and Stick 2 start inside each other',
+  );
+  await expect(settle).toHaveText('Settle anyway');
+  expect((await builder(page)).phase).toBe('building');
+
+  // Raise lifts stick 2 to rest on stick 1: the warning goes, and Settle is plain Settle again.
+  await overlaps.getByRole('button', { name: 'Raise Stick 2' }).click();
+  await expect(overlaps).toBeHidden();
+  expect((await builder(page)).overlaps).toEqual([]);
+  const raised = (await builder(page)).sticks[1]!.pose.height;
+  expect(raised).toBeGreaterThan(0.3);
+  expect(raised).toBeLessThan(0.32);
+  await expect(settle).toHaveText('Settle');
+
+  // Undo brings the overlap back; Settle anyway (the second press) settles.
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(overlaps).toBeVisible();
+  await settle.click();
+  await expect(settle).toHaveText('Settle anyway');
+  await settle.click();
+  await expect.poll(async () => (await builder(page)).phase).not.toBe('building');
 });

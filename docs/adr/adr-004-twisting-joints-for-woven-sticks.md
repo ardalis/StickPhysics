@@ -202,8 +202,10 @@ impulses gives a utilization that is exact by construction and needs no listener
 - ~~Whether twisting joints should become the default for all sticks (Option 2)~~: no, see
   [ADR 005](adr-005-hinges-stay-the-default-joint.md)
   ([#62](https://github.com/ardalis/StickPhysics/issues/62)).
-- Stiff N = 3 sticks lose most of their release energy on twisting joints:
-  [#86](https://github.com/ardalis/StickPhysics/issues/86).
+- ~~Stiff N = 3 sticks lose most of their release energy on twisting joints:
+  [#86](https://github.com/ardalis/StickPhysics/issues/86).~~ Resolved: sticks with fewer than 5
+  segments get hinges (`MIN_TWIST_SEGMENT_COUNT`, see
+  [ADR 005's amendment](adr-005-hinges-stay-the-default-joint.md#amendment-twisting-joints-need-five-segments-86)).
 
 ## Future Considerations
 

@@ -23,8 +23,8 @@ import {
 } from './scene-settler';
 import { SimController } from './sim-controller';
 import type { SegmentPose } from './stick-body';
-import { STICK_PRESETS, stickDefinitionToSI } from './stick-definition';
-import { STICK_SIM_TUNING, mapStickToSim } from './stick-mapping';
+import { STICK_PRESETS, createStickDefinition, stickDefinitionToSI } from './stick-definition';
+import { MIN_TWIST_SEGMENT_COUNT, STICK_SIM_TUNING, mapStickToSim } from './stick-mapping';
 import { stepFor } from './testing/helpers';
 import { energyFromSim, energyToSim } from './units';
 import { DEFAULT_PHYSICS_SETTINGS } from './world';
@@ -182,6 +182,36 @@ function builderBasketWeave(): SceneDescription {
   for (const s of sticks) d = addStick(d, standard, { ...s.pose, height }).scene;
   return d;
 }
+
+describe('a short, stiff custom stick spawned bent (#86)', () => {
+  // The default tuning gives it three segments, too few for twisting joints
+  // (MIN_TWIST_SEGMENT_COUNT): it is built on hinges, and still stores and holds its bend.
+  const stiff = createStickDefinition({
+    lengthMm: 40,
+    widthMm: 30,
+    thicknessMm: 0.7,
+    youngsModulusGPa: 30,
+    densityKgPerM3: 100,
+  });
+  const half = mapStickToSim(stiff).length / 2;
+  const bend: BendPoint[] = [
+    { at: -half, offset: 0 },
+    { at: 0, offset: 0.05 },
+    { at: half, offset: 0 },
+  ];
+
+  it('is built on hinges, bent and under tension', () => {
+    const height = minimumHeight(stiff, 0, bend) + 1;
+    const pose: StickPose = { x: 0, z: 0, height, yaw: 0, tilt: 0, bend };
+    const scene = build(addStick(EMPTY_SCENE, stiff, pose).scene);
+    const stick = scene.sticks[0]!.stick;
+    expect(stick.params.segmentCount).toBeLessThan(MIN_TWIST_SEGMENT_COUNT);
+    expect(stick.params.torsion).toBe(false);
+    expect(stick.held).toBe(true);
+    expect(stick.elasticEnergy()).toBeGreaterThan(0);
+    expect(Math.min(...stick.jointAngles())).toBeLessThan(0);
+  });
+});
 
 describe('Settle with a stick held bent', () => {
   it('straightens it gently over the ramp, and only counts rest after the ramp', SLOW_TEST, () => {

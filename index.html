@@ -91,6 +91,20 @@
               <div id="builder-list" class="builder-list"></div>
             </fieldset>
             <fieldset
+              id="builder-crossings"
+              class="builder-crossings"
+              aria-describedby="builder-crossings-help"
+              hidden
+            >
+              <legend>Crossings</legend>
+              <label class="checkbox">
+                <input id="builder-woven" type="checkbox" />
+                Weave crossing sticks over and under
+              </label>
+              <p id="builder-crossings-help" class="hint"></p>
+              <ul id="builder-crossing-list" class="builder-crossing-list"></ul>
+            </fieldset>
+            <fieldset
               id="builder-editor"
               class="builder-editor"
               aria-describedby="builder-nudge-help"
@@ -98,6 +112,9 @@
               <legend id="builder-editor-legend">Stick</legend>
               <div id="builder-fields" class="builder-fields"></div>
               <p id="builder-field-error" class="error" aria-live="polite" hidden></p>
+              <p id="builder-woven-hint" class="hint" hidden>
+                Woven: the weave sets this stick’s lift, tilt and bend.
+              </p>
               <fieldset id="builder-bend" class="builder-bend" aria-describedby="builder-bend-help">
                 <legend>Bend</legend>
                 <p id="builder-bend-help" class="hint">

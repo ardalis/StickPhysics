@@ -213,6 +213,24 @@ describe('simTuningFor: per-stick segment count and inertia scale (ADR 002)', ()
     expect(MAX_JOINT_FREQUENCY).toBeCloseTo(16730, -1);
   });
 
+  it('is a bend frequency, the same for twisting joints (ADR 005)', () => {
+    // The ceiling and the tuning rule map with hinges; a twisting joint's bend spring and
+    // bend-axis inertia are the same, so the rule holds for both joint models.
+    for (const def of Object.values(STICK_PRESETS)) {
+      const { segmentCount, bendInertiaScale } = simTuningFor(def);
+      const hinge = mapStickToSim(def, { segmentCount, bendInertiaScale, torsion: false });
+      const twist = mapStickToSim(def, { segmentCount, bendInertiaScale, torsion: true });
+      expect(jointFrequency(twist)).toBe(jointFrequency(hinge));
+      // The twist spring has its own mode; the long-axis inertia scale keeps it under the ceiling.
+      const twistFrequency = Math.sqrt(twist.twistStiffness / twist.segmentInertia.x);
+      expect(twistFrequency).toBeLessThanOrEqual(MAX_JOINT_FREQUENCY * (1 + 1e-12));
+    }
+    const standard = { segmentCount: 9, bendInertiaScale: 10, torsion: true };
+    expect(jointFrequency(mapStickToSim(STICK_PRESETS.standard, standard))).toBe(
+      MAX_JOINT_FREQUENCY,
+    );
+  });
+
   it('computes ω = √(k/I_z) from the mapping output (solver inertia)', () => {
     const p = mapStickToSim(STICK_PRESETS.jumbo, { segmentCount: 9, bendInertiaScale: 10 });
     expect(jointFrequency(p)).toBe(Math.sqrt(p.jointStiffness / p.segmentInertia.z));

@@ -123,6 +123,10 @@ export interface BuilderTestHook {
   readonly selectedId: string | undefined;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
+  /** Whether the scene is woven (#14): it lists crossings. */
+  readonly woven: boolean;
+  /** A woven scene's crossings (#78): stick ids, and which one is over. */
+  readonly crossings: readonly { readonly a: string; readonly b: string; readonly over: string }[];
   /** The scene description being built. */
   readonly sticks: readonly {
     readonly id: string;

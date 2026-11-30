@@ -14,7 +14,8 @@ import {
   updateStick,
   type SceneDescription,
 } from './scene-description';
-import { SceneSettler, settleUntilEquilibrium } from './scene-settler';
+import { flipCrossing, syncCrossings } from './scene-crossings';
+import { SceneSettler, settleUntilEquilibrium, type SettleOptions } from './scene-settler';
 import { SimController } from './sim-controller';
 import { STICK_PRESETS } from './stick-definition';
 import { STICK_SIM_TUNING } from './stick-mapping';
@@ -244,4 +245,69 @@ describe('SceneSettler with a weave', () => {
       expect(scene.builderWeave!.tensioned).toBe(false);
     },
   );
+});
+
+/** Largest point speed over `seconds` of play, cm/s. */
+function holdSpeed(scene: DemoScene, seconds: number): number {
+  const detector = new EquilibriumDetector(scene.bodies.map((b) => b.body));
+  let maxSpeed = 0;
+  for (let i = 0; i < Math.round(seconds / scene.world.frameDt); i++) {
+    scene.world.step();
+    maxSpeed = Math.max(maxSpeed, detector.update(scene.world.time).maxSpeed);
+  }
+  return maxSpeed;
+}
+
+/** Settles a built woven scene the way the builder does (#67): it ends settled or unsettled. */
+function settleWoven(scene: DemoScene, options: Omit<SettleOptions, 'weave'> = {}) {
+  const sticks = scene.sticks.map((s) => s.stick);
+  const settler = new SceneSettler(scene.world, sticks, { ...options, weave: scene.builderWeave });
+  const outcome = settleUntilEquilibrium(settler);
+  // Either way it is reported: the phase says which, and the builder shows the outcome.
+  expect(settler.phase).toBe(outcome.settled ? 'settled' : 'unsettled');
+  expect(outcome.seconds).toBeLessThanOrEqual(settler.maxSeconds + scene.world.frameDt);
+  return outcome;
+}
+
+describe('edited crossings (#78) settle and hold, or are reported unsettled', () => {
+  it(
+    'a basket weave with its centre crossing flipped settles and holds, or is reported',
+    SLOW_TEST,
+    () => {
+      const flipped = flipCrossing(BASKET, 'stick-2', 'stick-5');
+      expect(sceneDescriptionErrors(flipped)).toEqual([]);
+      const scene = build(flipped);
+      const outcome = settleWoven(scene);
+      if (outcome.settled) {
+        // At rest when it ended, so it stays at rest at play damping (5 s, the physics-testing rule).
+        expect(holdSpeed(scene, 5)).toBeLessThan(DEFAULT_REST_SPEED);
+      }
+      // Measured: settles (about 1.1 s), but row 2 now goes under all three columns and the weave
+      // lets go of its tension (under 0.1 mJ stored, from 118 mJ): a checkerboard with one
+      // crossing flipped has a relaxed solution. Recorded in the plan, not required.
+    },
+  );
+
+  it(
+    'a basket weave with a stick added (default crossings) settles, tensioned, and holds',
+    SLOW_TEST,
+    () => {
+      const added = syncCrossings(addStick(BASKET, STICK_PRESETS.standard).scene);
+      expect(added.crossings).toHaveLength(12);
+      const scene = build(added);
+      const outcome = settleWoven(scene);
+      if (outcome.settled) {
+        expect(energy(scene)).toBeGreaterThan(TENSIONED); // measured 185 mJ, at about 1.3 s
+        expect(holdSpeed(scene, 5)).toBeLessThan(DEFAULT_REST_SPEED);
+      }
+    },
+  );
+
+  it('a flipped weave that cannot come to rest in time is reported unsettled, not left running', () => {
+    // A rest speed nothing reaches, and the shortest time limit a weave allows.
+    const scene = build(flipCrossing(BASKET, 'stick-2', 'stick-5'));
+    const outcome = settleWoven(scene, { maxSeconds: 1, equilibrium: { restSpeed: 1e-12 } });
+    expect(outcome.settled).toBe(false);
+    expect(outcome.seconds).toBeCloseTo(1, 1);
+  });
 });

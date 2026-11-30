@@ -178,10 +178,16 @@ startFrameDriver((dt) => {
   }
   // Render on demand (#44): the views read the simulated frame and the press points, so a new
   // frame (play, Step, Settle) or press point change redraws. Everything else visible asks for
-  // its own redraw (see `SceneHandle`); a reset asks in `loadScene`.
+  // its own redraw (see `SceneHandle`); a reset asks in `loadScene`. While playing, stick views
+  // draw between frames by the loop's α (#30), which redraws every display frame; paused, α is
+  // undefined and an idle page stays idle.
+  const frame = scene?.world.frameCount;
   const drew =
-    view?.render(scene ? `${scene.world.frameCount}:${scene.pressPoints?.version ?? 0}` : '') ??
-    false;
+    view?.render(
+      scene ? `${frame}:${scene.pressPoints?.version ?? 0}` : '',
+      frame,
+      sim?.interpolationAlpha,
+    ) ?? false;
   fps.record(dt, drew);
 });
 
@@ -235,8 +241,9 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
     // The woven bomb (#15) saves itself once armed, so Reset returns to the armed bomb.
     d.weave?.bind(controller);
     d.weave?.onArmed(() => simControls.refresh());
-    // A restore can return to the frame number already drawn, with different poses.
-    controller.onReset(() => view?.requestRender());
+    // A restore can return to the frame number already drawn, with different poses; and the
+    // views must jump to the restored poses, not glide there from the old ones (#30).
+    controller.onReset(() => view?.snapPoses());
   } catch (error) {
     controller?.dispose();
     demo?.dispose();

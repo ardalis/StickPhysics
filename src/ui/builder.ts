@@ -24,13 +24,24 @@ import {
   updateStick,
   type SceneDescription,
 } from '../sim/scene-description';
+import {
+  crossingChanges,
+  crossingKey,
+  findCrossing,
+  flipCrossing,
+  planDirection,
+  sceneCrossingPairs,
+  syncCrossings,
+  unweaveScene,
+  weaveScene,
+} from '../sim/scene-crossings';
 import { History } from '../sim/scene-history';
 import { SceneSettler } from '../sim/scene-settler';
 import type { SimController } from '../sim/sim-controller';
 import type { StickDefinition } from '../sim/stick-definition';
 import type { BuilderTestHook } from '../test-hook';
 import { addBendPointPatch, bendPatch, posePatch, removeBendPointPatch } from './builder-format';
-import { bindBuilderPanel, stickLabel } from './builder-panel';
+import { bindBuilderPanel, stickLabel, type CrossingView } from './builder-panel';
 import { settleOutcomeMessage } from './settle-format';
 import { acceptsShortcut } from './sim-controls';
 
@@ -119,7 +130,21 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       action();
     } catch (error) {
       options.onError(error);
+      // Show the description as it is again (a checkbox the user just toggled, say).
+      render();
     }
+  };
+
+  /**
+   * The run of field edits under way (one field, typed or nudged: one undo step) and the
+   * description before it began. A woven scene's crossings are kept in step against that one,
+   * so a value typed on the way (turning through parallel, moving past an end) neither loses a
+   * flipped crossing nor un-weaves the scene for good.
+   */
+  let fieldRun: { readonly key: string; readonly base: SceneDescription } | undefined;
+  const endFieldRun = () => {
+    fieldRun = undefined;
+    history.breakCoalescing();
   };
 
   /** Replaces "stick-3" with "Stick 3" in a validation message. */
@@ -148,15 +173,35 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
 
   /**
    * Validates and records `next`, then rebuilds: at once for a discrete action, or within
-   * {@link FIELD_REBUILD_INTERVAL} for a field edit (one with a coalesce key).
+   * {@link FIELD_REBUILD_INTERVAL} for a field edit (one with a coalesce key). In a woven scene
+   * the crossings are first brought in step with the sticks (#78): an edit that makes sticks
+   * cross lists the new crossings, over and under alternating, and one that parts them drops
+   * theirs.
    */
-  const commit = (next: SceneDescription, message: string, coalesceKey?: string): void => {
-    const errors = sceneDescriptionErrors(next);
-    if (errors.length > 0) {
+  const commit = (
+    edited: SceneDescription,
+    message: string,
+    coalesceKey?: string,
+    { announceCrossings = true } = {},
+  ): void => {
+    // Checked before the crossings are synced: that needs finite poses.
+    const refuse = (errors: readonly string[]) => {
+      if (errors.length === 0) return false;
       status = `Not applied: ${readable(errors[0]!)}.`;
       render();
-      return;
+      return true;
+    };
+    if (refuse(sceneDescriptionErrors(edited))) return;
+    let next: SceneDescription;
+    if (coalesceKey === undefined) {
+      fieldRun = undefined;
+      next = syncCrossings(edited);
+    } else {
+      if (fieldRun?.key !== coalesceKey) fieldRun = { key: coalesceKey, base: history.present };
+      next = isWoven(fieldRun.base) ? syncCrossings(edited, fieldRun.base.crossings) : edited;
     }
+    if (announceCrossings) message = withCrossingNews(edited, next, message);
+    if (refuse(sceneDescriptionErrors(next))) return;
     history.push(next, coalesceKey);
     status = message;
     if (coalesceKey === undefined) {
@@ -170,6 +215,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
   /** Shows an undone or redone description; `back` returns to where it was if building fails. */
   const restore = (value: SceneDescription | undefined, message: string, back: () => void) => {
     if (!value) return;
+    fieldRun = undefined;
     if (!value.sticks.some((s) => s.id === selectedId)) selectedId = value.sticks.at(-1)?.id;
     status = message;
     if (!rebuildNow(back)) return;
@@ -187,6 +233,44 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     status = 'In a woven bomb the weave sets each stick’s height, tilt and bend.';
     render();
     return true;
+  };
+
+  /**
+   * `message`, plus what keeping the crossings in step did to `edited` (now `next`): whether
+   * the scene stopped or started being woven, else how many crossings it added and dropped. A
+   * field edit's (empty) message gets only the woven change, so typing does not flood a screen
+   * reader.
+   */
+  const withCrossingNews = (
+    edited: SceneDescription,
+    next: SceneDescription,
+    message: string,
+  ): string => {
+    const join = (news: string) => (message ? `${message} ${news}` : news);
+    const was = isWoven(history.present);
+    if (was && !isWoven(next)) return join('No sticks cross now, so the scene is no longer woven.');
+    if (!was && isWoven(next)) return join('Sticks cross again: the scene is woven.');
+    if (!message || next === edited) return message;
+    const { added, dropped } = crossingChanges(edited, next);
+    const news: string[] = [];
+    if (added > 0)
+      news.push(`${added} new crossing${added === 1 ? '' : 's'}, over and under alternating.`);
+    if (dropped > 0) news.push(`${dropped} crossing${dropped === 1 ? '' : 's'} no longer cross.`);
+    return news.length > 0 ? join(news.join(' ')) : message;
+  };
+
+  /** The crossings for the panel: each listed one, with where it is in plan view. */
+  const crossingViews = (scene: SceneDescription): CrossingView[] => {
+    if (!isWoven(scene)) return [];
+    const sticks = new Map(scene.sticks.map((s) => [s.id, s]));
+    const listedByKey = new Map(scene.crossings!.map((c) => [crossingKey(c.a, c.b), c]));
+    return sceneCrossingPairs(scene).flatMap((pair) => {
+      const listed = listedByKey.get(crossingKey(pair.a, pair.b));
+      const a = sticks.get(pair.a)!;
+      if (!listed) return [];
+      const d = planDirection(a.pose.yaw);
+      return [{ ...listed, x: a.pose.x + pair.sA * d.x, z: a.pose.z + pair.sA * d.z }];
+    });
   };
 
   const panel = bindBuilderPanel({
@@ -250,7 +334,41 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
         commit(scene, `Duplicated ${stickLabel(id)} as ${stickLabel(copy)}.`);
       }),
     onDelete: (id) => run(() => deleteStick(id)),
-    onFieldDone: () => history.breakCoalescing(),
+    onFlip: (a, b) =>
+      run(() => {
+        const next = flipCrossing(history.present, a, b);
+        const over = findCrossing(next, a, b)!.over;
+        const under = over === a ? b : a;
+        commit(next, `${stickLabel(over)} now goes over ${stickLabel(under)}.`);
+      }),
+    onWeave: (woven) =>
+      run(() => {
+        if (woven === isWoven(history.present)) return;
+        if (!woven) {
+          commit(
+            unweaveScene(history.present),
+            'Not woven: each stick’s lift and tilt place it again. Raise sticks that cross, ' +
+              'or they start inside each other.',
+            undefined,
+            { announceCrossings: false },
+          );
+          return;
+        }
+        const next = weaveScene(history.present);
+        if (!isWoven(next)) {
+          status = 'No sticks cross yet: turn one across another to weave them.';
+          render();
+          return;
+        }
+        const n = next.crossings!.length;
+        commit(
+          next,
+          `Woven: ${n} crossing${n === 1 ? '' : 's'}, over and under alternating.`,
+          undefined,
+          { announceCrossings: false },
+        );
+      }),
+    onFieldDone: () => endFieldRun(),
     onUndo: () => run(undo),
     onRedo: () => run(redo),
     onSettle: () => run(settle),
@@ -286,7 +404,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
   function select(id: string): void {
     if (!history.present.sticks.some((s) => s.id === id) || id === selectedId) return;
     selectedId = id;
-    history.breakCoalescing();
+    endFieldRun();
     paintSelection();
     render();
   }
@@ -308,6 +426,8 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       status,
       enabled: enabled && active,
       addName: addDefinition().name,
+      woven: isWoven(history.present),
+      crossings: crossingViews(history.present),
     });
   }
 
@@ -358,6 +478,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     },
     select: (id) => select(id),
     load(description) {
+      fieldRun = undefined;
       const before = { selectedId, status, rebuildPending };
       // The rebuild that follows builds the loaded description, so a pending edit's is not due.
       rebuildPending = false;
@@ -424,6 +545,12 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       },
       get canRedo() {
         return history.canRedo;
+      },
+      get woven() {
+        return isWoven(history.present);
+      },
+      get crossings() {
+        return (history.present.crossings ?? []).map(({ a, b, over }) => ({ a, b, over }));
       },
       get sticks() {
         return history.present.sticks.map((s) => ({

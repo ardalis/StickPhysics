@@ -545,8 +545,42 @@ body,
   pointer-events: none;
 }
 
-.builder-plan .plan-stick.selected .plan-label {
+.builder-plan .plan-label.selected {
   fill: #fff;
+}
+
+/* A woven crossing (#78): the upper stick drawn over the lower one; click to flip. */
+.builder-plan .plan-crossing-marker {
+  fill: #3d2c18;
+  opacity: 0.55;
+}
+
+.builder-plan .plan-crossing:hover .plan-crossing-marker {
+  opacity: 1;
+}
+
+.builder-crossing-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  max-height: 9rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.builder-crossing-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.125rem 0.25rem;
+  border-radius: 0.25rem;
+}
+
+.builder-crossing-list li.selected {
+  background: color-mix(in srgb, #6f9fe0 28%, transparent);
 }
 
 .builder fieldset {

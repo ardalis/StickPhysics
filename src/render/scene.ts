@@ -486,7 +486,9 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     fingers.add(event.pointerId);
     if (fingers.size < 2) return;
     downAt = undefined;
-    if (poke) endPoke();
+    // A touch poke left OrbitControls tracking its finger (#116): keep that finger's capture, so
+    // the controls see both fingers and pinch (dolly/pan) instead of rotating with the second.
+    if (poke) endPoke({ keepCapture: poke.touch });
     gizmo.endDrag();
   };
   const onFingerUp = (event: PointerEvent) => {
@@ -524,6 +526,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
         x: number;
         y: number;
         pointerId: number;
+        /** A finger, which OrbitControls tracks too (with rotation off) for a pinch (#116). */
+        touch: boolean;
       }
     | undefined;
   const scratchQuat = new THREE.Quaternion();
@@ -592,7 +596,12 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     if (!pokeHandler || event.button !== 0 || fingers.size > 1) return;
     const hit = stickUnder(event);
     if (!hit) return;
-    controls.enabled = false; // this press pokes; it does not rotate the camera
+    // This press pokes; it does not move the camera. A finger stays known to OrbitControls with
+    // only rotation off (#116): if a second finger lands, the poke ends and OrbitControls pinches
+    // with both. A mouse turns the controls off, so no button or modifier pans during a poke.
+    const touch = event.pointerType === 'touch';
+    if (touch) controls.enableRotate = false;
+    else controls.enabled = false;
     // Capture the pointer, so a release outside the canvas still ends the poke.
     try {
       canvas.setPointerCapture(event.pointerId);
@@ -607,13 +616,22 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       x: event.clientX,
       y: event.clientY,
       pointerId: event.pointerId,
+      touch,
     };
   };
-  const endPoke = () => {
-    const id = poke?.pointerId;
+  /**
+   * Ends a pending poke, if any, giving the camera back. Without one it does nothing, so it never
+   * re-enables the controls under a gizmo drag. `keepCapture` leaves a finger captured for
+   * OrbitControls, which tracks touch pokes' fingers (#116).
+   */
+  const endPoke = ({ keepCapture = false }: { keepCapture?: boolean } = {}) => {
+    if (!poke) return;
+    const id = poke.pointerId;
     poke = undefined;
     controls.enabled = true;
-    if (id !== undefined && canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+    controls.enableRotate = true;
+    if (keepCapture) return;
+    if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
   };
   const onPokeUp = (event: PointerEvent) => {
     const start = poke;
@@ -641,6 +659,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     });
   };
   /** Capture lost without a pointerup reaching us (e.g. the window lost focus): no poke. */
+  const onPokeCancel = () => endPoke();
   const onLostCapture = (event: PointerEvent) => {
     if (poke?.pointerId === event.pointerId) {
       // pointerup releases capture before `onPokeUp` runs; let that one finish.
@@ -660,7 +679,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   window.addEventListener('pointercancel', onFingerUp, { capture: true });
   canvas.addEventListener('pointerdown', onPokeDown, { capture: true });
   canvas.addEventListener('pointerup', onPokeUp, { capture: true });
-  canvas.addEventListener('pointercancel', endPoke);
+  canvas.addEventListener('pointercancel', onPokeCancel);
   canvas.addEventListener('lostpointercapture', onLostCapture);
   // After the pick hover above has set its cursor.
   canvas.addEventListener('pointermove', onPokeHover);
@@ -882,7 +901,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     setPokeHandler(handler) {
       pokeHandler = handler;
       if (!handler) {
-        endPoke();
+        // A finger may stay down after the tool goes off: OrbitControls still tracks it (#116).
+        endPoke({ keepCapture: poke?.touch ?? false });
         canvas.style.cursor = '';
       }
     },
@@ -948,7 +968,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       window.removeEventListener('pointercancel', onFingerUp, { capture: true });
       canvas.removeEventListener('pointerdown', onPokeDown, { capture: true });
       canvas.removeEventListener('pointerup', onPokeUp, { capture: true });
-      canvas.removeEventListener('pointercancel', endPoke);
+      canvas.removeEventListener('pointercancel', onPokeCancel);
       canvas.removeEventListener('lostpointercapture', onLostCapture);
       canvas.removeEventListener('pointermove', onPokeHover);
       gizmo.dispose();

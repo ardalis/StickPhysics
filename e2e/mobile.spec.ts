@@ -246,9 +246,7 @@ test('@mobile a pinch that starts on a stick never pokes it, and a later tap sti
     return { name, ...h.camera!.project(h.triggers!.segmentPosition(name, 4)!) };
   });
   // Two fingers, the first on the stick: Playwright's touchscreen only taps, so drive CDP.
-  const cdp = await page.context().newCDPSession(page);
-  const touch = (type: 'touchStart' | 'touchEnd', points: { x: number; y: number; id: number }[]) =>
-    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+  const touch = await multiTouch(page);
   const first = { x: target.x, y: target.y, id: 1 };
   const second = { x: target.x + 60, y: target.y - 60, id: 2 };
   await touch('touchStart', [first]);
@@ -270,6 +268,115 @@ test('@mobile a pinch that starts on a stick never pokes it, and a later tap sti
   await expect
     .poll(() => page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke?.stick))
     .toBe(target.name);
+});
+
+/** The camera's distance from its orbit target and its unit view direction. */
+async function cameraView(page: Page) {
+  return page.evaluate(() => {
+    const c = window.__stickPhysics!.camera!;
+    const p = c.position;
+    const t = c.target;
+    const d = { x: p.x - t.x, y: p.y - t.y, z: p.z - t.z };
+    const distance = Math.hypot(d.x, d.y, d.z);
+    return { distance, x: d.x / distance, y: d.y / distance, z: d.z / distance };
+  });
+}
+
+type Point = { x: number; y: number; id: number };
+
+/**
+ * Sends raw touch events (every finger down after the event) over CDP: Playwright's touchscreen
+ * only taps.
+ */
+async function multiTouch(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  return (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: Point[]) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+}
+
+/** Turns the Poke tool on and returns the screen point of the middle of the first stick. */
+async function pokeOnAndAim(page: Page) {
+  await page.getByRole('button', { name: 'Poke', exact: true }).tap();
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.triggers!.pokeToolOn))
+    .toBe(true);
+  return page.evaluate(() => {
+    const h = window.__stickPhysics!;
+    const name = h.sim!.bodies[0]!.name.split('/')[0]!;
+    return { name, ...h.camera!.project(h.triggers!.segmentPosition(name, 4)!) };
+  });
+}
+
+/** Waits until the camera's damping has settled (two reads a short while apart agree). */
+async function settledCameraView(page: Page) {
+  let previous = await cameraView(page);
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(100);
+    const now = await cameraView(page);
+    const dot = now.x * previous.x + now.y * previous.y + now.z * previous.z;
+    if (Math.abs(now.distance - previous.distance) < 1e-6 && dot > 1 - 1e-9) return now;
+    previous = now;
+  }
+  throw new Error('The camera did not settle within 4 s.');
+}
+
+test('@mobile with Poke on, a pinch that starts on a stick zooms without rotating (#116)', async ({
+  page,
+}) => {
+  // Settle first, then aim: the stick may move while the camera settles.
+  const before = await settledCameraView(page);
+  const target = await pokeOnAndAim(page);
+  const touch = await multiTouch(page);
+  // The first finger on the stick, the second beside it; then both spread apart (zoom in).
+  const start: [Point, Point] = [
+    { x: target.x, y: target.y, id: 1 },
+    { x: target.x + 40, y: target.y, id: 2 },
+  ];
+  await touch('touchStart', [start[0]]);
+  await touch('touchStart', start);
+  for (let step = 1; step <= 10; step++) {
+    const spread = step * 8;
+    await touch('touchMove', [
+      { ...start[0], x: start[0].x - spread },
+      { ...start[1], x: start[1].x + spread },
+    ]);
+  }
+  await touch('touchEnd', [{ ...start[0], x: start[0].x - 80 }]);
+  await touch('touchEnd', []);
+  const after = await settledCameraView(page);
+
+  // Zoomed in: spreading the fingers from 40 to 200 px apart shrinks the orbit a lot.
+  expect(after.distance).toBeLessThan(0.8 * before.distance);
+  // Not rotated: the view direction is unchanged (a pan moves the target, not the direction).
+  const dot = after.x * before.x + after.y * before.y + after.z * before.z;
+  expect(dot).toBeGreaterThan(0.9999);
+  // And the pinch never poked.
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke)).toBeUndefined();
+});
+
+test('@mobile with Poke on, a one-finger drag from a stick aims a poke and keeps the camera still', async ({
+  page,
+}) => {
+  // Settle first, then aim: the stick may move while the camera settles.
+  const before = await settledCameraView(page);
+  const target = await pokeOnAndAim(page);
+  const touch = await multiTouch(page);
+  await touch('touchStart', [{ x: target.x, y: target.y, id: 1 }]);
+  for (let step = 1; step <= 5; step++) {
+    await touch('touchMove', [{ x: target.x + step * 10, y: target.y, id: 1 }]);
+  }
+  await touch('touchEnd', []);
+  // The poke goes through the physics worker; give a loaded CI machine time.
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke?.stick), {
+      timeout: 15_000,
+    })
+    .toBe(target.name);
+  const after = await settledCameraView(page);
+  expect(after.distance).toBeCloseTo(before.distance, 6);
+  const dot = after.x * before.x + after.y * before.y + after.z * before.z;
+  expect(dot).toBeGreaterThan(0.999999);
 });
 
 /** Whether two boxes overlap. */

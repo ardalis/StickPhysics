@@ -247,24 +247,78 @@ test('@mobile a pinch that starts on a stick never pokes it, and a later tap sti
   });
   // Two fingers, the first on the stick: Playwright's touchscreen only taps, so drive CDP.
   const cdp = await page.context().newCDPSession(page);
-  const touch = (
-    type: 'touchStart' | 'touchMove' | 'touchEnd',
-    points: { x: number; y: number; id: number }[],
-  ) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+  const touch = (type: 'touchStart' | 'touchEnd', points: { x: number; y: number; id: number }[]) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
   const first = { x: target.x, y: target.y, id: 1 };
   const second = { x: target.x + 60, y: target.y - 60, id: 2 };
   await touch('touchStart', [first]);
   await touch('touchStart', [first, second]);
-  await touch('touchMove', [first, { ...second, x: second.x + 30, y: second.y - 30 }]);
+  // No move: a moving pinch zooms the camera (with damping), which would move the stick on
+  // screen. Still and short, the first finger's press and release would poke without the guard.
   await touch('touchEnd', [first]);
   await touch('touchEnd', []);
   // Let any poke reach the worker and come back before checking that none happened.
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke)).toBeUndefined();
 
-  // Every finger was forgotten: a one-finger tap pokes as usual.
-  await page.touchscreen.tap(target.x, target.y);
+  // Every finger was forgotten: a one-finger tap pokes as usual (aimed again, in case it moved).
+  const again = await page.evaluate((name) => {
+    const h = window.__stickPhysics!;
+    return h.camera!.project(h.triggers!.segmentPosition(name, 4)!);
+  }, target.name);
+  await page.touchscreen.tap(again.x, again.y);
   await expect
     .poll(() => page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke?.stick))
     .toBe(target.name);
+});
+
+/** Whether two boxes overlap. */
+function overlaps(
+  a: { x: number; y: number; width: number; height: number },
+  b: typeof a,
+): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+test('@mobile the Help button stays clear of the quick bar and the open drawer', async ({
+  page,
+}) => {
+  const help = page.getByRole('button', { name: 'Help', exact: true });
+  await expect(help).toBeInViewport();
+  const helpBox = (await help.boundingBox())!;
+  expect(helpBox.width).toBeGreaterThanOrEqual(44);
+  expect(overlaps(helpBox, (await page.locator('#quick-bar').boundingBox())!)).toBe(false);
+  await openPanel(page, 'Scene');
+  expect(overlaps(helpBox, (await page.locator('#panel-drawer').boundingBox())!)).toBe(false);
+  expect(overlaps(helpBox, (await page.locator('#settings-panel').boundingBox())!)).toBe(false);
+  // It still opens the help over the open drawer, and closing the help leaves the drawer open.
+  await help.tap();
+  const dialog = page.getByRole('dialog', { name: 'Welcome to StickPhysics' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close help' }).tap();
+  await expect(dialog).toBeHidden();
+  await expect(panelsButton(page)).toHaveAttribute('aria-expanded', 'true');
+});
+
+test.describe('first visit', () => {
+  // playwright.config.ts presets the "welcome seen" flag; start as a first-time visitor here.
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('@mobile the welcome fits the phone, and Build your own opens the builder', async ({
+    page,
+  }) => {
+    const dialog = page.getByRole('dialog', { name: 'Welcome to StickPhysics' });
+    await expect(dialog).toBeVisible();
+    const box = (await dialog.boundingBox())!;
+    const viewport = page.viewportSize()!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+    expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+
+    await dialog.getByRole('button', { name: 'Build your own', exact: true }).tap();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('heading', { name: 'Build' })).toBeVisible();
+    await expect(panelsButton(page)).toHaveAttribute('aria-expanded', 'true');
+  });
 });

@@ -24,6 +24,7 @@ import { installTestHook, type SimTestHook } from './test-hook';
 import { createBuilder } from './ui/builder';
 import { GROUND_COLORS, bindControls } from './ui/controls';
 import { createDebugOverlay } from './ui/debug-overlay';
+import { createHelp } from './ui/help';
 import { bindPanelDrawer } from './ui/panel-drawer';
 import { bindQuickBar } from './ui/quick-bar';
 import { bindSceneControls } from './ui/scene-controls';
@@ -152,6 +153,20 @@ const pressLayout = bindPressLayoutEditor({
   // The running scene's preset: the select stays on a preset that failed to build.
   rebuild: () => loadScene(scene?.preset ?? sceneControls.preset, stickPanel.applied),
 });
+// Phones (#111): the panels in a drawer, and the core actions on a bar below the view.
+const drawer = bindPanelDrawer();
+const quickBar = bindQuickBar();
+const help = createHelp({
+  // Before the engine is ready nothing builds yet; the first scene it builds is this preset.
+  choosePreset(preset) {
+    sceneControls.setPreset(preset);
+    help.setMode(preset);
+    loadScene(preset, stickPanel.applied);
+    // On a phone the builder's controls are in the drawer: show them (the quick bar has the rest).
+    if (preset === 'builder' && drawer.compact) drawer.show('scene');
+  },
+});
+help.setMode(sceneControls.preset);
 const stickPanel = bindStickPanel({
   onApply: (definition) => loadScene(sceneControls.preset, definition),
 });
@@ -165,9 +180,6 @@ const sceneFile = bindSceneFilePanel({
   }),
   apply: applyConfiguration,
 });
-// Phones (#111): the panels in a drawer, and the core actions on a bar below the view.
-bindPanelDrawer();
-const quickBar = bindQuickBar();
 const fps = new FpsMeter();
 if (view) {
   const v = view;
@@ -340,6 +352,7 @@ function attachScene(next: RemoteScene): void {
   stickPanel.enable();
   sceneFile.enable();
   sceneControls.showPressPoints(next.pressPoints?.list());
+  help.setMode(next.preset);
   pressLayout.sceneBuilt(next.stickDefinition);
   // The woven bomb (#15) changes its saved state once armed.
   next.weave?.onFinish(() => simControls.refresh());

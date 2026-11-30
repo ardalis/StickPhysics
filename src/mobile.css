@@ -8,8 +8,8 @@
  * landscape (a coarse pointer and under 500 px tall). It must match `COMPACT_QUERY` in
  * src/ui/panel-drawer.ts; CSS cannot import it.
  *
- * Stacking on compact screens: the drawer (its header and panels) is z-index 10 and the quick bar 11. A dialog that should
- * cover both (the first-time help, #112) needs a z-index above 20.
+ * Stacking on compact screens: the drawer (its header and panels) is z-index 10; the quick bar and
+ * the Help button (#112) 11. The welcome dialog is a modal <dialog>, in the top layer above all.
  */
 
 .drawer-header,
@@ -226,12 +226,21 @@
     }
   }
 
-  .debug-overlay {
+  /* The Help button (#112) takes the top-right corner of the view, clear of the sheet. */
+  .help-button {
     top: calc(0.5rem + env(safe-area-inset-top));
     right: max(0.5rem, env(safe-area-inset-right));
     bottom: auto;
-    left: auto;
-    max-width: 60%;
+    z-index: 11;
+  }
+
+  /* The debug overlay: the top-left corner (under the sheet in landscape while it is open). */
+  .debug-overlay {
+    top: calc(0.5rem + env(safe-area-inset-top));
+    right: auto;
+    bottom: auto;
+    left: max(0.5rem, env(safe-area-inset-left));
+    max-width: calc(100% - 44px - 2rem);
     font-size: 0.75rem;
   }
 }

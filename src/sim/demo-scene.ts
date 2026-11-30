@@ -12,23 +12,37 @@ import {
   type SurfaceId,
 } from './ground';
 import { vec3, type Quat, type Vec3 } from './math';
-import { STANDARD_GRAVITY_SI, accelerationFromSim, accelerationToSim } from './units';
+import { DEFAULT_STICK, stickDefinitionToSI } from './stick-definition';
+import {
+  STANDARD_GRAVITY_SI,
+  accelerationFromSim,
+  accelerationToSim,
+  lengthToSim,
+  massToSim,
+} from './units';
 import { PhysicsWorld, type SimBody, type WorldOptions } from './world';
 
+const PLACEHOLDER_STICK = stickDefinitionToSI(DEFAULT_STICK);
+
 /**
- * PLACEHOLDER (#9): a rigid, stick-sized box that proves the loop and rendering work. #9
- * replaces it with a segmented stick built from a `StickDefinition` (#8). The dimensions are
- * the standard stick's (114 × 2 × 10 mm, ≈ 1.5 g) written out in sim units, not a stick
- * definition, and its friction coefficient stands in for the material model from #8.
+ * PLACEHOLDER (#9): a rigid box with the default stick's size, mass and friction
+ * (`DEFAULT_STICK`, #8) that proves the loop and rendering work. #9 replaces it with a
+ * segmented, bending stick built from the same definition.
  */
 export const PLACEHOLDER_BOX = Object.freeze({
   name: 'placeholder-box',
-  /** Half extents, cm: length along x, thickness along y, width along z. */
-  halfExtents: Object.freeze(vec3(5.7, 0.1, 0.5)),
-  /** kg */
-  mass: 0.0015,
-  /** Jolt per-body coefficient; stands in for wood's static μ until #8. */
-  friction: 0.4,
+  /** Half extents, cm: length along x, thickness along y, width along z (the stick frame). */
+  halfExtents: Object.freeze(
+    vec3(
+      lengthToSim(PLACEHOLDER_STICK.length / 2),
+      lengthToSim(PLACEHOLDER_STICK.thickness / 2),
+      lengthToSim(PLACEHOLDER_STICK.width / 2),
+    ),
+  ),
+  /** kg (ρ·L·w·t ≈ 1.5 g) */
+  mass: massToSim(PLACEHOLDER_STICK.mass),
+  /** Jolt per-body coefficient: the stick's static μ, as `mapStickToSim` uses. */
+  friction: PLACEHOLDER_STICK.staticFriction,
   /** Centre height when dropped, cm. */
   dropHeight: 10,
   /** Small tilt about z (≈ 6°) and x so the landing is not perfectly flat. */
@@ -116,7 +130,7 @@ export class DemoScene {
   }
 
   private applySurface(): void {
-    // The ground's coefficient is solved against the placeholder's; #8/#9 pass the stick's.
+    // The ground's coefficient is solved against the stick's own μ (Jolt's √(μ₁μ₂) rule).
     this.ground.friction = groundFrictionFor(
       SURFACES[this.currentSurface].stickPairFriction,
       PLACEHOLDER_BOX.friction,

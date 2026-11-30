@@ -18,7 +18,6 @@ import type {
   StickDefinition,
 } from './sim';
 import { installTestHook, type SimTestHook } from './test-hook';
-import { BOMB_PRESETS, isBombPreset } from './sim/bomb-presets';
 import { createBuilder } from './ui/builder';
 import { GROUND_COLORS, bindControls } from './ui/controls';
 import { createDebugOverlay } from './ui/debug-overlay';
@@ -98,22 +97,11 @@ const builder = createBuilder({
 hook.builder = builder.hook;
 const sceneControls = bindSceneControls({
   onPresetChange: (preset) => void loadScene(preset, stickPanel.applied),
-  // A bomb preset (#14) goes into the builder as its woven description, to edit, settle and save.
-  onEditBomb: (preset) =>
-    void applyConfiguration({
-      preset: 'builder',
-      stick: stickPanel.applied,
-      settings: { surface: controls.surface, gravitySI: controls.gravitySI },
-      description: BOMB_PRESETS[preset].description,
-    }),
   onRemovePressPoint: (index) => removePressPoint(index),
   shortcutsEnabled: () => simControls.shortcutsEnabled,
 });
 const stickPanel = bindStickPanel({
-  // A bomb preset (#14) is made of its own sticks: the applied stick is for the next scene (and
-  // the builder's Add stick), so the bomb is not rebuilt (and settled again) for it.
-  onApply: (definition) =>
-    isBombPreset(sceneControls.preset) ? undefined : loadScene(sceneControls.preset, definition),
+  onApply: (definition) => loadScene(sceneControls.preset, definition),
 });
 const sceneFile = bindSceneFilePanel({
   current: () => ({
@@ -207,9 +195,6 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
       description: builder.description,
     });
     const d = demo;
-    if (d.bombSettleSeconds === Infinity) {
-      console.warn(`StickPhysics: the ${preset} bomb had not come to rest when it loaded`);
-    }
     controller = new physics.SimController(d.world, {
       // A new scene keeps the user's playback choices (paused, slow motion).
       paused: sim ? !sim.playing : false,

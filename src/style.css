@@ -68,25 +68,6 @@ body,
   }
 }
 
-.bomb-preset {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.5rem;
-}
-
-.bomb-preset[hidden] {
-  display: none;
-}
-
-/*
- * Always rendered (a live region must exist before its text changes); when empty it takes no
- * room, including the panel's flex gap.
- */
-.panel .bomb-status:empty {
-  margin-top: -0.5rem;
-}
-
 .press-points {
   display: flex;
   flex-direction: column;

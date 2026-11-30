@@ -17,7 +17,7 @@ import {
   serializeSceneFile,
   type SceneConfiguration,
 } from './scene-file';
-import { BOMB_PRESETS } from './bomb-presets';
+import { basketWeaveDescription } from './woven-scenes';
 import { STICK_PRESETS, mergeStickDefinition } from './stick-definition';
 
 const standard = STICK_PRESETS.standard;
@@ -250,11 +250,11 @@ describe('version 3: woven scenes (#14)', () => {
 
   const woven: SceneConfiguration = {
     ...configuration,
-    preset: 'basket-weave',
-    description: BOMB_PRESETS['basket-weave'].description,
+    preset: 'builder',
+    description: basketWeaveDescription(standard),
   };
 
-  it('round-trips a bomb preset and its woven description, crossings included', () => {
+  it('round-trips a woven description, crossings included', () => {
     const text = serializeSceneFile(woven);
     expect(JSON.parse(text).scene.crossings).toHaveLength(9);
     expect(parseSceneFile(text)).toEqual({ ok: true, configuration: woven });
@@ -323,7 +323,7 @@ describe('parseSceneFile rejects bad input without throwing', () => {
 
   it('rejects an unknown scene preset, surface or out-of-range gravity', () => {
     expect(errorsFor({ ...doc(), preset: 'moon' })).toEqual([
-      'Scene must be one of drop, three-point-bend, builder, basket-weave, mini-basket-weave (got "moon").',
+      'Scene must be one of drop, three-point-bend, builder (got "moon").',
     ]);
     expect(errorsFor({ ...doc(), settings: { surface: 'ice', gravity: 9.81 } })).toEqual([
       'Surface must be one of table, wood-floor, carpet (got "ice").',

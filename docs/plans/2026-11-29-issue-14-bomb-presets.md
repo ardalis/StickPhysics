@@ -3,6 +3,53 @@
 Issue: [#14](https://github.com/ardalis/StickPhysics/issues/14) (story [#3](https://github.com/ardalis/StickPhysics/issues/3)).
 Branch: `feat/14-bomb-presets`.
 
+## Outcome: no presets ship yet (perturbation check, after CI)
+
+The two presets below (basket weave, mini basket weave) were shipped in PR #81 at head
+`c19e4ea` and then **removed**. CI (Linux, Node 22) failed the mini weave: it never came to rest,
+peaking at 5.7 cm/s in the hold, where the same test passed on Windows with Node 24. Reproduced
+locally under Node 22. A perturbation check then showed that **both** presets are on a knife
+edge. In the table, spacing perturbations are added to every crossing offset, and jitter is a
+relative change of each stick's x, z and yaw. Settle time is sim time to the equilibrium
+detector, at settling damping, with the cap in brackets. "Hold" is the peak point speed over a
+5 s hold at play damping afterwards.
+
+| Weave, ramp, settling ζ            | Node | Came to rest in time    | Did not (hold peak 4.5–14 cm/s) |
+| ---------------------------------- | ---- | ----------------------- | ------------------------------- |
+| basket, 0.5 s, 0.5 (shipped) [3 s] | 22   | 5 of 7 (1.47–2.21 s)    | 2 (+0.1 mm; 1e-6)               |
+| basket, 0.5 s, 0.5 [3 s]           | 24   | 4 of 7 (1.79–2.87 s)    | 3 (one came to rest just after) |
+| mini, 0.5 s, 0.5 (shipped) [3 s]   | 22   | 4 of 7                  | 3 (incl. the unperturbed one)   |
+| mini, 0.5 s, 0.5 [3 s]             | 24   | 6 of 7                  | 1 (+0.05 mm)                    |
+| basket, 0.5 s, 0.5 [8 s]           | 24   | 8 of 10 (1.7–4.6 s)     | 2 never                         |
+| basket, other ramps / ζ 0.7 [8 s]  | 24   | 6–9 of 10 (up to 7.5 s) | 1–4 never                       |
+| mini, 1 s, 0.7 (best) [3 s]        | 24   | 14 of 20 (1.49–2.14 s)  | 6                               |
+| mini, 1 s, 0.7 (best) [3 s]        | 22   | 15 of 20                | 5                               |
+
+Every run that came to rest held for 5 s at play damping (peak ≤ 0.0074 cm/s). Every run still
+moving at the switch kept a cm/s flap, mostly in the free tips, with the stored energy
+unchanged. So a woven bomb holds once at rest, but **whether** it comes to rest depends on the
+exact float sequence. Neither preset passes "holds under ±0.1 mm or ±1e-9 perturbation", so
+neither ships. The cause is filed as [#84](https://github.com/ardalis/StickPhysics/issues/84)
+(physics, sub-issue of #3), which blocks #14. PR #81 no longer closes #14.
+
+What stays in the PR (all independent of how long a weave takes to rest):
+
+- woven scene descriptions (`crossings`), their validation and edits;
+- building a woven description as a weave in the builder, and the builder refusing height,
+  tilt and bend edits on woven sticks;
+- Settle loading a weave (per-substep ramp, deterministic across Reset), ending at rest or at a
+  4 s cap;
+- file format version 3 with crossings;
+- `basketWeaveDescription` (`src/sim/woven-scenes.ts`), used by the tests and ready for presets
+  once #84 is fixed.
+
+Removed: the Scene dropdown entries, the settle at load in `DemoScene`, Edit in builder, the
+`main.ts` and stick-panel changes, `bomb-presets.test.ts` and the e2e spec. The woven tests now
+assert only outcomes that hold on every float path: loading, determinism of Reset, the stored
+energy staying put. They no longer assert "comes to rest within the cap".
+
+The sections below are the history of the work up to that point.
+
 ## Context
 
 #13 (ADR 004) left a proven bomb, `BASKET_WEAVE` (`src/sim/weave.ts`): a 3 × 3 basket weave of

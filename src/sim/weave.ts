@@ -22,7 +22,6 @@
  *
  * Headless; sim units (cm, kg, s). #14's presets build on {@link BASKET_WEAVE}.
  */
-import { EquilibriumDetector } from './equilibrium';
 import { withTemps } from './jolt-memory';
 import {
   addVec3,
@@ -41,7 +40,7 @@ import {
   type SegmentedStick,
 } from './stick-body';
 import { DEFAULT_STICK, type StickDefinition } from './stick-definition';
-import { STICK_SIM_TUNING, mapStickToSim, type StickSimOptions } from './stick-mapping';
+import { mapStickToSim, type StickSimOptions } from './stick-mapping';
 import type { PhysicsWorld } from './world';
 
 /** One stick of a weave, in plan view (the ground is the x–z plane, y up). */
@@ -661,32 +660,6 @@ function solveDense(a: number[][], b: number[]): number[] {
     x[r] = sum / a[r]![r]!;
   }
   return x;
-}
-
-/** Longest {@link settleWeave} steps before giving up, s of sim time from the start of loading. */
-export const WEAVE_MAX_SETTLE_SECONDS = 3;
-
-/**
- * Loads `weave` (a `STICK_SIM_TUNING.weaveTensionSeconds` ramp) and steps `world` until it is fully
- * tensioned and every one of its segments has come to rest (`EquilibriumDetector` defaults), or
- * `maxSeconds` pass. Returns the sim time it took, or `Infinity` if it did not settle. The
- * sticks keep whatever damping ratio they have; #14's presets settle at
- * `STICK_SIM_TUNING.settlingDampingRatio`.
- */
-export function settleWeave(
-  world: PhysicsWorld,
-  weave: Weave,
-  maxSeconds = WEAVE_MAX_SETTLE_SECONDS,
-): number {
-  const detector = new EquilibriumDetector(weave.sticks.flatMap((s) => s.segments));
-  const start = world.time;
-  weave.tension(STICK_SIM_TUNING.weaveTensionSeconds);
-  const maxFrames = Math.round(maxSeconds / world.frameDt);
-  for (let i = 0; i < maxFrames; i++) {
-    world.step();
-    if (detector.update(world.time).settled && weave.tensioned) return world.time - start;
-  }
-  return Number.POSITIVE_INFINITY;
 }
 
 /**

@@ -36,8 +36,9 @@ import type { PhysicsWorld } from './world';
 export const SETTLE_SECONDS = 1;
 /**
  * Longest Settle runs for a woven scene, s. A weave settles until it is loaded and at rest
- * (`EquilibriumDetector` defaults), which the presets reach 1.3–2 s after loading starts
- * (`bomb-presets.test.ts`); if it has not by then, it switches to play damping anyway.
+ * (`EquilibriumDetector` defaults); if it has not by then, it switches to play damping anyway.
+ * How long a weave takes to come to rest is chaotic (#84): the 3 × 3 basket weaves take 1.5 s
+ * in most runs and more than 8 s in some.
  */
 export const WEAVE_SETTLE_SECONDS = 4;
 

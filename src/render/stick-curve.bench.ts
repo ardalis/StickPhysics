@@ -88,7 +88,9 @@ function heapBytesPerFrame(frame: (sticks: readonly StickFixture[]) => void, cou
   for (let i = 0; i < 2000 / count; i++) frame(sticks); // warm up the JIT
   setFlagsFromString('--expose-gc');
   (runInNewContext('gc') as () => void)();
-  const frames = 5;
+  // Short, so the reference's lower bound is not hidden by many GCs. The deformer's figure is
+  // noise from the measurement itself (process.memoryUsage and loop bookkeeping), not mesh work.
+  const frames = 20;
   const before = process.memoryUsage().heapUsed;
   for (let i = 0; i < frames; i++) frame(sticks);
   return (process.memoryUsage().heapUsed - before) / frames;

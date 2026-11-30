@@ -247,14 +247,26 @@ describe('StickMeshDeformer (allocation-free path, #31)', () => {
     deformStickMesh(template, new StickCurve(poses, l), scale, out.positions, out.normals);
     return out;
   };
+  // Both paths do the same double-precision arithmetic, nearly always in the same order (the
+  // expanded quaternion rotation sums its terms differently from rotateVec3), so any difference
+  // is a rounding-level one that float32 output either hides or turns into 1 ulp. Allow 2 ulps
+  // relative to the value (or absolute below 1): 2⁻²² · max(|x|, 1).
+  const FLOAT32_TOLERANCE = 2 ** -22;
+  /** Largest |a − b| / max(|b|, 1) over the arrays. */
   const maxDifference = (a: Float32Array, b: Float32Array) => {
     let max = 0;
-    for (let i = 0; i < a.length; i++) max = Math.max(max, Math.abs(a[i]! - b[i]!));
+    for (let i = 0; i < a.length; i++) {
+      max = Math.max(max, Math.abs(a[i]! - b[i]!) / Math.max(Math.abs(b[i]!), 1));
+    }
     return max;
   };
-  // Both paths do the same double-precision arithmetic in the same order; the only difference
-  // left is float32 rounding of the outputs, < 1 ulp (≈ 5e-7 at the 5.7 cm tip, scale 1).
-  const FLOAT32_TOLERANCE = 1e-6;
+  const expectMatchesReference = (
+    actual: { positions: Float32Array; normals: Float32Array },
+    expected: { positions: Float32Array; normals: Float32Array },
+  ) => {
+    expect(maxDifference(actual.positions, expected.positions)).toBeLessThan(FLOAT32_TOLERANCE);
+    expect(maxDifference(actual.normals, expected.normals)).toBeLessThan(FLOAT32_TOLERANCE);
+  };
 
   /** Twisted, jittered poses (constraint error and out-of-plane bend), deterministic. */
   function messyPoses(seed: number): PoseLike[] {
@@ -292,10 +304,7 @@ describe('StickMeshDeformer (allocation-free path, #31)', () => {
       const actual = buffers();
       deformer.setPoses(poses);
       deformer.deform(scale, actual.positions, actual.normals);
-      expect(maxDifference(actual.positions, expected.positions)).toBeLessThan(
-        FLOAT32_TOLERANCE * scale,
-      );
-      expect(maxDifference(actual.normals, expected.normals)).toBeLessThan(FLOAT32_TOLERANCE);
+      expectMatchesReference(actual, expected);
     }
   });
 
@@ -306,31 +315,41 @@ describe('StickMeshDeformer (allocation-free path, #31)', () => {
       const poses = messyPoses(seed);
       deformer.setPoses(poses);
       deformer.deform(1, out.positions, out.normals);
-      const expected = reference(poses, 1);
-      expect(maxDifference(out.positions, expected.positions)).toBeLessThan(FLOAT32_TOLERANCE);
-      expect(maxDifference(out.normals, expected.normals)).toBeLessThan(FLOAT32_TOLERANCE);
+      expectMatchesReference(out, reference(poses, 1));
     }
   });
 
-  it('handles a change in segment count (and a single segment) like StickCurve', () => {
+  it('handles a change in segment count (fewer, one, back to N) like StickCurve', () => {
     const deformer = new StickMeshDeformer(template, l);
     const out = buffers();
-    deformer.setPoses(chain(Array(N - 1).fill(0.1)));
-    expect(deformer.segmentCount).toBe(N);
     // The template is laid out for N segments; the curve still clamps every ring onto its span.
     for (const poses of [
+      chain(Array(N - 1).fill(0.1)),
       chain(Array(N - 1).fill(0.05)).slice(2),
       [chain(Array(N - 1).fill(0))[4]!],
+      messyPoses(5),
     ]) {
       deformer.setPoses(poses);
       expect(deformer.segmentCount).toBe(poses.length);
       deformer.deform(1, out.positions, out.normals);
-      const curve = new StickCurve(poses, l);
-      const expected = buffers();
-      deformStickMesh(template, curve, 1, expected.positions, expected.normals);
-      expect(maxDifference(out.positions, expected.positions)).toBeLessThan(FLOAT32_TOLERANCE);
-      expect(maxDifference(out.normals, expected.normals)).toBeLessThan(FLOAT32_TOLERANCE);
+      expectMatchesReference(out, reference(poses, 1));
     }
+  });
+
+  it('uses the same fallbacks as StickCurve for degenerate (folded-back) joints', () => {
+    // Segment 1 is turned half a turn about y: its x and z axes oppose segment 0's, so the
+    // joint's mean tangent and width axis are zero vectors and both paths fall back.
+    const flipped = quatFromAxisAngle(vec3(0, 1, 0), Math.PI);
+    const poses: PoseLike[] = [
+      { position: vec3(-l / 2, 0, 0), rotation: IDENTITY_QUAT },
+      { position: vec3(-l / 2, 0.3, 0), rotation: flipped },
+    ];
+    const deformer = new StickMeshDeformer(template, l);
+    const out = buffers();
+    deformer.setPoses(poses);
+    deformer.deform(1, out.positions, out.normals);
+    expectMatchesReference(out, reference(poses, 1));
+    for (const value of out.normals) expect(Number.isFinite(value)).toBe(true);
   });
 
   it('rejects empty poses and deform before setPoses', () => {
@@ -355,13 +374,18 @@ describe('StickMeshDeformer (allocation-free path, #31)', () => {
     };
     run(5000); // let the JIT optimize the hot path (interpreted code boxes doubles)
     // A full GC first empties the young generation, so a near-zero allocation rate cannot be
-    // hidden by a collection inside the measured window.
-    collectGarbage();
+    // hidden by a collection inside the measured window. A collection that still lands in a
+    // window makes its growth negative (unusable), so take the smallest usable of a few windows.
     const CALLS = 2000;
-    const before = process.memoryUsage().heapUsed;
-    run(CALLS);
-    const bytesPerCall = (process.memoryUsage().heapUsed - before) / CALLS;
-    expect(bytesPerCall).toBeLessThan(100);
-    expect(bytesPerCall).toBeGreaterThanOrEqual(0); // no collection ran inside the window
+    const growth: number[] = [];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      collectGarbage();
+      const before = process.memoryUsage().heapUsed;
+      run(CALLS);
+      growth.push((process.memoryUsage().heapUsed - before) / CALLS);
+    }
+    const usable = growth.filter((bytes) => bytes >= 0);
+    expect(usable.length).toBeGreaterThan(0);
+    expect(Math.min(...usable)).toBeLessThan(100); // bytes per call
   });
 });

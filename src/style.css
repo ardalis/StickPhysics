@@ -74,6 +74,10 @@ body,
   gap: 0.25rem;
 }
 
+.press-points[hidden] {
+  display: none;
+}
+
 .press-points h2 {
   margin: 0;
   font-size: 0.875rem;
@@ -125,4 +129,82 @@ body,
   margin: 0;
   padding: 2rem 1rem;
   text-align: center;
+}
+
+.sim-panel {
+  top: auto;
+  bottom: 1rem;
+  max-width: min(24rem, calc(100% - 2rem));
+}
+
+.sim-panel .button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.sim-panel .slider-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sim-panel button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sim-panel input[type='range'] {
+  flex: 1;
+  width: auto;
+  min-width: 6rem;
+}
+
+.sim-panel output {
+  min-width: 3.25rem;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel label.checkbox {
+  justify-content: flex-start;
+}
+
+.panel label.checkbox input {
+  width: auto;
+  margin: 0;
+}
+
+.debug-overlay {
+  left: auto;
+  right: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Narrow screens: the settings panel spans the top, so sit the overlay mid-right instead. */
+@media (max-width: 40rem) {
+  .debug-overlay {
+    top: 50%;
+    transform: translateY(-50%);
+  }
+}
+
+.debug-overlay[hidden] {
+  display: none;
+}
+
+.debug-overlay dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0.125rem 1rem;
+  margin: 0;
+}
+
+.debug-overlay dt {
+  opacity: 0.8;
+}
+
+.debug-overlay dd {
+  margin: 0;
+  text-align: end;
 }

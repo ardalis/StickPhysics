@@ -12,6 +12,11 @@
  * The force each one exerts is **estimated from the stick's own bending moments**
  * ({@link estimatePressForces}), so no contact listener is needed.
  *
+ * Removing a press point **parks** its body far below the ground rather than deleting it, so the
+ * world keeps the same bodies and #11's saved snapshots stay usable. All JS-side state follows
+ * the world: the ramp clock is the world's frame count, and {@link PressPoints.syncFromWorld}
+ * re-reads which press points are parked after a snapshot is restored.
+ *
  * Headless; sim units (cm, kg, s). Forces are reported in newtons for the UI.
  */
 import { withTemps } from './jolt-memory';
@@ -48,6 +53,12 @@ const START_GAP = 0.005;
 const CONTACT_TOLERANCE = 0.03;
 /** Friction coefficient of a press point (a fingertip or pencil on wood). */
 const PRESS_POINT_FRICTION = 0.4;
+/**
+ * Where a removed press point is parked: this far below its spot, cm (100 m, far under the
+ * ground slab, which kinematic bodies do not collide with). Anything below half of it counts as
+ * parked.
+ */
+const PARK_DROP = 1e4;
 
 export type PressSide = 'above' | 'below';
 
@@ -106,9 +117,10 @@ export class PressPoints {
   private readonly stopDriving: () => void;
   private readonly rotation: Quat;
   private readonly placement: Required<StickPlacement>;
-  private elapsed = 0;
+  private readonly startFrame: number;
   private disposed = false;
-  private cachedForces: { time: number; forces: Map<PressPoint, number> } | undefined;
+  private changes = 0;
+  private cachedForces: { key: string; forces: Map<PressPoint, number> } | undefined;
 
   constructor(
     readonly world: PhysicsWorld,
@@ -122,6 +134,7 @@ export class PressPoints {
       rotation: placement.rotation ?? IDENTITY_QUAT,
     };
     this.rotation = multiplyQuat(this.placement.rotation, CAPSULE_TO_WIDTH);
+    this.startFrame = world.frameCount;
     const names = new Set<string>();
     try {
       specs.forEach((spec, i) => {
@@ -137,14 +150,20 @@ export class PressPoints {
     this.stopDriving = this.drive();
   }
 
-  /** Sim time since the press points were created, s. */
+  /** Sim time since the press points were created, s (follows the world, also on restore). */
   get time(): number {
-    return this.elapsed;
+    return Math.max(0, this.world.frameCount - this.startFrame) * this.world.frameDt;
   }
 
   /** True once every remaining press point has finished ramping in. */
   get rampComplete(): boolean {
-    return this.points.every((p) => p.removed || this.elapsed >= p.rampTime);
+    const time = this.time;
+    return this.points.every((p) => p.removed || time >= p.rampTime);
+  }
+
+  /** Changes whenever a press point is removed or restored, for caches of {@link list}. */
+  get version(): number {
+    return this.changes;
   }
 
   /** Press points not yet removed. */
@@ -155,6 +174,7 @@ export class PressPoints {
   /** Every press point (removed ones too, flagged), in creation order. */
   list(): PressPointState[] {
     const forces = this.forces();
+    const time = this.time;
     return this.points.map((p) => {
       const removed = p.removed;
       const position = removed ? p.end : p.body.position();
@@ -169,19 +189,34 @@ export class PressPoints {
         direction: rotateVec3(this.placement.rotation, p.localDirection),
         forceN: forceFromSim(forces.get(p) ?? 0),
         touching: forces.has(p),
-        rampProgress: rampFraction(this.elapsed, p.rampTime),
+        rampProgress: rampFraction(time, p.rampTime),
         removed,
       };
     });
   }
 
-  /** Removes the named press point, releasing that side of the stick. Returns false if absent. */
+  /**
+   * Removes the named press point, releasing that side of the stick: its body is parked out of
+   * the way (see the module comment). Returns false if absent or already removed.
+   */
   remove(name: string): boolean {
     const point = this.points.find((p) => p.spec.name === name && !p.removed);
     if (!point || this.disposed) return false;
+    const J = this.world.jolt;
+    const id = point.body.jolt.GetID();
+    withTemps(J, (t) => {
+      const parked = vec3(point.end.x, point.end.y - PARK_DROP, point.end.z);
+      this.world.bodyInterface.SetPositionAndRotation(
+        id,
+        t.rvec3(parked),
+        t.quat(this.rotation),
+        J.EActivation_DontActivate,
+      );
+      const zero = t.vec3(vec3(0, 0, 0));
+      this.world.bodyInterface.SetLinearAndAngularVelocity(id, zero, zero);
+    });
     point.removed = true;
-    this.world.removeBody(point.body);
-    this.cachedForces = undefined;
+    this.changed();
     return true;
   }
 
@@ -191,20 +226,37 @@ export class PressPoints {
     return point ? this.remove(point.spec.name) : false;
   }
 
-  /** Stops driving and removes the remaining press point bodies. Safe to call twice. */
+  /**
+   * Re-reads which press points are removed (parked) from the world, e.g. after a saved
+   * snapshot was restored (`SimController.onReset`). The ramp clock needs nothing: it is the
+   * world's frame count.
+   */
+  syncFromWorld(): void {
+    if (this.disposed) return;
+    for (const p of this.points) {
+      p.removed = p.body.position().y < p.end.y - PARK_DROP / 2;
+    }
+    this.changed();
+  }
+
+  /** Stops driving and removes the press point bodies (unless the world is gone). Safe twice. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.stopDriving();
-    for (const p of this.points) {
-      if (!p.removed && !p.body.isRemoved) this.world.removeBody(p.body);
-    }
+    if (this.world.isDisposed) return;
+    for (const p of this.points) if (!p.body.isRemoved) this.world.removeBody(p.body);
   }
 
-  /** Estimated force on each touching press point, sim units, cached per sim time. */
+  private changed(): void {
+    this.changes++;
+    this.cachedForces = undefined;
+  }
+
+  /** Estimated force on each touching press point, sim units, cached per frame. */
   private forces(): Map<PressPoint, number> {
-    const time = this.world.time;
-    if (this.cachedForces?.time === time) return this.cachedForces.forces;
+    const key = `${this.world.frameCount}:${this.changes}`;
+    if (this.cachedForces?.key === key) return this.cachedForces.forces;
     const touching = this.points.filter((p) => !p.removed && this.isTouching(p));
     const fitted = estimatePressForces(
       this.stick.jointAngles(),
@@ -219,7 +271,7 @@ export class PressPoints {
       const along = fitted[i]! * p.localDirection.y;
       forces.set(p, Math.max(0, along));
     });
-    this.cachedForces = { time, forces };
+    this.cachedForces = { key, forces };
     return forces;
   }
 
@@ -230,7 +282,12 @@ export class PressPoints {
     for (const segment of this.stick.segments) {
       const q = segment.rotation();
       const local = rotateVec3(conjugateQuat(q), subVec3(c, segment.position()));
-      if (Math.abs(local.x) > half.x || Math.abs(local.z) > half.z + PRESS_POINT_HALF_LENGTH) {
+      // The radius margin on x catches a contact on the outside of a bent joint, where the
+      // capsule centre lies just past both neighbouring segments' ends.
+      if (
+        Math.abs(local.x) > half.x + PRESS_POINT_RADIUS ||
+        Math.abs(local.z) > half.z + PRESS_POINT_HALF_LENGTH
+      ) {
         continue;
       }
       const gap = Math.abs(local.y) - half.y - PRESS_POINT_RADIUS;
@@ -283,8 +340,16 @@ export class PressPoints {
     const J = this.world.jolt;
     const target = new J.RVec3(0, 0, 0);
     const rotation = new J.Quat(this.rotation.x, this.rotation.y, this.rotation.z, this.rotation.w);
+    // Substep within the current frame, so the target follows the ramp inside a frame too.
+    let frame = -1;
+    let substep = 0;
     const stop = this.world.onBeforeSubstep((h) => {
-      const next = this.elapsed + h;
+      if (this.world.frameCount !== frame) {
+        frame = this.world.frameCount;
+        substep = 0;
+      }
+      substep++;
+      const next = this.time + substep * h; // where the press should be after this substep
       for (const p of this.points) {
         if (p.removed) continue;
         const a = rampFraction(next, p.rampTime);
@@ -292,7 +357,6 @@ export class PressPoints {
         target.Set(pos.x, pos.y, pos.z);
         this.world.bodyInterface.MoveKinematic(p.body.jolt.GetID(), target, rotation, h);
       }
-      this.elapsed = next;
     });
     return () => {
       stop();

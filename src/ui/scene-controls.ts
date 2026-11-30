@@ -5,23 +5,25 @@ import {
   isScenePreset,
   type ScenePreset,
 } from '../sim/scene-presets';
+import { acceptsShortcut } from './sim-controls';
 
 /**
- * The scene panel in `index.html` (#10): which preset scene to show, a "Reset scene" button that
- * rebuilds it (restoring the bent, held stick of the three-point bend), and the list of press
- * points with their forces and a Remove button each. Number keys 1–9 remove press points too.
+ * The scene part of the settings panel in `index.html` (#10): which preset scene to show, and
+ * the list of press points with their forces and a Remove button each. Number keys 1–9 remove
+ * press points too, while the user has keyboard shortcuts on (#11's toggle, WCAG 2.1.4).
  *
- * Kept apart from `controls.ts` so the simulation controls (#11) can grow there; #11's general
- * reset can call the same `onReset` path.
+ * Resetting is #11's "Reset simulation": it restores a Jolt snapshot, and the press points
+ * follow the restored world (`PressPoints.syncFromWorld`).
  *
- * It imports only `sim/scene-presets` (no dependencies) and types, so it stays out of the
- * lazy-loaded Jolt chunk.
+ * It imports only `sim/scene-presets` (no dependencies) and types from `sim`, so it stays out of
+ * the lazy-loaded Jolt chunk.
  */
 export interface SceneControlsCallbacks {
   onPresetChange(preset: ScenePreset): void;
-  onReset(): void;
   /** Remove the press point with this 1-based index. */
   onRemovePressPoint(index: number): void;
+  /** Whether keyboard shortcuts are on. */
+  shortcutsEnabled(): boolean;
 }
 
 export interface SceneControlsHandle {
@@ -37,7 +39,6 @@ export interface SceneControlsHandle {
 
 export function bindSceneControls(callbacks: SceneControlsCallbacks): SceneControlsHandle {
   const presetSelect = requireElement('#scene-preset', HTMLSelectElement);
-  const resetButton = requireElement('#reset-scene', HTMLButtonElement);
   const pressSection = requireElement('#press-points', HTMLElement);
   const pressList = requireElement('#press-point-list', HTMLUListElement);
 
@@ -55,20 +56,11 @@ export function bindSceneControls(callbacks: SceneControlsCallbacks): SceneContr
     preset = presetSelect.value;
     callbacks.onPresetChange(preset);
   });
-  resetButton.addEventListener('click', () => callbacks.onReset());
 
-  window.addEventListener('keydown', (event) => {
-    if (!enabled || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (!/^[1-9]$/.test(event.key)) return;
-    const target = event.target;
-    if (
-      target instanceof HTMLInputElement ||
-      target instanceof HTMLSelectElement ||
-      target instanceof HTMLTextAreaElement ||
-      (target instanceof HTMLElement && target.isContentEditable)
-    ) {
-      return;
-    }
+  document.addEventListener('keydown', (event) => {
+    if (!enabled || !callbacks.shortcutsEnabled() || event.defaultPrevented || event.repeat) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || !/^[1-9]$/.test(event.key)) return;
+    if (!acceptsShortcut(event.target, event.key)) return;
     const index = Number(event.key);
     if (index > rows.length) return;
     event.preventDefault();
@@ -79,12 +71,10 @@ export function bindSceneControls(callbacks: SceneControlsCallbacks): SceneContr
     enable() {
       enabled = true;
       presetSelect.disabled = false;
-      resetButton.disabled = false;
     },
     disable() {
       enabled = false;
       presetSelect.disabled = true;
-      resetButton.disabled = true;
       for (const row of rows) row.button.disabled = true;
     },
     get preset() {
@@ -102,8 +92,12 @@ export function bindSceneControls(callbacks: SceneControlsCallbacks): SceneContr
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = 'Remove';
-        button.setAttribute('aria-label', `Remove ${p.name} (key ${p.index})`);
-        button.addEventListener('click', () => callbacks.onRemovePressPoint(p.index));
+        button.setAttribute('aria-label', `Remove ${p.name}`);
+        if (p.index <= 9) button.setAttribute('aria-keyshortcuts', String(p.index));
+        button.addEventListener('click', () => {
+          if (button.getAttribute('aria-disabled') !== 'true')
+            callbacks.onRemovePressPoint(p.index);
+        });
         item.append(label, force, button);
         return { force, button, item };
       });
@@ -118,7 +112,10 @@ export function bindSceneControls(callbacks: SceneControlsCallbacks): SceneContr
         const text = p.removed ? 'removed' : `${arrow} ${p.forceN.toFixed(1)} N`;
         if (row.force.textContent !== text) row.force.textContent = text;
         row.item.classList.toggle('removed', p.removed);
-        row.button.disabled = p.removed || !enabled;
+        // aria-disabled rather than `disabled`, so a keyboard user's focus stays on the button
+        // they just pressed (as #11 does for Step).
+        row.button.setAttribute('aria-disabled', String(p.removed));
+        row.button.disabled = !enabled;
       });
     },
   };

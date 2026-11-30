@@ -1,7 +1,9 @@
 // Press points (#10) and the three-point-bend release (story #2). Standard stick, recommended
 // settings (ADR 001: N = 9, bend inertia × 10, 3840 Hz, 20 velocity steps).
 import { afterEach, describe, expect, it } from 'vitest';
-import { DemoScene } from './demo-scene';
+import { DemoScene, THREE_POINT_BEND } from './demo-scene';
+import { SimController } from './sim-controller';
+import { STICK_SIM_TUNING } from './stick-mapping';
 import { vec3 } from './math';
 import {
   DEFAULT_PRESS_RAMP_TIME,
@@ -12,9 +14,9 @@ import {
 import { createStick, type SegmentedStick } from './stick-body';
 import { DEFAULT_STICK } from './stick-definition';
 import { relativeError, stepFor } from './testing/helpers';
-import { centrelineHeightAt, length3 } from './testing/stick-fixtures';
+import { applyForce, centrelineHeightAt, length3 } from './testing/stick-fixtures';
 import { DEFAULT_PHYSICS_SETTINGS, PhysicsWorld } from './world';
-import { GRAVITY_SIM, lengthFromSim } from './units';
+import { GRAVITY_SIM, forceFromSim, forceToSim, lengthFromSim } from './units';
 
 // Held bend vs. beam theory. The spike and #9 measured −2% for a load-controlled bend; 10% is
 // the low end of the physics-testing skill's 10–15% and would still catch a k off by 2×.
@@ -134,8 +136,13 @@ describe('PressPoints', () => {
       { name: 'b', x: 2, side: 'above', depth: 0 },
     ]);
     expect(world.bodyCount).toBe(bodies + 2);
+    const topology = world.topologyVersion;
+    const version = press.version;
 
     expect(press.remove('a')).toBe(true);
+    // Parked, not deleted: the world keeps its bodies, so saved snapshots stay usable (#11).
+    expect(world.topologyVersion).toBe(topology);
+    expect(press.version).toBeGreaterThan(version);
     expect(press.remove('a')).toBe(false);
     expect(press.remove('nope')).toBe(false);
     expect(press.activeCount).toBe(1);
@@ -143,12 +150,53 @@ describe('PressPoints', () => {
       ['a', 1, true],
       ['b', 2, false],
     ]);
-    expect(world.bodyCount).toBe(bodies + 1);
+    expect(world.bodyCount).toBe(bodies + 2);
+    // syncFromWorld reads the parked state back from the bodies.
+    press.syncFromWorld();
+    expect(press.list().map((p) => p.removed)).toEqual([true, false]);
 
     press.dispose();
     press.dispose();
     expect(world.bodyCount).toBe(bodies);
     expect(press.removeIndex(2)).toBe(false);
+  });
+});
+
+describe('force estimate against a known load', () => {
+  it('recovers a known 10 N centre load from a real (Jolt) bend', SLOW_TEST, () => {
+    // Independent of the press-point kinematics: the load is a known force on the middle
+    // segment (as in #9's beam test), and the supports are press points with no depth. The
+    // estimator assumes the listed points carry every load, so fit at all three positions.
+    const world = new PhysicsWorld();
+    worlds.push(world);
+    const position = vec3(0, 5, 0);
+    const stick = createStick(world, DEFAULT_STICK, {
+      position,
+      sim: { dampingRatio: STICK_SIM_TUNING.settlingDampingRatio },
+    });
+    const press = new PressPoints(world, stick, { position }, [
+      { name: 'left', x: -5, side: 'below', depth: 0 },
+      { name: 'right', x: 5, side: 'below', depth: 0 },
+    ]);
+    const loadN = 10;
+    const middle = stick.segments[(stick.segments.length - 1) / 2]!;
+    applyForce(world, middle, (t) => vec3(0, -forceToSim(loadN) * Math.min(1, t / 0.25), 0));
+    stepFor(world, 1.5);
+
+    const p = stick.params;
+    const [left, centre, right] = estimatePressForces(
+      stick.jointAngles(),
+      p.jointStiffness,
+      p.length,
+      p.segmentLength,
+      [-5, 0, 5],
+    ).map(forceFromSim);
+    // The stick's own weight (0.015 N, 0.15%) is within the tolerance and ignored.
+    expect(relativeError(-centre!, loadN)).toBeLessThan(BEAM_THEORY_TOLERANCE);
+    expect(relativeError(left!, loadN / 2)).toBeLessThan(BEAM_THEORY_TOLERANCE);
+    expect(relativeError(right!, loadN / 2)).toBeLessThan(BEAM_THEORY_TOLERANCE);
+    // Both supports are touching (the contact check agrees with the bend).
+    expect(press.list().every((s) => s.touching)).toBe(true);
   });
 });
 
@@ -275,6 +323,48 @@ describe('three-point-bend preset: release', () => {
     const a = release('Centre press', 1);
     const b = release('Centre press', 1);
     expect(b.stick.centerOfMass()).toEqual(a.stick.centerOfMass());
+  });
+
+  it('a saved bend can be restored and released again identically (#11 reset)', SLOW_TEST, () => {
+    const { scene, stick, press } = heldBend();
+    const controller = new SimController(scene.world, { countContacts: false });
+    controller.onReset(() => press.syncFromWorld());
+    controller.saveState();
+    const stored = stick.elasticEnergy();
+
+    const releaseAndLand = () => {
+      expect(press.remove('Centre press')).toBe(true);
+      stepFor(scene.world, 0.5);
+      return stick.centerOfMass();
+    };
+    const first = releaseAndLand();
+    expect(first.y).toBeGreaterThan(THREE_POINT_BEND.height + 20); // in flight
+
+    expect(controller.reset()).toBe('saved');
+    // The press point is back and holding the same bend.
+    expect(press.list().every((p) => !p.removed && p.touching)).toBe(true);
+    expect(stick.elasticEnergy()).toBe(stored);
+    expect(releaseAndLand()).toEqual(first);
+    controller.dispose();
+  });
+
+  it('resetting to the start ramps the bend in again', SLOW_TEST, () => {
+    const scene = new DemoScene({ preset: 'three-point-bend' });
+    scenes.push(scene);
+    const press = scene.pressPoints!;
+    const controller = new SimController(scene.world, { countContacts: false });
+    controller.onReset(() => press.syncFromWorld());
+    stepFor(scene.world, 1);
+    press.remove('Left support');
+    stepFor(scene.world, 0.2);
+
+    expect(controller.reset()).toBe('initial');
+    expect(press.time).toBe(0);
+    expect(press.rampComplete).toBe(false);
+    expect(press.list().every((p) => !p.removed)).toBe(true);
+    stepFor(scene.world, HOLD_TIME + SETTLE_AFTER_RAMP);
+    expect(press.list().every((p) => p.touching && p.forceN > 5)).toBe(true);
+    controller.dispose();
   });
 
   it('reports no force once the stick has left the press points', SLOW_TEST, () => {

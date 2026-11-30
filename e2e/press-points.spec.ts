@@ -93,8 +93,10 @@ test('removing a press point launches the stick, which then comes back to rest',
   ]);
   expect(held.centreY).toBeGreaterThan(5); // held up in the air, not on the ground
 
-  await page.getByRole('button', { name: 'Remove Centre press (key 3)' }).click();
-  await expect(page.getByRole('button', { name: 'Remove Centre press (key 3)' })).toBeDisabled();
+  const remove = page.getByRole('button', { name: 'Remove Centre press' });
+  await remove.click();
+  // aria-disabled (not disabled), so keyboard focus stays on the button.
+  await expect(remove).toHaveAttribute('aria-disabled', 'true');
 
   // It goes up...
   let peakY = held.centreY;
@@ -119,7 +121,7 @@ test('removing a press point launches the stick, which then comes back to rest',
   expect((await sim(page)).pressPoints.every((p) => p.removed || !p.touching)).toBe(true);
 });
 
-test('Reset scene restores the bent stick after a release; number keys remove press points', async ({
+test('Reset simulation bends the stick again after a release; number keys remove press points', async ({
   page,
 }) => {
   test.setTimeout(2 * SETTLE_TIMEOUT_MS + 30_000);
@@ -139,13 +141,42 @@ test('Reset scene restores the bent stick after a release; number keys remove pr
     .poll(async () => (await sim(page)).centreY, { timeout: SETTLE_TIMEOUT_MS })
     .toBeLessThan(5);
 
-  const beforeReset = (await sim(page)).time;
-  await page.getByRole('button', { name: 'Reset scene' }).click();
+  // Nothing saved: #11's Reset returns to the start, and the press points ramp in again.
+  await page.getByRole('button', { name: 'Reset simulation' }).click();
   await expect(page.getByRole('listitem').filter({ hasText: 'Left support' })).not.toContainText(
     'removed',
   );
   await expectHeld(page);
+  expect((await sim(page)).centreY).toBeGreaterThan(9); // back up on its supports, bent
+});
+
+test('Save state then Reset simulation replays the release from the held bend', async ({
+  page,
+}) => {
+  test.setTimeout(2 * SETTLE_TIMEOUT_MS + 30_000);
+  await loadThreePointBend(page);
+  await page.getByRole('button', { name: 'Save state' }).click();
+  const saved = await page.evaluate(() => window.__stickPhysics!.sim!.savedTime);
+  expect(saved).toBeDefined();
+  const held = await sim(page);
+
+  await page.getByRole('button', { name: 'Remove Centre press' }).click();
+  await expect
+    .poll(async () => (await sim(page)).centreY - held.centreY, { intervals: [50] })
+    .toBeGreaterThan(RISE_CM);
+
+  await page.getByRole('button', { name: 'Reset simulation' }).click();
+  // Straight back to the held bend: the saved press points are all back and loaded.
+  await expect
+    .poll(async () => (await sim(page)).pressPoints.every((p) => !p.removed && p.touching))
+    .toBe(true);
   const reset = await sim(page);
-  expect(reset.centreY).toBeGreaterThan(9); // back up on its supports, bent
-  expect(reset.time).toBeLessThan(beforeReset); // a fresh world, not the old one
+  expect(Math.abs(reset.centreY - held.centreY)).toBeLessThan(0.05);
+  expect(await page.evaluate(() => window.__stickPhysics!.sim!.savedTime)).toBe(saved);
+});
+
+test('the drop scene has no press points panel', async ({ page }) => {
+  await expect(page.getByRole('combobox', { name: 'Scene' })).toHaveValue('drop');
+  await expect(page.getByRole('heading', { name: 'Press points' })).toBeHidden();
+  expect(await page.evaluate(() => window.__stickPhysics!.sim!.pressPoints)).toEqual([]);
 });

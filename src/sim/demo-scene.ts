@@ -163,7 +163,8 @@ export class DemoScene {
   }
 
   dispose(): void {
-    // The world frees the press point bodies with everything else.
+    // Press points first: they free their own Jolt temporaries (the world frees the bodies).
+    this.pressPoints?.dispose();
     this.world.dispose();
   }
 

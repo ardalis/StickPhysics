@@ -392,7 +392,14 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       scene.add(group, arrow);
       pressViews.push({ read, radius: shape.radius, group, arrow, hit, onPick });
       viewObjects.push(group, arrow);
-      viewDisposables.push(geometry, hitGeometry, arrow);
+      // Only the arrow's materials: ArrowHelper.dispose() would also free the line and cone
+      // geometry that three.js shares between all arrows.
+      viewDisposables.push(
+        geometry,
+        hitGeometry,
+        arrow.line.material as THREE.Material,
+        arrow.cone.material as THREE.Material,
+      );
       syncViews();
     },
     clearViews() {

@@ -73,9 +73,19 @@ The chosen layout, measured further (all in the committed tests):
   ≤ 0.16 (standard 0.37);
 - holds at 1.05× the stability readout's predicted friction threshold (0.063) once the friction
   change's first-frame transient (1.25e-9 J) has passed (5.6e-11 J after 0.1 s, energy unchanged);
-- explodes at 0.3× it: every stick releases, peak KE 39% of stored, back at rest after 1.6 s. The
-  middle row and column straighten nearly in place (they move 2.9 and 4.1 mm); the others go
-  22–27 cm.
+- explodes at 0.3× it. Over all 20 perturbed layouts (`testing/woven-bomb-cascade.ts`), every
+  stick keeps ≤ 0.01% of its energy, there is one explosion, peak KE is 0.366–0.403 of stored,
+  and the sticks are at rest after 1.04–1.68 s. The four outer sticks fly 20.2–28.6 cm. The
+  middle row and column straighten nearly in place: the column moves 4.04–4.07 mm, the row
+  1.4–10.4 mm.
+
+**CI follow-up (PR #107).** The first version of the explosion test ran one layout through
+`DemoScene` and required every stick to move ≥ 2 mm. The middle row moved 2.9 mm on Windows but
+1.68 mm on Linux CI, which is inside the 1.4–10.4 mm spread above: how far that row slides while
+it straightens is chaotic, and nothing in the release bounds it. The test now runs #14's five
+perturbed layouts and asserts what held on all 20: every stick straightened (≤ 5% of its
+energy), the four outer sticks thrown ≥ 5 cm, peak KE within the budget and ≥ 0.1 of stored, one
+explosion, at rest on the ground. It does not bound the middle row's displacement.
 
 ## Decision
 

@@ -329,8 +329,8 @@ woven sticks change: every other jumbo scene keeps N = 9.
 The 2-segment N = 7 layout stores more, but three of its twenty layouts fail. One arms only after
 9.1 s, and in two the overhanging column tips strike at about 0.4 cm/s during the hold. The chosen
 layout also arms on wood floor and carpet, at 1.62 and 24.79 m/s², and on 2 m and 20 m grounds.
-It releases at 0.3× the predicted holding threshold, and its peak KE is 39% of what it stores (the
-standard bomb's is 23–27%). Its tradeoffs:
+It releases at 0.3× the predicted holding threshold, and its peak KE is 37–40% of what it stores
+over the 20 layouts (the standard bomb's is 23–27%). Its tradeoffs:
 
 - It is a gentler bomb than the standard one: 29 mJ against 118 mJ. Its crossings sit 64.3 mm from
   the centre, 10.7 mm from the end. The box segments have no rounded ends, so in the model the

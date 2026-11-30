@@ -15,7 +15,7 @@ import {
   type WeaveDesign,
 } from '../weave';
 import { WeaveLoader } from '../weave-loader';
-import { PhysicsWorld } from '../world';
+import { PhysicsWorld, type SimBody } from '../world';
 
 /**
  * Longest any perturbed woven bomb may take to arm, s of sim time. Measured with ADR 001's
@@ -91,6 +91,8 @@ export interface LoadedWovenBomb {
   readonly loader: WeaveLoader;
   /** Sim time it armed at, s; infinite if it had not after {@link WOVEN_BOMB_MAX_ARM_TIME}. */
   readonly armedAfter: number;
+  /** The ground slab (its friction is solved against the sticks' μ for the surface). */
+  readonly ground: SimBody;
 }
 
 /** Where a woven bomb is loaded: the app's defaults unless given. */
@@ -135,7 +137,7 @@ export function loadWovenBomb(design: WeaveDesign, options: WovenBombGround = {}
     const maxFrames = Math.round(WOVEN_BOMB_MAX_ARM_TIME / world.frameDt);
     for (let i = 0; i < maxFrames && loader.phase === 'loading'; i++) world.step();
     const armedAfter = loader.armed ? world.time : Number.POSITIVE_INFINITY;
-    return { world, weave, loader, armedAfter };
+    return { world, weave, loader, armedAfter, ground };
   } catch (error) {
     world.dispose();
     throw error;

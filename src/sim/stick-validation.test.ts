@@ -3,7 +3,7 @@
 // (standard and jumbo N = 9 × 10, mini N = 7 × 19.45) with the world's 3840 Hz substeps and 20
 // velocity steps.
 import { afterEach, describe, expect, it } from 'vitest';
-import { GROUND_HALF_EXTENTS, SURFACES, groundFrictionFor } from './ground';
+import { addGround, SURFACES, groundFrictionFor } from './ground';
 import { quatFromAxisAngle, vec3 } from './math';
 import { createStick, type SegmentedStick } from './stick-body';
 import {
@@ -262,11 +262,7 @@ describe.each(PRESETS)('segmented stick: rest stability ($id stick)', ({ def }) 
   it('a dropped stick settles on the ground without jitter or creep for 5 s', SLOW_TEST, () => {
     const dropHeight = 10; // cm
     const world = createWorld();
-    const ground = world.addBox({
-      halfExtents: GROUND_HALF_EXTENTS,
-      position: vec3(0, -GROUND_HALF_EXTENTS.y, 0),
-      motion: 'static',
-    });
+    const ground = addGround(world);
     ground.friction = groundFrictionFor(SURFACES.table.stickPairFriction, def.staticFriction);
     // The play damping ratio (the definition's ζ = 0.05), as in the app; tilted so it does not
     // land flat.

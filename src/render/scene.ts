@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Quat, Vec3 } from '../sim/math';
 import type { StickSimParameters } from '../sim/stick-mapping';
+import { GROUND_HALF_SIZE } from '../sim/ground';
 import { lengthFromSim, lengthToSim } from '../sim/units';
 import { stressRatioPerRadian } from '../sim/tension';
 import { RenderGate } from './render-gate';
@@ -11,7 +12,12 @@ import {
   probeRenderer,
   type QualityTier,
 } from './render-quality';
-import { StickMeshDeformer, buildStickMeshTemplate, type PoseLike } from './stick-curve';
+import {
+  SEGMENT_POSE_STRIDE,
+  StickMeshDeformer,
+  buildStickMeshTemplate,
+  type PoseLike,
+} from './stick-curve';
 import { TensionColorizer, type Rgb } from './tension-colors';
 
 /**
@@ -20,8 +26,8 @@ import { TensionColorizer, type Rgb } from './tension-colors';
  *
  * Rendering reads simulation state; it never owns it. The scene is in **metres**, while the
  * simulation is in centimetres (ADR 001 §3), so every sim length goes through {@link simToRender}
- * here. Only `sim/units` and `sim/math` types are imported, which keeps the lazy-loaded Jolt
- * chunk out of the initial bundle.
+ * here. Only `sim/units`, `sim/ground`'s size and `sim/math` types are imported, none of which
+ * load Jolt, which keeps the lazy-loaded Jolt chunk out of the initial bundle.
  */
 
 /** Anything with a sim-space pose (a `SimBody` fits). */
@@ -32,6 +38,15 @@ export interface PoseSource {
 
 /** Anything that reports its segments' sim-space poses (a `SegmentedStick` fits). */
 export interface StickPoseSource {
+  /** Number of segments; fixed for the life of the view. */
+  readonly segmentCount: number;
+  /**
+   * Writes every segment's pose into `out` ({@link SEGMENT_POSE_STRIDE} numbers each: position,
+   * then rotation x, y, z, w) and returns the segment count. Called every frame, so it must not
+   * allocate (#36).
+   */
+  readSegmentPoses(out: Float64Array): number;
+  /** The same poses as objects, for occasional reads (the poke tool's pointer events). */
   segmentPoses(): readonly PoseLike[];
 }
 
@@ -189,8 +204,10 @@ export interface SceneQuality {
 /** Sim length (cm) → render length (m). */
 export const simToRender = (simLength: number): number => lengthFromSim(simLength);
 
-/** Visible ground size, m. Matches the sim's 200 × 200 cm slab. */
-const GROUND_SIZE = 2;
+/** Visible ground size, m: the sim's whole ground slab (#83), so sticks never stand on nothing. */
+const GROUND_SIZE = 2 * lengthFromSim(GROUND_HALF_SIZE);
+/** The 5 cm grid covers the 2 × 2 m work area around the origin, not the whole ground. */
+const GRID_SIZE = 2;
 /** Initial camera position and target, m: looking down at a stick-sized work area. */
 const CAMERA_START = new THREE.Vector3(0.22, 0.16, 0.28);
 const CAMERA_TARGET = new THREE.Vector3(0, 0.01, 0);
@@ -300,12 +317,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   ground.receiveShadow = true;
   scene.add(ground);
   // 5 cm grid squares; lifted 0.5 mm so it does not z-fight the ground.
-  const grid = new THREE.GridHelper(
-    GROUND_SIZE,
-    Math.round(GROUND_SIZE / 0.05),
-    0x8a7f70,
-    0xa89e90,
-  );
+  const grid = new THREE.GridHelper(GRID_SIZE, Math.round(GRID_SIZE / 0.05), 0x8a7f70, 0xa89e90);
   grid.position.y = 0.0005;
   (grid.material as THREE.Material).transparent = true;
   (grid.material as THREE.Material).opacity = 0.5;
@@ -314,6 +326,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   const views: { source: PoseSource; mesh: THREE.Mesh }[] = [];
   const stickViews: {
     source: StickPoseSource;
+    /** The source's poses, read into the same buffer every frame (#36). */
+    poses: Float64Array;
     deformer: StickMeshDeformer;
     colorizer: TensionColorizer;
     geometry: THREE.BufferGeometry;
@@ -358,18 +372,24 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       mesh.position.set(simToRender(p.x), simToRender(p.y), simToRender(p.z));
       mesh.quaternion.set(q.x, q.y, q.z, q.w);
     }
-    // Deformed in place, straight into the attribute arrays, with no per-frame objects (#31).
-    for (const { source, deformer, colorizer, geometry, material, glowing } of stickViews) {
+    // Poses read into a reused buffer (#36) and the mesh deformed in place, straight into the
+    // attribute arrays (#31): no per-frame objects.
+    for (const view of stickViews) {
+      const { source, poses, deformer, colorizer, geometry, material, glowing } = view;
       const position = geometry.getAttribute('position') as THREE.BufferAttribute;
       const normal = geometry.getAttribute('normal') as THREE.BufferAttribute;
       const colors = geometry.getAttribute('color') as THREE.BufferAttribute;
-      const poses = source.segmentPoses();
-      deformer.setPoses(poses);
+      const count = source.readSegmentPoses(poses);
+      deformer.setPoseBuffer(poses, count);
       deformer.deform(simToRender(1), position.array as Float32Array, normal.array as Float32Array);
-      if (colorizer.colorize(poses, colors.array as Float32Array)) colors.needsUpdate = true;
+      if (colorizer.colorizeBuffer(poses, count, colors.array as Float32Array)) {
+        colors.needsUpdate = true;
+      }
       position.needsUpdate = true;
       normal.needsUpdate = true;
-      geometry.computeBoundingSphere();
+      // A conservative sphere from the ring centreline points, updated in place, instead of
+      // computeBoundingSphere() over every vertex (#36). Culling and picking read it.
+      deformer.boundingSphere(simToRender(1), geometry.boundingSphere!);
       material.emissiveIntensity = glowing ? SLIP_GLOW_INTENSITY : 0;
     }
     for (const { read, radius, group, arrow } of pressViews) {
@@ -658,6 +678,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       geometry.setAttribute('normal', normal);
       geometry.setAttribute('color', colors);
       geometry.setIndex(new THREE.BufferAttribute(template.indices, 1));
+      // Filled every frame by the deformer (`syncViews`); set here so three.js never computes it.
+      geometry.boundingSphere = new THREE.Sphere();
       // The vertex colours carry the stick colour (tension-mapped); the material stays white.
       const material = new THREE.MeshStandardMaterial({
         color: 0xffffff,
@@ -685,6 +707,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       );
       stickViews.push({
         source,
+        poses: new Float64Array(source.segmentCount * SEGMENT_POSE_STRIDE),
         deformer,
         colorizer,
         geometry,

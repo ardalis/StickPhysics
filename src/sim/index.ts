@@ -44,7 +44,10 @@ export {
 export {
   SURFACES,
   DEFAULT_SURFACE,
-  GROUND_HALF_EXTENTS,
+  GROUND_HALF_SIZE,
+  OUT_OF_WORLD_HEIGHT,
+  addGround,
+  isInWorld,
   combinedFriction,
   groundFrictionFor,
   isSurfaceId,

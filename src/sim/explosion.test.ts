@@ -20,7 +20,7 @@ import { DemoScene } from './demo-scene';
 import { EquilibriumDetector } from './equilibrium';
 import { ExplosionDetector } from './explosion';
 import type { StickFriction } from './friction-control';
-import { GROUND_HALF_EXTENTS, SURFACES, combinedFriction } from './ground';
+import { GROUND_HALF_SIZE, SURFACES, combinedFriction } from './ground';
 import { vec3, type Vec3 } from './math';
 import { pokeStick } from './poke';
 import type { SegmentedStick } from './stick-body';
@@ -54,9 +54,17 @@ const MAX_REST_HEIGHT = 1.2;
  * Friction for the full release, as a share of the predicted holding threshold. Measured: at
  * 0.5× the weave shifts and catches again (each stick keeps about half its energy); at 0.4× and
  * below it lets go completely. Far lower (0.1×, μ ≈ 0.015) a stick slips out with almost all of
- * its energy and can fly off the 2 m ground slab.
+ * its energy and flies past where the old 2 m ground slab ended (see {@link LOW_FRICTION_SHARE}).
  */
 const FULL_RELEASE_SHARE = 0.3;
+/**
+ * #83's reproduction: 0.1× the threshold, μ ≈ 0.015. Sticks fly up to 2.2 m out (measured), past
+ * the 1 m edge of the old 2 m slab, where they fell forever and the scene never settled.
+ */
+const LOW_FRICTION_SHARE = 0.1;
+/** Half the old ground slab's side, cm (#83). */
+const OLD_GROUND_HALF_SIZE = 100;
+
 /** A release's peak kinetic energy is at least this share of the stored energy. */
 const MIN_PEAK_SHARE = 0.1;
 
@@ -74,7 +82,10 @@ interface CascadeResult {
   readonly minDisplacement: number;
   readonly maxRestHeight: number;
   readonly minRestHeight: number;
+  /** Farthest a segment came to rest from the centre along x or z, cm. */
   readonly maxReach: number;
+  /** Farthest a segment got from the centre along x or z at any time in the cascade, cm. */
+  readonly maxFlight: number;
   readonly finalKe: number;
 }
 
@@ -96,6 +107,10 @@ const potential = () =>
     0,
   );
 const maxStickKe = () => Math.max(...sticks().map((s) => s.kineticEnergy()));
+
+/** Farthest any segment is from the centre along x or z, cm. */
+const reach = () =>
+  Math.max(...segments().map((b) => Math.max(Math.abs(b.position().x), Math.abs(b.position().z))));
 
 function restoreArmed(): void {
   scene.world.restoreState(armed);
@@ -133,6 +148,7 @@ function runCascade(trigger: () => number): CascadeResult {
   const rest = new EquilibriumDetector(segments());
   let peakKe = 0;
   let gravityWork = 0;
+  let maxFlight = 0;
   let settleTime = Number.POSITIVE_INFINITY;
   const t0 = world.time;
   for (let i = 0; i < Math.round(MAX_SETTLE_AFTER / world.frameDt); i++) {
@@ -140,6 +156,7 @@ function runCascade(trigger: () => number): CascadeResult {
     const ke = kinetic();
     peakKe = Math.max(peakKe, ke);
     gravityWork = Math.max(gravityWork, potential0 - potential());
+    maxFlight = Math.max(maxFlight, reach());
     detector.update(ke, elastic());
     if (rest.update(world.time).settled) {
       settleTime = world.time - t0;
@@ -166,9 +183,8 @@ function runCascade(trigger: () => number): CascadeResult {
     ),
     maxRestHeight: Math.max(...segments().map((b) => b.position().y)),
     minRestHeight: Math.min(...segments().map((b) => b.position().y)),
-    maxReach: Math.max(
-      ...segments().map((b) => Math.max(Math.abs(b.position().x), Math.abs(b.position().z))),
-    ),
+    maxReach: reach(),
+    maxFlight,
     finalKe: kinetic(),
   };
 }
@@ -186,9 +202,9 @@ function expectFullCascade(r: CascadeResult): void {
   // The sticks hit the ground and each other and come to rest, lying low.
   expect(r.settleTime).toBeLessThan(MAX_SETTLE_AFTER);
   expect(r.maxRestHeight).toBeLessThan(MAX_REST_HEIGHT);
-  // On the ground slab: not sunk through it, and still on it (#83: off the edge they fall).
+  // On the ground: not sunk through it, and still on it (#83: off the edge they fall).
   expect(r.minRestHeight).toBeGreaterThan(0);
-  expect(r.maxReach).toBeLessThan(GROUND_HALF_EXTENTS.x);
+  expect(r.maxReach).toBeLessThan(GROUND_HALF_SIZE);
 }
 
 beforeAll(() => {
@@ -260,6 +276,23 @@ describe('friction trigger', () => {
         return 0;
       });
       expectFullCascade(r);
+    },
+  );
+
+  it(
+    `explodes at ${LOW_FRICTION_SHARE}× it (#83), throwing sticks far out, and still settles on the ground`,
+    { timeout: 120_000 },
+    () => {
+      const r = runCascade(() => {
+        friction.setGlobal(LOW_FRICTION_SHARE * predicted);
+        return 0;
+      });
+      expect(LOW_FRICTION_SHARE * predicted).toBeGreaterThan(0.01);
+      expect(LOW_FRICTION_SHARE * predicted).toBeLessThan(0.02);
+      // Past where the old slab ended: this run used to never settle.
+      expect(r.maxFlight).toBeGreaterThan(OLD_GROUND_HALF_SIZE);
+      expectFullCascade(r);
+      expect(r.finalKe).toBeLessThan(HOLDING_KE);
     },
   );
 

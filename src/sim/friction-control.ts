@@ -7,7 +7,7 @@
  * new value applies from the next step on. Two sticks with the same μ meet at that μ. The trigger
  * is the friction **between sticks**: `DemoScene` re-solves the ground's coefficient for the
  * global value ({@link StickFriction.onChange}), so a stick–ground pair keeps the surface's value.
- * (Lowering the ground pair too let a released stick slide off the 2 m ground slab.) A stick
+ * (Lowering the ground pair too let a released stick slide ~3.6 m, off the old 2 m slab, #83.) A stick
  * with an override meets the ground at √(μ_ground·μ_override).
  *
  * Friction is a user setting, like gravity. Jolt snapshots do not hold it, so a Reset keeps the

@@ -11,8 +11,8 @@
  * counting. After firing it waits for the scene to be quiet again.
  *
  * Headless, plain numbers in sim energy units (see `units.ts`): feed it
- * `totalKineticEnergy(world.allBodies())` and the sticks' summed `elasticEnergy()` once per
- * display frame (or per fixed frame).
+ * `totalKineticEnergy(world.allBodies().filter(isInWorld))` (bodies still in the world, #83) and
+ * the sticks' summed `elasticEnergy()` once per display frame (or per fixed frame).
  */
 import { energyToSim } from './units';
 

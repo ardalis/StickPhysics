@@ -23,6 +23,9 @@ import {
   type Quat,
   type Vec3,
 } from '../sim/math';
+import { SEGMENT_POSE_STRIDE } from '../sim/pose-buffer';
+
+export { SEGMENT_POSE_STRIDE };
 
 /** A segment pose in sim units (a `SegmentedStick.segmentPoses()` entry fits). */
 export interface PoseLike {
@@ -348,6 +351,12 @@ export function deformStickMesh(
   }
 }
 
+/** Where {@link StickMeshDeformer.boundingSphere} writes (a `THREE.Sphere` fits). */
+export interface BoundingSphereLike {
+  readonly center: { x: number; y: number; z: number };
+  radius: number;
+}
+
 /** Floats per curve knot: point, unit tangent, unit width axis (3 each). */
 const KNOT_STRIDE = 9;
 /** Floats per ring frame: position, tangent, normal, binormal (3 each). */
@@ -359,22 +368,35 @@ const WEIGHT_STRIDE = 9;
  * The per-frame path for {@link StickCurve} + {@link deformStickMesh}, without allocations (#31).
  *
  * The same curve and mesh, computed with scalar arithmetic into typed arrays that live as long
- * as the deformer: knots in {@link setPoses}, ring frames and vertices in {@link deform}. Each
- * ring's Hermite piece and basis weights depend only on the template and the segment count, so
- * they are computed once (and again only if the pose count changes). Use one per stick view.
+ * as the deformer: knots in {@link setPoseBuffer} (or {@link setPoses}), ring frames and vertices
+ * in {@link deform}. Each ring's Hermite piece and basis weights depend only on the template and
+ * the segment count, so they are computed once (and again only if the pose count changes). Use
+ * one per stick view.
  */
 export class StickMeshDeformer {
   private segments = 0;
   private knots = new Float64Array(0);
   private ringPiece = new Uint32Array(0);
   private ringWeights = new Float64Array(0);
+  /** {@link setPoses}'s poses, packed for {@link setPoseBuffer}. */
+  private packed = new Float64Array(0);
   private readonly frames: Float64Array;
+  /** Whether {@link frames} hold the current knots (see {@link ensureFrames}). */
+  private framesValid = false;
+  /** Largest distance of a vertex from its ring's centreline point, cm. */
+  private readonly crossSectionRadius: number;
 
   constructor(
     private readonly template: StickMeshTemplate,
     private readonly segmentLength: number,
   ) {
     this.frames = new Float64Array(template.ringS.length * FRAME_STRIDE);
+    let r2 = 0;
+    const o = template.offsets;
+    for (let v = 0; v < template.vertexCount; v++) {
+      r2 = Math.max(r2, o[v * 2]! ** 2 + o[v * 2 + 1]! ** 2);
+    }
+    this.crossSectionRadius = Math.sqrt(r2);
   }
 
   /** Segment count of the last poses (0 before the first {@link setPoses}). */
@@ -382,11 +404,36 @@ export class StickMeshDeformer {
     return this.segments;
   }
 
-  /** Loads the curve knots from segment poses, as `new StickCurve(poses, segmentLength)` does. */
+  /**
+   * Loads the curve knots from segment poses, as `new StickCurve(poses, segmentLength)` does.
+   * Packs them for {@link setPoseBuffer}, allocating only when the pose count changes.
+   */
   setPoses(poses: readonly PoseLike[]): void {
     const n = poses.length;
     if (n < 1) throw new RangeError('StickMeshDeformer: need at least one segment pose.');
+    if (this.packed.length !== n * SEGMENT_POSE_STRIDE) {
+      this.packed = new Float64Array(n * SEGMENT_POSE_STRIDE);
+    }
+    packPoses(poses, this.packed);
+    this.setPoseBuffer(this.packed, n);
+  }
+
+  /**
+   * {@link setPoses} for `count` poses packed as `SegmentedStick.readSegmentPoses` writes them
+   * ({@link SEGMENT_POSE_STRIDE} numbers each), so the render loop needs no pose objects (#36).
+   */
+  setPoseBuffer(poses: ArrayLike<number>, count: number): void {
+    const n = count;
+    if (!Number.isInteger(n) || n < 1) {
+      throw new RangeError('StickMeshDeformer: need at least one segment pose.');
+    }
+    if (poses.length < n * SEGMENT_POSE_STRIDE) {
+      throw new RangeError(
+        `StickMeshDeformer: ${n} poses need ${n * SEGMENT_POSE_STRIDE} numbers, got ${poses.length}.`,
+      );
+    }
     if (n !== this.segments) this.resize(n);
+    this.framesValid = false;
     const knots = this.knots;
     const half = this.segmentLength / 2;
     // The previous segment's +x end, x axis and z axis.
@@ -399,19 +446,27 @@ export class StickMeshDeformer {
     let pzx = 0;
     let pzy = 0;
     let pzz = 0;
+    const stride = SEGMENT_POSE_STRIDE; // read once: the hot loop touches no imports
     for (let i = 0; i < n; i++) {
-      const { position: p, rotation: q } = poses[i]!;
+      const b = i * stride;
+      const px = poses[b]!;
+      const py = poses[b + 1]!;
+      const pz = poses[b + 2]!;
+      const qx = poses[b + 3]!;
+      const qy = poses[b + 4]!;
+      const qz = poses[b + 5]!;
+      const qw = poses[b + 6]!;
       // rotateVec3(q, X) and rotateVec3(q, Z), expanded.
-      const ax = 1 - 2 * q.y * q.y - 2 * q.z * q.z;
-      const ay = 2 * q.w * q.z + 2 * q.x * q.y;
-      const az = -2 * q.w * q.y + 2 * q.x * q.z;
-      const zx = 2 * q.w * q.y + 2 * q.x * q.z;
-      const zy = -2 * q.w * q.x + 2 * q.y * q.z;
-      const zz = 1 - 2 * q.x * q.x - 2 * q.y * q.y;
+      const ax = 1 - 2 * qy * qy - 2 * qz * qz;
+      const ay = 2 * qw * qz + 2 * qx * qy;
+      const az = -2 * qw * qy + 2 * qx * qz;
+      const zx = 2 * qw * qy + 2 * qx * qz;
+      const zy = -2 * qw * qx + 2 * qy * qz;
+      const zz = 1 - 2 * qx * qx - 2 * qy * qy;
       // This segment's −x end.
-      const sx = p.x - ax * half;
-      const sy = p.y - ay * half;
-      const sz = p.z - az * half;
+      const sx = px - ax * half;
+      const sy = py - ay * half;
+      const sz = pz - az * half;
       const o = i * KNOT_STRIDE;
       if (i === 0) {
         writeTriple(knots, o, sx, sy, sz);
@@ -423,9 +478,9 @@ export class StickMeshDeformer {
         writeNormalized(knots, o + 3, pax + ax, pay + ay, paz + az, ax, ay, az);
         writeNormalized(knots, o + 6, pzx + zx, pzy + zy, pzz + zz, zx, zy, zz);
       }
-      ex = p.x + ax * half;
-      ey = p.y + ay * half;
-      ez = p.z + az * half;
+      ex = px + ax * half;
+      ey = py + ay * half;
+      ez = pz + az * half;
       pax = ax;
       pay = ay;
       paz = az;
@@ -440,13 +495,64 @@ export class StickMeshDeformer {
   }
 
   /**
+   * A sphere (× `scale`, as {@link deform}) containing every vertex of the mesh for the last
+   * {@link setPoses} / {@link setPoseBuffer}, written into `out` (#36). It replaces three.js's
+   * `computeBoundingSphere()`, which walks every vertex twice. Each vertex is its ring's
+   * centreline point p plus n·oy + b·oz, where the binormal b is a unit vector and the normal
+   * n = b × t is perpendicular to it with |n| ≤ 1 (also for the fallback frames of folded-back
+   * joints), so it lies within √(oy² + oz²) ≤ the template's cross-section radius of p. The sphere
+   * is centred on the bounding box of the ring points and reaches the farthest of them plus that
+   * radius. Conservative, and at most one
+   * cross-section radius (half the stick's diagonal section) larger than the tight sphere about
+   * the same centre. Cheap after {@link deform}, which already computed the ring points.
+   */
+  boundingSphere(scale: number, out: BoundingSphereLike): void {
+    this.ensureFrames();
+    const f = this.frames;
+    const rings = this.template.ringS.length;
+    let minX = Infinity;
+    let minY = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let maxZ = -Infinity;
+    for (let r = 0; r < rings; r++) {
+      const o = r * FRAME_STRIDE;
+      const x = f[o]!;
+      const y = f[o + 1]!;
+      const z = f[o + 2]!;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const cz = (minZ + maxZ) / 2;
+    let d2 = 0;
+    for (let r = 0; r < rings; r++) {
+      const o = r * FRAME_STRIDE;
+      const dx = f[o]! - cx;
+      const dy = f[o + 1]! - cy;
+      const dz = f[o + 2]! - cz;
+      const d = dx * dx + dy * dy + dz * dz;
+      if (d > d2) d2 = d;
+    }
+    out.center.x = cx * scale;
+    out.center.y = cy * scale;
+    out.center.z = cz * scale;
+    out.radius = (Math.sqrt(d2) + this.crossSectionRadius) * Math.abs(scale);
+  }
+
+  /**
    * Writes the deformed vertex positions (× `scale`, e.g. cm → m) and unit normals for the last
    * {@link setPoses} into `positions` and `normals` (3 floats per vertex), as
    * {@link deformStickMesh} does.
    */
   deform(scale: number, positions: Float32Array, normals: Float32Array): void {
-    if (this.segments === 0) throw new Error('StickMeshDeformer: call setPoses() first.');
-    this.computeFrames();
+    this.ensureFrames();
     const { vertexCount, vertexRing, offsets, normalCoefficients: c } = this.template;
     const f = this.frames;
     for (let v = 0; v < vertexCount; v++) {
@@ -513,6 +619,14 @@ export class StickMeshDeformer {
     this.segments = n;
   }
 
+  /** Computes the ring frames for the current knots, once per pose update. */
+  private ensureFrames(): void {
+    if (this.segments === 0) throw new Error('StickMeshDeformer: call setPoses() first.');
+    if (this.framesValid) return;
+    this.computeFrames();
+    this.framesValid = true;
+  }
+
   /** Ring frames for the current knots: frame r is `StickCurve.frameAt(ringS[r])`. */
   private computeFrames(): void {
     const K = this.knots;
@@ -573,6 +687,22 @@ export class StickMeshDeformer {
       const bz = f[o + 11]!;
       writeTriple(f, o + 6, by * tz - bz * ty, bz * tx - bx * tz, bx * ty - by * tx);
     }
+  }
+}
+
+/** Packs pose objects into `out` in the {@link SEGMENT_POSE_STRIDE} layout. */
+export function packPoses(poses: readonly PoseLike[], out: Float64Array): void {
+  const stride = SEGMENT_POSE_STRIDE;
+  for (let i = 0; i < poses.length; i++) {
+    const { position: p, rotation: q } = poses[i]!;
+    const o = i * stride;
+    out[o] = p.x;
+    out[o + 1] = p.y;
+    out[o + 2] = p.z;
+    out[o + 3] = q.x;
+    out[o + 4] = q.y;
+    out[o + 5] = q.z;
+    out[o + 6] = q.w;
   }
 }
 

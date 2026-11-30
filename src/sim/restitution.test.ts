@@ -1,6 +1,6 @@
 // Bounces and resting contacts against Jolt's restitution velocity threshold (#63).
 import { afterEach, describe, expect, it } from 'vitest';
-import { GROUND_HALF_EXTENTS } from './ground';
+import { addGround } from './ground';
 import { vec3 } from './math';
 import { createStick, type SegmentedStick } from './stick-body';
 import { DEFAULT_STICK } from './stick-definition';
@@ -30,11 +30,7 @@ function stickOnGround(
   const world = new PhysicsWorld(physicsSettings ? { physicsSettings } : {});
   worlds.push(world);
   // Ground restitution 0: Jolt combines a pair as max(e₁, e₂), so the stick's value governs.
-  world.addBox({
-    halfExtents: GROUND_HALF_EXTENTS,
-    position: vec3(0, -GROUND_HALF_EXTENTS.y, 0),
-    motion: 'static',
-  });
+  addGround(world);
   const stick = createStick(
     world,
     { ...DEFAULT_STICK, restitution },

@@ -17,6 +17,7 @@ import { EquilibriumDetector, type EquilibriumOptions } from './equilibrium';
 import { totalKineticEnergy, type ElasticEnergySource } from './energy';
 import { isInWorld } from './ground';
 import { FixedStepLoop, type FixedStepLoopOptions } from './loop';
+import { PoseChangeTracker } from './pose-change';
 import type { PhysicsWorld, SimBody, WorldSnapshot } from './world';
 
 /** Slow-motion range for {@link SimController.timeScale} (simulated s per real s). */
@@ -98,6 +99,10 @@ export class SimController {
   private cachedStability: { frame: number; report: StabilityReport } | undefined;
   private readonly resetListeners = new Set<(target: ResetTarget) => void>();
   private readonly saveListeners = new Set<() => void>();
+  private readonly poses: PoseChangeTracker;
+  /** The frame the pose tracker last looked at (NaN: look again), and whether it bumped there. */
+  private posesFrame = Number.NaN;
+  private posesBumped = false;
   private disposed = false;
 
   constructor(
@@ -117,6 +122,7 @@ export class SimController {
     this.equilibriumOptions = options.equilibrium;
     if (options.trackStability) this.trackStability = true;
     this.initial = world.saveState();
+    this.poses = new PoseChangeTracker(world);
   }
 
   get playing(): boolean {
@@ -197,6 +203,26 @@ export class SimController {
    */
   get interpolationAlpha(): number | undefined {
     return this.running ? this.loop.alpha : undefined;
+  }
+
+  /**
+   * Bumps only when some body moved visibly (more than `DEFAULT_POSE_TOLERANCE`) since the last
+   * bump, so a scene at rest keeps the same version while it plays (#58): the renderer's "did
+   * anything drawn move" key. Checked lazily, at most once per simulated frame (and again after a
+   * {@link reset}), when read.
+   */
+  get poseVersion(): number {
+    this.refreshPoses();
+    return this.poses.version;
+  }
+
+  /**
+   * Whether the latest simulated frame bumped {@link poseVersion}: something is moving visibly,
+   * so drawing between frames (#30) is worth it. False once the scene is at rest.
+   */
+  get posesMoving(): boolean {
+    this.refreshPoses();
+    return this.posesBumped;
   }
 
   /** Simulated time, s (the world's). */
@@ -309,6 +335,8 @@ export class SimController {
     this.contacts?.markStale();
     this.detector?.reset();
     this.cachedStability = undefined;
+    // A restore can return to the frame number the tracker last looked at, with other poses.
+    this.posesFrame = Number.NaN;
     for (const listener of this.resetListeners) listener(target);
     return target;
   }
@@ -338,6 +366,14 @@ export class SimController {
       elasticEnergy: this.elasticEnergySource?.(),
       stability: this.stability(),
     };
+  }
+
+  private refreshPoses(): void {
+    this.assertAlive();
+    const frame = this.world.frameCount;
+    if (frame === this.posesFrame) return;
+    this.posesFrame = frame;
+    this.posesBumped = this.poses.update();
   }
 
   private stepWorld(): void {

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { withTemps } from './jolt-memory';
 import { vec3 } from './math';
 import { MAX_TIME_SCALE, MIN_TIME_SCALE, SimController, clampTimeScale } from './sim-controller';
 import { stepFor } from './testing/helpers';
@@ -320,5 +321,59 @@ describe('SimController stability (#13)', () => {
     expect(report.settled).toBe(false);
     expect(report.friction.nearSlipping).toBe(1);
     expect(controller.isUnstable(box)).toBe(true);
+  });
+});
+
+describe('SimController pose version (#58)', () => {
+  it('bumps while the box falls, then stands still once it rests, while still playing', () => {
+    const { world, controller } = setup();
+    const first = controller.poseVersion;
+    controller.advance(1 / 60);
+    expect(controller.posesMoving).toBe(true);
+    expect(controller.poseVersion).toBeGreaterThan(first);
+
+    // Falls 4 cm and settles on the ground.
+    for (let i = 0; i < 180 && !(world.time > 2.5); i++) controller.advance(1 / 60);
+    expect(controller.playing).toBe(true);
+    const resting = controller.poseVersion;
+    for (let i = 0; i < 30; i++) {
+      controller.advance(1 / 60);
+      expect(controller.posesMoving).toBe(false);
+    }
+    expect(controller.poseVersion).toBe(resting);
+  });
+
+  it('checks at most once per simulated frame', () => {
+    const { controller } = setup({ paused: true });
+    const version = controller.poseVersion;
+    expect(controller.posesMoving).toBe(true); // the first look always bumps
+    expect(controller.poseVersion).toBe(version);
+    expect(controller.posesMoving).toBe(true); // still the same frame: not looked at again
+    controller.stepOnce();
+    expect(controller.poseVersion).toBe(version + 1);
+  });
+
+  it('looks again after a reset, even to the frame it last looked at', () => {
+    const { world, box, controller } = setup({ paused: true });
+    controller.stepOnce();
+    // Saved one frame in, with the box moved 1 cm aside (a save does not step).
+    const teleport = (x: number) =>
+      withTemps(world.jolt, (t) =>
+        world.bodyInterface.SetPosition(
+          box.jolt.GetID(),
+          t.rvec3(vec3(x, box.position().y, 0)),
+          world.jolt.EActivation_Activate,
+        ),
+      );
+    teleport(1);
+    controller.saveState();
+    teleport(0);
+    const version = controller.poseVersion; // looked at frame 1, box at x = 0
+    expect(controller.reset()).toBe('saved'); // frame 1 again, box at x = 1
+    expect(world.frameCount).toBe(1);
+    expect(controller.poseVersion).toBe(version + 1);
+    expect(controller.posesMoving).toBe(true);
+    // The same frame, looked at already: no second bump.
+    expect(controller.poseVersion).toBe(version + 1);
   });
 });

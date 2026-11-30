@@ -5,6 +5,8 @@ import type { StickSimParameters } from '../sim/stick-mapping';
 import { GROUND_HALF_SIZE } from '../sim/ground';
 import { lengthFromSim, lengthToSim } from '../sim/units';
 import { stressRatioPerRadian } from '../sim/tension';
+import { createGizmo } from './gizmo';
+import type { GizmoTarget } from './gizmo-math';
 import { SegmentPoseInterpolator } from './pose-interpolation';
 import { RenderGate } from './render-gate';
 import {
@@ -157,6 +159,12 @@ export interface SceneHandle {
    * camera. Press points still take a click first.
    */
   setPokeHandler(handler: ((hit: PokeHit) => void) | undefined): void;
+  /**
+   * Shows the builder's drag gizmo (#46) on a stick, or hides it. A drag on its handles (or on
+   * the stick itself) does not move the camera; the poke tool, while on, takes presses first.
+   * Clearing the views hides it.
+   */
+  setGizmo(target: GizmoTarget | undefined): void;
   /** Where a sim point (cm) shows on the page, CSS px (client coordinates); for the e2e hook. */
   project(point: Vec3): { x: number; y: number };
   /** Sets the ground's colour (e.g. per surface preset). */
@@ -174,12 +182,14 @@ export interface SceneHandle {
    * Called once per display frame. Updates the camera controls (damping keeps moving the camera
    * for a while after the pointer is released), then, only if something visible changed, copies
    * the views' poses from the simulation and draws. `simStateKey` identifies the simulation state
-   * the views read (e.g. the simulated frame number): a key different from the last one draws.
+   * the views read (e.g. `SimController.poseVersion`, #58): a key different from the last one
+   * draws.
    *
    * Stick views draw between physics frames (#30): `frame` is the simulated frame number and
    * `alpha` the loop's fraction into the next frame (`SimController.interpolationAlpha`). A
-   * changed `alpha` draws. Leave `alpha` undefined while paused: the views then show exactly the
-   * latest frame, and nothing redraws. Returns whether this frame drew.
+   * changed `alpha` draws. Leave `alpha` undefined while paused, or while nothing moves
+   * (`SimController.posesMoving`): the views then show exactly the latest frame, and nothing
+   * redraws. Returns whether this frame drew.
    */
   render(simStateKey?: string, frame?: number, alpha?: number): boolean;
   /**
@@ -634,6 +644,29 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   // After the pick hover above has set its cursor.
   canvas.addEventListener('pointermove', onPokeHover);
 
+  /** Each stick view by the handle `addStickView` returned (the gizmo's target names it). */
+  const stickViewOfHandle = new WeakMap<object, StickView>();
+  // The builder's drag gizmo (#46). Registered after the pick and poke hovers, so its cursor wins.
+  const gizmo = createGizmo({
+    scene,
+    camera,
+    canvas,
+    controls,
+    raycaster,
+    setRay,
+    requestRender,
+    meshOf: (handle) => {
+      const view = stickViewOfHandle.get(handle);
+      return view && stickViews.includes(view) ? view.mesh : undefined;
+    },
+    stickMeshes: () => stickViews.map((v) => v.mesh),
+    blocked: () => pokeHandler !== undefined,
+    cancelClick: () => {
+      downAt = undefined;
+    },
+    clickSlopPx: CLICK_SLOP_PX,
+  });
+
   const render = (simStateKey?: string, frame?: number, alpha?: number): boolean => {
     // Every frame, so damping keeps easing the camera.
     controls.update();
@@ -760,7 +793,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       // That read used the last draw's frame number; the first real draw snaps again at its own.
       view.interpolator.snap();
       requestRender();
-      return {
+      const handle: StickViewHandle = {
         setColor(c) {
           // The material stays white; the vertex colours carry the stick colour. The next
           // draw repaints them (`syncViews`).
@@ -770,6 +803,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
           requestRender();
         },
       };
+      stickViewOfHandle.set(handle, view);
+      return handle;
     },
     addPressPointView(read, shape, onPick) {
       const group = new THREE.Group();
@@ -819,6 +854,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       views.length = 0;
       stickViews.length = 0;
       pressViews.length = 0;
+      gizmo.set(undefined);
       canvas.style.cursor = '';
       requestRender();
     },
@@ -828,6 +864,9 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
         endPoke();
         canvas.style.cursor = '';
       }
+    },
+    setGizmo(target) {
+      gizmo.set(target);
     },
     project(point) {
       const v = new THREE.Vector3(simToRender(point.x), simToRender(point.y), simToRender(point.z));
@@ -888,6 +927,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       canvas.removeEventListener('pointercancel', endPoke);
       canvas.removeEventListener('lostpointercapture', onLostCapture);
       canvas.removeEventListener('pointermove', onPokeHover);
+      gizmo.dispose();
       controls.dispose();
       for (const d of [...viewDisposables, ...disposables]) d.dispose();
       renderer.dispose();

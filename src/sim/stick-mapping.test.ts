@@ -224,7 +224,7 @@ describe('simTuningFor: per-stick segment count and inertia scale (ADR 002)', ()
     expect(jointFrequency(jumbo) / MAX_JOINT_FREQUENCY).toBeCloseTo(0.52, 2);
   });
 
-  it('gives the mini stick N = 7 with inertia × ≈ 19.5, because N = 9 would need × ≈ 52', () => {
+  it('gives the mini stick N = 7 with inertia × 19.45, because N = 9 would need × ≈ 52', () => {
     const mini = STICK_PRESETS.mini;
     // At the old default its joints are 2.3× too fast (the issue's estimate).
     const old = mapStickToSim(mini, { segmentCount: 9, bendInertiaScale: 10 });

@@ -1,6 +1,6 @@
 // Validation of the segmented stick against beam theory, for release and for rest stability
 // (#9, #21; ADR 001, ADR 002). Every preset runs at its default tuning from `simTuningFor`
-// (standard and jumbo N = 9 × 10, mini N = 7 × ≈ 19.5) with the world's 3840 Hz substeps and 20
+// (standard and jumbo N = 9 × 10, mini N = 7 × 19.45) with the world's 3840 Hz substeps and 20
 // velocity steps.
 import { afterEach, describe, expect, it } from 'vitest';
 import { GROUND_HALF_EXTENTS, SURFACES, groundFrictionFor } from './ground';
@@ -27,7 +27,7 @@ import { GRAVITY_SIM, energyToSim, forceToSim, lengthFromSim, lengthToSim } from
 import { PhysicsWorld } from './world';
 
 // Beam theory vs. the segmented model. At these settings the three-point bend comes out at
-// −2.0% (standard), −2.6% (jumbo) and −3.5% (mini, fewer segments), and the discrete-spring
+// −2.0% (standard), −2.5% (jumbo) and −3.8% (mini, fewer segments), and the discrete-spring
 // cantilever is within 1% of theory when the clamp is taken at the clamped segment's centre
 // (see below). 10% (the low end of the issue's 10–15%) leaves margin without hiding a wrong
 // stiffness: a k off by 2× would miss by 50%.
@@ -55,12 +55,13 @@ interface LoadCase {
   readonly tipN: number;
   /**
    * Residual-KE bound for the zero-gravity cantilever (see `RESIDUAL_KE_RATIO`). The jumbo stick
-   * keeps a tiny steady jitter there: about 1e-10 J (2.5e-7 of the load's work, tip ≈ 0.3 mm/s),
+   * keeps a tiny steady jitter there: up to about 1e-10 J (between 1e-8 and 2.6e-7 of the load's
+   * work depending on when it is sampled, 9e-8 at 1.5 s; tip ≈ 0.3 mm/s),
    * the same for any load, ζ (0.05–1) or N (7–11), and also seen on a 150 mm standard-section
    * stick. It grows with the substep rate (≈ 3× the tip speed at 7680 Hz, gone at 1920 Hz),
    * which points at single-precision constraint correction on a long lever rather than an
    * unstable mode. It is not seen with contacts (the bend and rest tests reach 1e-10). The bound
-   * keeps 4× margin over the measured floor and is still seven orders of magnitude below the
+   * keeps ≈ 4× margin over the measured peak and is still seven orders of magnitude below the
    * load's work. Follow-up: #34.
    */
   readonly cantileverResidualKe: number;
@@ -181,14 +182,17 @@ describe.each(PRESETS)('segmented stick: beam theory ($id stick)', (preset) => {
 
 describe.each(PRESETS)('segmented stick: release ($id stick)', ({ def, spanMm }) => {
   // ADR 001's release scenario, scaled: a roller presses mid-span down by 5% of the span between
-  // two rollers, holds, then the +x roller is removed. The stored energy matches beam theory,
-  // 24·EI·δ²/L³, within 10% (the model's Σ½kθ² came out 5–10% low at these N). Peak kinetic
+  // two rollers, holds, then the +x roller is removed. The model's stored energy Σ½kθ² matches
+  // beam theory 24·EI·δ²/L³ at the measured held deflection δ: +0.4% (standard, jumbo) and +1.7%
+  // (mini, fewer segments); 5% leaves margin. δ itself falls 0.11–0.16 mm short of the commanded
+  // depth (contact slop at the press and both rollers); 0.5 mm allows for that. Peak kinetic
   // energy after release, less the work gravity does as the stick falls (a jumbo stick gains
   // ~40 mJ in 0.5 s of free fall, as much as it stores), must not exceed the stored energy by
   // more than 5% (ADR 001's documented margin). Unstable tunings measured 115–500%; stable ones
   // 25–75%, the rest going into the press, friction and the restitution-0.3 contacts.
   const RELEASE_ENERGY_MARGIN = 1.05;
-  const STORED_ENERGY_TOLERANCE = 0.1;
+  const STORED_ENERGY_TOLERANCE = 0.05;
+  const HELD_DEPTH_SHORTFALL = 0.05; // cm
 
   it('holds the bend, then releases without gaining energy', SLOW_TEST, () => {
     const span = lengthToSim(spanMm / 1000);
@@ -204,27 +208,41 @@ describe.each(PRESETS)('segmented stick: release ($id stick)', ({ def, spanMm })
       (time) => startY - (startY - (t - depth)) * Math.min(1, time / lowerFor),
     );
 
-    stepFor(world, 1); // lower 0.4 s, hold 0.6 s
-    const stored = stick.elasticEnergy();
-    const theory = energyToSim(
-      (24 * stick.params.si.bendingStiffness * lengthFromSim(depth) ** 2) /
-        lengthFromSim(span) ** 3,
-    );
-    expect(Math.abs(stored - theory) / theory).toBeLessThan(STORED_ENERGY_TOLERANCE);
-    // Held: no energy leaking into motion.
-    expect(stick.kineticEnergy() / stored).toBeLessThan(1e-6);
-
-    world.removeBody(right);
-    const mass = stick.params.segmentMass * stick.segments.length;
-    const y0 = stick.centerOfMass().y;
+    let stored: number;
     let peak = 0;
-    const frames = Math.round(0.5 / world.frameDt);
-    for (let i = 0; i < frames; i++) {
-      world.step();
-      const gravityWork = mass * GRAVITY_SIM * (y0 - stick.centerOfMass().y);
-      peak = Math.max(peak, stick.kineticEnergy() - gravityWork);
+    try {
+      stepFor(world, 1); // lower 0.4 s, hold 0.6 s
+
+      // The held mid-span deflection, measured like the bend test's (relative to the support
+      // line): the press and rollers each sink into the contact slop, so it falls short of the
+      // commanded depth by a few tenths of a mm.
+      const poses = stick.segmentPoses();
+      const l = stick.params.segmentLength;
+      const supportLine =
+        (centrelineHeightAt(poses, l, -span / 2) + centrelineHeightAt(poses, l, span / 2)) / 2;
+      const held = supportLine - centrelineHeightAt(poses, l, 0);
+      expect(Math.abs(held - depth)).toBeLessThan(HELD_DEPTH_SHORTFALL);
+      stored = stick.elasticEnergy();
+      const theory = energyToSim(
+        (24 * stick.params.si.bendingStiffness * lengthFromSim(held) ** 2) /
+          lengthFromSim(span) ** 3,
+      );
+      expect(Math.abs(stored - theory) / theory).toBeLessThan(STORED_ENERGY_TOLERANCE);
+      // Held: no energy leaking into motion.
+      expect(stick.kineticEnergy() / stored).toBeLessThan(1e-6);
+
+      world.removeBody(right);
+      const mass = stick.params.segmentMass * stick.segments.length;
+      const y0 = stick.centerOfMass().y;
+      const frames = Math.round(0.5 / world.frameDt);
+      for (let i = 0; i < frames; i++) {
+        world.step();
+        const gravityWork = mass * GRAVITY_SIM * (y0 - stick.centerOfMass().y);
+        peak = Math.max(peak, stick.kineticEnergy() - gravityWork);
+      }
+    } finally {
+      stop();
     }
-    stop();
 
     expect(Number.isFinite(peak)).toBe(true);
     expect(peak / stored).toBeLessThan(RELEASE_ENERGY_MARGIN);

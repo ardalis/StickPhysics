@@ -57,8 +57,12 @@ standard stick at 9 × 10):
 | Mini     | N = 7, × 20 | 0.99    | −3.5%    | –        |
 | Mini     | N = 9, × 50 | 1.02    | −2.5%    | –        |
 
-**Release** at 3840 Hz: stored energy (the model's Σ½kθ²) against beam theory 24·EI·δ²/L³, and
-peak kinetic energy minus the work gravity did as the stick fell, relative to the stored energy:
+The validation tests use round spans (100, 130 and 55 mm) and measure −2.0%, −2.5% and −3.8% at
+the shipped tunings (mini at 7 × 19.45). Static deflection does not depend on the inertia scale.
+
+**Release** at 3840 Hz: stored energy (the model's Σ½kθ²) against beam theory 24·EI·δ²/L³ at the
+**commanded** press depth, and peak kinetic energy minus the work gravity did as the stick fell,
+relative to the stored energy:
 
 | Preset   | Config      | Stored / theory | Peak KE / stored |
 | -------- | ----------- | --------------- | ---------------- |
@@ -67,6 +71,12 @@ peak kinetic energy minus the work gravity did as the stick fell, relative to th
 | Mini     | N = 7, × 20 | 19.2 / 21.3 mJ  | 41%              |
 | Mini     | N = 5, × 10 | 19.7 / 21.3 mJ  | 25%              |
 | Mini     | N = 9, × 10 | 19.0 / 21.3 mJ  | 63%              |
+
+Most of the stored-energy shortfall is contact slop, not the model. The press and both rollers
+sink in, so the held deflection is 0.11–0.16 mm short of the commanded depth. Against the
+**measured** deflection, the shipped tunings store +0.4% (standard), +0.4% (jumbo) and +1.7%
+(mini) of beam theory, and that is what the validation test checks. At those tunings the peak KE
+is 58%, 54% and 43% of the stored energy.
 
 Every unstable bend configuration also overshot on release: 115–500% of the stored energy at
 1920 Hz, or with N ≥ 11. ADR 001's 100.1% for the standard stick is the raw KE peak. Raw KE
@@ -164,7 +174,7 @@ N alone.
 ### Positive
 
 - Every preset is validated in `src/sim/stick-validation.test.ts` at its default tuning, at
-  3840 Hz. Three-point bend and cantilever within 10% of beam theory (actual: 1–4%), release with
+  3840 Hz. Three-point bend and cantilever within 10% of beam theory (actual: 0.4–3.8%), release with
   peak KE ≤ 1.05× stored, and 5 s at rest.
 - No change for the standard or jumbo sticks, the world timestep, or any scene that uses them.
 - Custom sticks from `createStickDefinition` get a stable tuning automatically.
@@ -175,14 +185,15 @@ N alone.
 - **Mini sticks spin slower than real after release.** × 19.45 at N = 7 adds about 38% to the
   stick's moment of inertia about its width axis (standard: 11%). The mitigation is the cap of
   × 20. If this matters for #15 (launch), raise the global rate for mini-only scenes instead.
-- **Mini is less accurate than standard** (−3.5% vs. −2.0%) and stores 10% less energy than beam
-  theory. Both are well inside the 10% tolerance.
+- **Mini is less accurate than standard** (bend −3.8% vs. −2.0%; stored energy +1.7% vs. +0.4%).
+  Both are well inside the tolerances.
 - **The rule is anchored to one measured configuration.** If ADR 001's settings change
   (substeps, velocity steps, the standard preset), `MAX_JOINT_FREQUENCY` changes with them
   and the presets need to be re-measured. The validation tests catch a regression, not a better
   setting.
 - **Long-stick jitter floor.** In the zero-g cantilever the jumbo stick keeps about 1e-10 J of
-  steady jitter (tip ≈ 0.3 mm/s), whatever the load, ζ or N, so the test bounds its residual KE
+  steady jitter (up to 2.6e-7 of the load's work, tip ≈ 0.3 mm/s), whatever the load, ζ or N, so
+  the test bounds its residual KE
   at 1e-6 of the load's work instead of 1e-8. It grows with the substep rate, and it does not
   appear in contact scenarios. Tracked in [#34](https://github.com/ardalis/StickPhysics/issues/34).
 

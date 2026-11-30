@@ -136,9 +136,14 @@ export function mapStickToSim(
   def: StickDefinition,
   options: StickSimOptions = {},
 ): StickSimParameters {
-  const segmentCount = options.segmentCount ?? simTuningFor(def).segmentCount;
+  // With no segment count given, both defaults come from the rule; with one given, the default
+  // scale follows the rule for that N.
+  const tuning: Partial<StickSimTuning> =
+    options.segmentCount === undefined ? simTuningFor(def) : { segmentCount: options.segmentCount };
+  const segmentCount = tuning.segmentCount ?? STICK_SIM_TUNING.segmentCount;
   assertSegmentCount(segmentCount);
-  const bendInertiaScale = options.bendInertiaScale ?? bendInertiaScaleFor(def, segmentCount);
+  const bendInertiaScale =
+    options.bendInertiaScale ?? tuning.bendInertiaScale ?? bendInertiaScaleFor(def, segmentCount);
   const dampingRatio = options.dampingRatio ?? def.dampingRatio;
   if (!Number.isFinite(bendInertiaScale) || bendInertiaScale < 1) {
     throw new RangeError(`bendInertiaScale must be a finite number ≥ 1 (got ${bendInertiaScale})`);
@@ -249,19 +254,18 @@ export const MIN_DEFAULT_SEGMENT_COUNT = 3;
  * 2. Use that scale: max(10, needed).
  * 3. If even N = 3 needs more than 20, use N = 3 with the needed scale (stability first).
  *
- * The presets get: standard and jumbo 9 × 10, mini 7 × ≈ 19.3.
+ * The presets get: standard and jumbo 9 × 10, mini 7 × 19.45.
  */
 export function simTuningFor(def: StickDefinition): StickSimTuning {
   const maxOdd = STICK_SIM_TUNING.segmentCount - (1 - (STICK_SIM_TUNING.segmentCount % 2));
   let segmentCount = maxOdd;
+  let bendInertiaScale = bendInertiaScaleFor(def, segmentCount);
   while (
     segmentCount > MIN_DEFAULT_SEGMENT_COUNT &&
-    bendInertiaScaleFor(def, segmentCount) > STICK_SIM_TUNING.maxBendInertiaScale
+    bendInertiaScale > STICK_SIM_TUNING.maxBendInertiaScale
   ) {
     segmentCount -= 2;
+    bendInertiaScale = bendInertiaScaleFor(def, segmentCount);
   }
-  return Object.freeze({
-    segmentCount,
-    bendInertiaScale: bendInertiaScaleFor(def, segmentCount),
-  });
+  return Object.freeze({ segmentCount, bendInertiaScale });
 }

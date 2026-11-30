@@ -48,7 +48,7 @@ the heavy jumbo falls 0.5 s after release, which shows up as a "153%" raw KE pea
   3. If even N = 3 needs more than 20, use N = 3 with the needed scale. Stability comes before
      spin fidelity.
   - Odd N keeps a segment at mid-span (three-point bend and the press).
-  - Results: standard 9 × 10, jumbo 9 × 10, mini 7 × ≈ 19.3.
+  - Results: standard 9 × 10, jumbo 9 × 10, mini 7 × 19.45.
 - The global 3840 Hz substep rate is unchanged, so no scene's timestep changes.
 - Explicit `segmentCount` or `bendInertiaScale` options still win. When only `segmentCount` is
   given, the scale defaults to the rule's scale for that N.
@@ -59,30 +59,55 @@ the heavy jumbo falls 0.5 s after release, which shows up as a "153%" raw KE pea
 
 ## Phase 2 — Implement
 
-- [ ] `stick-mapping.ts`: `jointFrequency(params)`, `MAX_JOINT_FREQUENCY`, `simTuningFor(def)`
+- [x] `stick-mapping.ts`: `jointFrequency(params)`, `MAX_JOINT_FREQUENCY`, `simTuningFor(def)`
       (N and scale), and use it as the `mapStickToSim` default.
-- [ ] `stick-definition.ts`: doc pointer to the rule (N is a sim choice, not a preset field).
-- [ ] `testing/stick-fixtures.ts`: capsule rollers (`addRoundedSupport`), plus `addPress` /
+- [x] `stick-definition.ts`: doc pointer to the rule (N is a sim choice, not a preset field).
+- [x] `testing/stick-fixtures.ts`: capsule rollers (`addRoundedSupport`), plus `addPress` /
       `drivePress` for the release scenario.
 
 ## Phase 3 — Automated tests (Vitest, `src/sim/`)
 
-- [ ] `stick-mapping.test.ts`: the rule picks standard 9 × 10, jumbo 9 × 10, mini 7 × ≈ 19.3.
+- [x] `stick-mapping.test.ts`: the rule picks standard 9 × 10, jumbo 9 × 10, mini 7 × 19.45.
       Every preset's ω ≤ ω_max. A short, thick custom stick falls back to N = 3 with scale > 20.
       Overrides win. Mapping output gives ω = √(k/I_z).
-- [ ] `stick-validation.test.ts`: `it.each` over all presets for the three-point bend (≤ 10% of
+- [x] `stick-validation.test.ts`: `it.each` over all presets for the three-point bend (≤ 10% of
       F·L³/(48·EI)), the cantilever (≤ 10%), drop then 5 s rest, and a release test (stays
       bounded, gravity-corrected peak KE ≤ 1.05 × stored, and the stick launches). The incline
       stays standard-only.
-- [ ] Tests that hard-code `STICK_SIM_TUNING.segmentCount` for the standard stick still hold;
+- [x] Tests that hard-code `STICK_SIM_TUNING.segmentCount` for the standard stick still hold;
       check `demo-scene.test.ts` and `stick-body.test.ts`.
-- [ ] Keep `npm run verify` runtime reasonable: per-test timeouts, and a note on the added time.
+- [x] Keep `npm run verify` runtime reasonable: per-test timeouts, and a note on the added time.
+      The validation file went from 6 to 15 tests and takes about 12 s instead of about 5 s
+      (files run in parallel; the whole `vitest run` takes about 14 s locally). Each test keeps
+      its 60 s timeout.
 
 ## Phase 4 — Independent review
 
-- [ ] A fresh-context agent reviews the full diff against #21 (correctness, test robustness and
+- [x] A fresh-context agent reviews the full diff against #21 (correctness, test robustness and
       tolerances, coverage, regressions, security, performance, accessibility).
-- [ ] Address all significant findings; record skipped ones here.
+- [x] Address all significant findings; record skipped ones here.
+
+Review outcome: no correctness bugs.
+
+Addressed:
+
+- The mini stored-energy check passed by 0.07 points against commanded depth. The shortfall was
+  contact slop, so the test now uses the measured held deflection (+0.4% / +0.4% / +1.7%), with
+  the tolerance tightened to 5% and a separate check that the shortfall is under 0.5 mm.
+- Made the mini scale (19.45) and the bend errors (−3.8% at the shipped tuning, 0.4–3.8% range)
+  consistent across the code comments, the ADR and this plan, and corrected the description of
+  the jumbo jitter floor.
+- `mapStickToSim` no longer recomputes the tuning.
+- The release test frees the press driver in `finally`.
+
+Noted, no change:
+
+- Mini's 5 s rest peak speed is 3.8e-4 cm/s against the 1e-3 bound (2.6× headroom). This is
+  deterministic.
+- ADR 001 gets a one-line "Resolved by ADR 002" pointer in its Consequences, on purpose. Its
+  decision text is unchanged.
+
+Out of scope, filed as #34 (sub-issue of #1): the jumbo zero-g cantilever jitter floor.
 
 ## Phase 5 — Verification
 

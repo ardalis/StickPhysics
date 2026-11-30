@@ -240,10 +240,13 @@ the stored energy creep up by 0.5% in 5 s. It was a symptom, so it stays at 0.00
 | Light contacts at the limit       | 1                            | 0                           |
 
 Without #74, the same hold at ζ = 0.05 reaches 8e-7 J. **Released at play damping** (stick
-friction dropped to 0.02 after the hold), the weave springs apart within a few frames, and its
-energy (elastic + kinetic + gravity) never rises above its value at release. About 74% of it is
-gone after 3 frames, taken by the collisions between the sticks. The largest stick KE is about 7%
-of what was stored. So #15's explosions at play damping start from a clean, unpolluted state.
+friction dropped to 0.02 straight after the 5 s hold), the weave is still at rest when let go
+(KE under 1e-9 J), so #15's explosions start from a clean state rather than a fluttering one. It
+springs apart within a few frames, and its energy (elastic + kinetic + gravity) never rises above
+its value at release. About 74% of it is gone after 3 frames, taken by the collisions between
+the sticks, and the largest stick KE is about 7% of what was stored. That energy check only
+catches gross gains: a ~1e-6 J flutter would hide under the collision losses. The KE at release
+is what rules the flutter out.
 
 ## Related Links
 

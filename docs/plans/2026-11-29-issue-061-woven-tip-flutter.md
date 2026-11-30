@@ -33,33 +33,48 @@ settle at ζ = 0.5 and then hold at ζ = 0.05):
 
 - [x] Claim #61 (assignee, `agent-assigned`, comment)
 - [ ] Merge `origin/main` once PR #74 lands
-- [ ] Confirm the weave holds at play damping with #74 (reproduce the numbers posted on #61)
+- [x] Confirm the weave holds at play damping with #74 (reproduce the numbers posted on #61)
 
 ## Phase 2: hold at play damping (tests first)
 
-- [ ] `src/sim/weave.test.ts`: settle at ζ = 0.5, then switch the joints to
+- [x] `src/sim/weave.test.ts`: settle at ζ = 0.5, then switch the joints to
       `DEFAULT_STICK.dampingRatio` (0.05) for the whole 5 s hold, and assert the joints really run at
       the play ratio during the hold
-- [ ] Remeasure the hold numbers (KE, in-plane and vertical movement, stored-energy drift, contact
+- [x] Remeasure the hold numbers (KE, in-plane and vertical movement, stored-energy drift, contact
       utilization) and update the measured values in the test comments. Keep the thresholds unless
       a measurement justifies a change. Never widen one just to pass.
-- [ ] Released weave at play damping (#61 task 3): the frictionless weave springs apart with the
+- [x] Released weave at play damping (#61 task 3): the frictionless weave springs apart with the
       joints at ζ = 0.05, and its peak KE never exceeds the stored energy (no injected energy)
-- [ ] Remove the settling-damping workaround #13 added only for the flutter. That is the hold at
+- [x] Remove the settling-damping workaround #13 added only for the flutter. That is the hold at
       ζ = 0.5 in `weave.test.ts` and the matching text. `SceneSettler`'s settling phase (#12) is
       general and stays.
 
 ## Phase 3: documentation
 
-- [ ] ADR 004 amendment: cause (#34 / #74), the play-damping hold numbers, decision 4 updated
+- [x] ADR 004 amendment: cause (#34 / #74), the play-damping hold numbers, decision 4 updated
       (the hold is proven at ζ = 0.05), the Negative consequence and Open Issue on #61 resolved
-- [ ] Module and test comments that mention #61's flutter
+- [x] Module and test comments that mention #61's flutter
 
 ## Phase 4: independent review
 
-- [ ] A separate agent with fresh context reviews the full diff against #61: correctness, test
+- [x] A separate agent with fresh context reviews the full diff against #61: correctness, test
       coverage, regressions, security, performance, accessibility
-- [ ] Address every significant finding, or record here why not
+- [x] Address every significant finding, or record here why not
+
+Review findings (fresh-context agent):
+
+1. The release test could not detect the flutter: it released 0.5 s after settling, before the
+   flutter's onset, and a ~1e-6 J flutter hides under the ~53% collision loss. Fixed: the release
+   is now the last test of the main suite, straight after the 5 s play-damping hold, and it
+   asserts the weave is still at rest (KE < 1e-9 J) when let go. The energy check is labelled a
+   sanity check in the test and the ADR.
+2. The ADR said "after the hold" while the test released at 0.5 s, and it overstated the result.
+   Fixed with 1.
+3. `jointDampings()` reads only the bend motor, so the hold's damping check does not cover twist.
+   Not changed: `setDampingRatio` sets both from one ratio, and `stick-body.test.ts` covers the
+   setter.
+4. Test run time (~24 s for the file). Reduced: the release reuses the hold's world instead of
+   building and settling a second weave.
 
 ## Phase 5: verification and PR
 

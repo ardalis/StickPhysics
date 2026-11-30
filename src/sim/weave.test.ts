@@ -28,8 +28,6 @@ const MAX_SETTLE_TIME = 3;
 const HOLD_TIME = 5;
 /** The joints' damping ratio during the hold: the play ratio, not the settling one (#61). */
 const HOLD_DAMPING_RATIO = DEFAULT_STICK.dampingRatio;
-/** The released weave is let go this long after settling, s. */
-const RELEASE_AFTER = 0.5;
 /** Stick friction once released: low enough that no crossing can hold (ADR 004). */
 const RELEASE_FRICTION = 0.02;
 /** How long the released weave is followed, s: until the sticks start to slide off the ground. */
@@ -282,8 +280,34 @@ describe('BASKET_WEAVE: a six-stick bomb held by friction', () => {
   it('keeps every load-bearing contact inside its friction cone, with margin', () => {
     expect(result.loadBearingContacts).toBeGreaterThanOrEqual(9); // the nine crossings
     expect(result.maxLoadBearingUtilization).toBeLessThan(MAX_LOAD_BEARING_UTILIZATION);
-    // At most one or two incidental contacts (measured: 1) carry almost nothing at the limit.
+    // At most one or two incidental contacts (measured: 0) carry almost nothing at the limit.
     expect(result.lightContactsAtLimit).toBeLessThanOrEqual(2);
+  });
+
+  // Runs last: it releases the weave the tests above measured, straight after the 5 s hold at
+  // play damping, the state #15's explosions start from.
+  it('springs apart when released at play damping, without gaining energy', () => {
+    // The state at release is still at rest (the flutter reached ~3e-6 J by now).
+    expect(Math.max(...weave.sticks.map((s) => s.kineticEnergy()))).toBeLessThan(MAX_HOLD_KE);
+    const stored = weave.elasticEnergy();
+    const before = mechanicalEnergy(weave);
+    for (const segment of allSegments(weave)) segment.friction = RELEASE_FRICTION;
+    let peakGain = Number.NEGATIVE_INFINITY;
+    let peakKe = 0;
+    for (let i = 0; i < Math.round(RELEASE_TIME / world.frameDt); i++) {
+      world.step();
+      peakGain = Math.max(peakGain, mechanicalEnergy(weave) - before);
+      peakKe = Math.max(peakKe, ...weave.sticks.map((s) => s.kineticEnergy()));
+    }
+    // The sticks slide out and straighten within a few frames, and collisions between them take
+    // most of the energy (measured: ≈ 74% gone within 3 frames, 88% after 0.5 s).
+    expect(weave.elasticEnergy()).toBeLessThan(0.02 * stored);
+    // A sanity check, not a flutter detector: elastic + kinetic + gravity never rises above its
+    // value at release (measured: 53% lower after the first frame), within 1% of stored. A
+    // flutter's ~1e-6 J would hide under that drop; the KE check above is what rules it out.
+    expect(peakGain).toBeLessThan(0.01 * stored);
+    // No stick moves with more energy than the weave stored (measured peak ≈ 7% of it).
+    expect(peakKe).toBeLessThan(stored);
   });
 });
 
@@ -302,38 +326,6 @@ describe('BASKET_WEAVE without friction', () => {
       // loading with friction stores ≈ 118 mJ and keeps it).
       expect(weave.elasticEnergy()).toBeLessThan(energyToSim(0.02));
       expect(peakKe).toBeGreaterThan(energyToSim(1e-5));
-    } finally {
-      world.dispose();
-    }
-  });
-});
-
-describe('BASKET_WEAVE released at play damping', () => {
-  // #15 runs explosions at play damping: the released weave must not carry the flutter (#61).
-  it('springs apart without gaining energy', { timeout: 120_000 }, () => {
-    const { world, weave } = buildScene();
-    try {
-      expect(tensionAndSettle(world, weave)).toBeLessThan(MAX_SETTLE_TIME);
-      weave.setDampingRatio(HOLD_DAMPING_RATIO);
-      for (let i = 0; i < Math.round(RELEASE_AFTER / world.frameDt); i++) world.step();
-      const stored = weave.elasticEnergy();
-      const before = mechanicalEnergy(weave);
-      for (const segment of allSegments(weave)) segment.friction = RELEASE_FRICTION;
-      let peakGain = Number.NEGATIVE_INFINITY;
-      let peakKe = 0;
-      for (let i = 0; i < Math.round(RELEASE_TIME / world.frameDt); i++) {
-        world.step();
-        peakGain = Math.max(peakGain, mechanicalEnergy(weave) - before);
-        peakKe = Math.max(peakKe, ...weave.sticks.map((s) => s.kineticEnergy()));
-      }
-      // The sticks slide out and straighten within a few frames. Collisions between them take
-      // most of the energy (measured: ≈ 74% gone within 3 frames, 88% after 0.5 s).
-      expect(weave.elasticEnergy()).toBeLessThan(0.02 * stored);
-      // Nothing adds energy: elastic + kinetic + gravity never rises above its value at release
-      // (measured: it is 53% lower by the end of the first frame). The margin is 1% of stored.
-      expect(peakGain).toBeLessThan(0.01 * stored);
-      // No stick moves with more energy than the weave stored (measured peak ≈ 7% of it).
-      expect(peakKe).toBeLessThan(stored);
     } finally {
       world.dispose();
     }

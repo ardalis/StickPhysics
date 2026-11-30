@@ -4,6 +4,7 @@ import type { Quat, Vec3 } from '../sim/math';
 import type { StickSimParameters } from '../sim/stick-mapping';
 import { lengthFromSim } from '../sim/units';
 import { stressRatioPerRadian } from '../sim/tension';
+import { RenderGate } from './render-gate';
 import { StickMeshDeformer, buildStickMeshTemplate, type PoseLike } from './stick-curve';
 import { TensionColorizer, type Rgb } from './tension-colors';
 
@@ -57,17 +58,31 @@ export type StickViewParameters = Pick<
 export interface StickViewOptions {
   /**
    * Read on every {@link SceneHandle.render}: true highlights the stick (a cyan glow) as slipping
-   * or unstable (#13).
+   * or unstable (#13). A change redraws by itself (#44); keep it cheap, it runs every frame.
    */
   readonly highlight?: () => boolean;
 }
 
 /** Changes a stick view after it was added (#12: the builder highlights the selected stick). */
 export interface StickViewHandle {
-  /** The stick's unstressed colour (the tension map blends from it, #13). */
+  /**
+   * The stick's unstressed colour (the tension map blends from it, #13; the builder's selection
+   * uses it, #12). Redraws on the next frame by itself, and only if the colour changed, so
+   * calling it every frame with an unchanged colour keeps an idle page idle (#44).
+   */
   setColor(color: THREE.ColorRepresentation): void;
 }
 
+/**
+ * The scene renders on demand (#44): a frame draws only when something visible changed. Every
+ * method here that changes what is visible (adding or clearing views, `setColor`,
+ * `setGroundColor`, `resetView`) and every camera move, resize or WebGL context restore asks for
+ * the redraw itself, and so does a change in a stick's highlight. Tension colours follow the
+ * segment poses, which change only with the simulation state. Simulation state is not owned here, so the caller passes a key for it to
+ * {@link SceneHandle.render}. **Any other change that should show (a new kind of view, a
+ * material tweak outside these methods) must call {@link SceneHandle.requestRender}**, or it
+ * stays invisible until something else redraws.
+ */
 export interface SceneHandle {
   /** Adds a box mesh that follows `source` on every {@link render}. Sizes are sim units (cm). */
   addBoxView(source: PoseSource, halfExtentsSim: Vec3, color?: THREE.ColorRepresentation): void;
@@ -104,8 +119,21 @@ export interface SceneHandle {
   resetView(): void;
   /** Current camera position and orbit target, render units (m). */
   cameraPose(): { position: Vec3; target: Vec3 };
-  /** Copies body poses from the simulation, updates the camera controls, and draws. */
-  render(): void;
+  /**
+   * Asks for a redraw on the next {@link render}. Cheap: many requests in one frame cost one draw.
+   * Call it after any visible change the scene cannot see by itself (see {@link SceneHandle}).
+   */
+  requestRender(): void;
+  /**
+   * Called once per display frame. Updates the camera controls (damping keeps moving the camera
+   * for a while after the pointer is released), then, only if something visible changed, copies
+   * the views' poses from the simulation and draws. `simStateKey` identifies the simulation state
+   * the views read (e.g. the simulated frame number): a key different from the last one draws.
+   * Returns whether this frame drew.
+   */
+  render(simStateKey?: string): boolean;
+  /** Frames drawn so far (for the debug overlay's render rate and the e2e test hook). */
+  readonly renderedFrames: number;
   dispose(): void;
 }
 
@@ -165,6 +193,25 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   controls.maxPolarAngle = Math.PI / 2 - 0.02; // stay above the ground
   controls.keyPanSpeed = 20;
   controls.listenToKeyEvents(canvas); // arrows pan, Shift + arrows rotate, while focused
+  // Render on demand (#44). Camera moves (pointer, wheel, keys, the +/− zoom below, damping) are
+  // found by comparing the camera with its pose at the last draw, not by OrbitControls' 'change'
+  // event, which is wrong both ways at stick scale: it ignores moves under about 1 mm (visible
+  // when the camera is 3 cm away), and at the closest zoom it fires every frame without moving.
+  const gate = new RenderGate();
+  const requestRender = () => gate.request();
+  const drawnPosition = new THREE.Vector3();
+  const drawnQuaternion = new THREE.Quaternion();
+  const drawnTarget = new THREE.Vector3();
+  /** Whether the camera moved visibly since the last draw (well under a pixel counts as not). */
+  const cameraMovedSinceDraw = (): boolean => {
+    // 1e-5 of the orbit distance, and 1e-5 rad: about 0.01 px on a 720 px tall view.
+    const tolerance = 1e-5 * camera.position.distanceTo(controls.target);
+    return (
+      camera.position.distanceToSquared(drawnPosition) > tolerance * tolerance ||
+      controls.target.distanceToSquared(drawnTarget) > tolerance * tolerance ||
+      8 * (1 - Math.abs(camera.quaternion.dot(drawnQuaternion))) > 1e-10
+    );
+  };
   const onZoomKey = (event: KeyboardEvent) => {
     // OrbitControls' dollyOut shrinks the orbit radius (moves closer) and dollyIn grows it.
     if (event.key === '+' || event.key === '=') controls.dollyOut(KEY_ZOOM_STEP);
@@ -218,6 +265,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     geometry: THREE.BufferGeometry;
     material: THREE.MeshStandardMaterial;
     highlight: (() => boolean) | undefined;
+    /** The highlight as last read; `render()` reads it every frame and redraws on a change. */
+    glowing: boolean;
     mesh: THREE.Mesh;
     onPick: (() => void) | undefined;
   }[] = [];
@@ -246,6 +295,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   const hitMaterial = new THREE.MeshBasicMaterial({ visible: false });
   disposables.push(pressMaterial, hitMaterial);
   const arrowDirection = new THREE.Vector3();
+  const scratchColor = new THREE.Color();
 
   const syncViews = () => {
     for (const { source, mesh } of views) {
@@ -255,7 +305,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       mesh.quaternion.set(q.x, q.y, q.z, q.w);
     }
     // Deformed in place, straight into the attribute arrays, with no per-frame objects (#31).
-    for (const { source, deformer, colorizer, geometry, material, highlight } of stickViews) {
+    for (const { source, deformer, colorizer, geometry, material, glowing } of stickViews) {
       const position = geometry.getAttribute('position') as THREE.BufferAttribute;
       const normal = geometry.getAttribute('normal') as THREE.BufferAttribute;
       const colors = geometry.getAttribute('color') as THREE.BufferAttribute;
@@ -266,7 +316,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       position.needsUpdate = true;
       normal.needsUpdate = true;
       geometry.computeBoundingSphere();
-      material.emissiveIntensity = highlight?.() ? SLIP_GLOW_INTENSITY : 0;
+      material.emissiveIntensity = glowing ? SLIP_GLOW_INTENSITY : 0;
     }
     for (const { read, radius, group, arrow } of pressViews) {
       const state = read();
@@ -337,10 +387,27 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointermove', onPointerMove);
 
-  const render = () => {
-    syncViews();
+  const render = (simStateKey?: string): boolean => {
+    // Every frame, so damping keeps easing the camera.
     controls.update();
+    if (cameraMovedSinceDraw()) gate.request();
+    // A highlight can change without a sim step (e.g. the debug overlay turns stability tracking
+    // on or off while paused). Reading it is cheap; drawing is not, so compare first.
+    for (const view of stickViews) {
+      const glowing = view.highlight?.() ?? false;
+      if (glowing !== view.glowing) {
+        view.glowing = glowing;
+        gate.request();
+      }
+    }
+    if (simStateKey !== undefined) gate.noteState(simStateKey);
+    if (!gate.consume()) return false;
+    syncViews();
     renderer.render(scene, camera);
+    drawnPosition.copy(camera.position);
+    drawnQuaternion.copy(camera.quaternion);
+    drawnTarget.copy(controls.target);
+    return true;
   };
 
   const resize = () => {
@@ -349,11 +416,14 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+    requestRender(); // setSize clears the canvas
   };
 
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
   resize();
+  // A restored context has a blank canvas.
+  canvas.addEventListener('webglcontextrestored', requestRender);
 
   return {
     addBoxView(source, h, color = STICK_COLOR) {
@@ -370,6 +440,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       views.push({ source, mesh });
       viewObjects.push(mesh);
       viewDisposables.push(geometry, material);
+      requestRender();
     },
     addStickView(source, params, color = STICK_COLOR, onPick, options = {}) {
       const template = buildStickMeshTemplate({
@@ -403,6 +474,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       mesh.receiveShadow = true;
       scene.add(mesh);
       const deformer = new StickMeshDeformer(template, params.segmentLength);
+      const relaxedColor = new THREE.Color(color);
       const colorizer = new TensionColorizer(
         template.ringS,
         template.vertexRing,
@@ -421,17 +493,22 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
         geometry,
         material,
         highlight: options.highlight,
+        glowing: options.highlight?.() ?? false,
         mesh,
         onPick,
       });
       viewObjects.push(mesh);
       viewDisposables.push(geometry, material);
       syncViews(); // valid geometry (and bounds) before the first frame
+      requestRender();
       return {
         setColor(c) {
-          // The material stays white; the vertex colours carry the stick colour.
+          // The material stays white; the vertex colours carry the stick colour. The next
+          // draw repaints them (`syncViews`).
+          if (relaxedColor.equals(scratchColor.set(c))) return;
+          relaxedColor.copy(scratchColor);
           colorizer.setRelaxedColor(linearRgb(c));
-          syncViews();
+          requestRender();
         },
       };
     },
@@ -473,6 +550,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
         arrow.cone.material as THREE.Material,
       );
       syncViews();
+      requestRender();
     },
     clearViews() {
       for (const object of viewObjects) scene.remove(object);
@@ -483,9 +561,11 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       stickViews.length = 0;
       pressViews.length = 0;
       canvas.style.cursor = '';
+      requestRender();
     },
     setGroundColor(color) {
       groundMaterial.color.set(color);
+      requestRender();
     },
     resetView() {
       // With damping on, leftover rotate/pan momentum would keep moving the camera after the
@@ -494,15 +574,21 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       controls.update();
       controls.reset();
       controls.enableDamping = true;
+      requestRender(); // the next frame would see the move; this also covers no move
     },
     cameraPose() {
       const { x, y, z } = camera.position;
       const t = controls.target;
       return { position: { x, y, z }, target: { x: t.x, y: t.y, z: t.z } };
     },
+    requestRender,
     render,
+    get renderedFrames() {
+      return gate.drawnFrames;
+    },
     dispose() {
       observer.disconnect();
+      canvas.removeEventListener('webglcontextrestored', requestRender);
       canvas.removeEventListener('keydown', onZoomKey);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointerup', onPointerUp);

@@ -5,6 +5,9 @@ weight: 1
 
 - **Date:** 2026-11-29
 - **Status:** Proposed
+- **Amended:** 2026-11-29, [ADR 005](adr-005-hinges-stay-the-default-joint.md): §2's hinges stay
+  the default joint; [ADR 004](adr-004-twisting-joints-for-woven-sticks.md)'s twisting joints are
+  used only for woven sticks and the builder's bent sticks
 
 ## Context
 

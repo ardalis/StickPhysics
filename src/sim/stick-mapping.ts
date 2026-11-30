@@ -80,8 +80,13 @@ export interface StickSimOptions {
   readonly dampingRatio?: number;
   /**
    * Let the joints twist about the stick's long axis on a torsion spring (k = GJ/ℓ), as well as
-   * bend (ADR 004). Off by default (ADR 001's hinges lock twist). Woven sticks need it: without
-   * twist, sloped planks meet edge to face where they cross and the weave rolls apart.
+   * bend (ADR 004). Off by default (ADR 001's hinges lock twist), and it stays off (ADR 005).
+   * Woven sticks need it: without twist, sloped planks meet edge to face where they cross and the
+   * weave rolls apart. It is on for `buildWeave` (unless told otherwise) and for the builder's
+   * bent sticks (`createStickOnProfile` via the scene description); every straight stick, press
+   * point scene and validated preset uses hinges. Twist joints also twist a planar bend by a few
+   * mrad and slow a stick's roll with × 10 long-axis inertia, so do not turn them on for sticks
+   * that do not cross other sticks.
    */
   readonly torsion?: boolean;
 }
@@ -303,6 +308,8 @@ export const MAX_JOINT_FREQUENCY = jointFrequency(
   mapStickToSim(STICK_PRESETS.standard, {
     segmentCount: STICK_SIM_TUNING.segmentCount,
     bendInertiaScale: STICK_SIM_TUNING.bendInertiaScale,
+    // The bend frequency does not depend on twist, and the twist branch reads this constant.
+    torsion: false,
   }),
 );
 
@@ -313,7 +320,9 @@ export const MAX_JOINT_FREQUENCY = jointFrequency(
  */
 export function bendInertiaScaleFor(def: StickDefinition, segmentCount: number): number {
   assertSegmentCount(segmentCount);
-  const unscaled = jointFrequency(mapStickToSim(def, { segmentCount, bendInertiaScale: 1 }));
+  const unscaled = jointFrequency(
+    mapStickToSim(def, { segmentCount, bendInertiaScale: 1, torsion: false }),
+  );
   return Math.max(STICK_SIM_TUNING.bendInertiaScale, (unscaled / MAX_JOINT_FREQUENCY) ** 2);
 }
 

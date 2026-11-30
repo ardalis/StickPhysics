@@ -188,13 +188,16 @@ startFrameDriver((dt) => {
   }
   // Render on demand (#44): the views read the simulated frame and the press points, so a new
   // frame (play, Step, Settle) or press point change redraws. Everything else visible asks for
-  // its own redraw (see `SceneHandle`); a reset asks in `loadScene`.
-  // A replay (#29) redraws as its shown time moves.
+  // its own redraw (see `SceneHandle`); a reset asks in `loadScene`. While playing, stick views
+  // draw between frames by the loop's α (#30), which redraws every display frame; paused, α is
+  // undefined and an idle page stays idle. A replay (#29) pauses the sim, so its views snap to
+  // the replayed poses, and redraws as its shown time moves.
+  const frame = scene?.world.frameCount;
   const drew =
     view?.render(
-      scene
-        ? `${scene.world.frameCount}:${scene.pressPoints?.version ?? 0}${replay?.renderKey ?? ''}`
-        : '',
+      scene ? `${frame}:${scene.pressPoints?.version ?? 0}${replay?.renderKey ?? ''}` : '',
+      frame,
+      sim?.interpolationAlpha,
     ) ?? false;
   fps.record(dt, drew);
 });
@@ -250,9 +253,10 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
     // The woven bomb (#15) saves itself once armed, so Reset returns to the armed bomb.
     d.weave?.bind(controller);
     d.weave?.onArmed(() => simControls.refresh());
-    // A restore can return to the frame number already drawn, with different poses.
-    controller.onReset(() => view?.requestRender());
-    // The last seconds, for replay (#29).
+    // A restore can return to the frame number already drawn, with different poses; and the
+    // views must jump to the restored poses, not glide there from the old ones (#30).
+    controller.onReset(() => view?.snapPoses());
+    // The last seconds, for replay (#29). Entering or leaving it jumps the views, too.
     recorder = new PoseRecorder(d.world, {
       sticks: d.sticks.map((s) => s.stick),
       pressPoints: d.pressPoints,
@@ -262,6 +266,11 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
       recorder,
       playback: controller,
       liveKey: () => `${d.world.frameCount}:${d.pressPoints?.version ?? 0}`,
+    });
+    let wasActive = false;
+    session.onChange(({ active }) => {
+      if (active !== wasActive) view?.snapPoses();
+      wasActive = active;
     });
   } catch (error) {
     session?.dispose();

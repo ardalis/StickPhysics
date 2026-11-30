@@ -70,6 +70,44 @@ test('a playing scene draws, a paused one goes idle, and the overlay says so', a
   await expect(fps).toHaveText('idle');
 });
 
+test('slow motion draws every display frame, between physics frames (#30)', async ({ page }) => {
+  const slider = page.getByRole('slider', { name: 'Time scale' });
+  await slider.fill('0.05');
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.sim!.timeScale))
+    .toBeCloseTo(0.05, 9);
+  // Over 60 display frames, count draws and new physics frames. At 0.05× a 60 Hz display gets a
+  // new physics frame only every 5 display frames; the interpolated pose changes on all of them.
+  const counts = await page.evaluate(
+    () =>
+      new Promise<{ display: number; drawn: number; simFrames: number }>((resolve) => {
+        const hook = window.__stickPhysics!;
+        const drawn0 = hook.render!.frames;
+        const sim0 = hook.sim!.frameCount;
+        let display = 0;
+        const tick = () => {
+          if (++display < 60) {
+            requestAnimationFrame(tick);
+            return;
+          }
+          resolve({
+            display,
+            drawn: hook.render!.frames - drawn0,
+            simFrames: hook.sim!.frameCount - sim0,
+          });
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+  test.info().annotations.push({ type: 'slow-motion frames', description: JSON.stringify(counts) });
+  // A display frame or two may fall between the two counters' reads.
+  expect(counts.drawn).toBeGreaterThanOrEqual(counts.display - 2);
+
+  // Paused in slow motion: nothing interpolates, so the page goes idle.
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await expectIdle(page);
+});
+
 test('changes made while paused are drawn', async ({ page }) => {
   // Ten changes, each waiting for the page to go idle again; see expectIdle.
   test.slow();

@@ -178,6 +178,41 @@ describe('FixedStepLoop.simSpeed', () => {
   });
 });
 
+describe('FixedStepLoop.alpha (#30)', () => {
+  it('is the fraction of the next frame accumulated, and 0 after reset', () => {
+    const { loop } = counted();
+    expect(loop.alpha).toBe(0);
+    loop.advance(0.5 * FRAME_DT);
+    expect(loop.alpha).toBeCloseTo(0.5, 12);
+    loop.advance(0.75 * FRAME_DT); // 1.25 frames: one runs, 0.25 is left
+    expect(loop.alpha).toBeCloseTo(0.25, 12);
+    loop.reset();
+    expect(loop.alpha).toBe(0);
+  });
+
+  it('advances smoothly in slow motion, a new frame every 5 display frames at 0.05×', () => {
+    const { loop, counter } = counted({ timeScale: 0.05 });
+    const alphas: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      loop.advance(DISPLAY_60HZ);
+      alphas.push(loop.alpha);
+    }
+    expect(counter.steps).toBe(2);
+    // 0.05 × 1/60 s is 0.2 of a 1/240 s frame per display frame.
+    expect(alphas.map((a) => Number(a.toFixed(6)))).toEqual([
+      0.2, 0.4, 0.6, 0.8, 0, 0.2, 0.4, 0.6, 0.8, 0,
+    ]);
+  });
+
+  it('stays below 1 when the backlog is dropped', () => {
+    const { loop } = counted({ maxStepsPerTick: 2 });
+    loop.advance(10.5 * FRAME_DT);
+    expect(loop.alpha).toBeGreaterThanOrEqual(0);
+    expect(loop.alpha).toBeLessThan(1);
+    expect(loop.alpha).toBeCloseTo(0.5, 9);
+  });
+});
+
 describe('FixedStepLoop options', () => {
   it('rejects invalid configuration', () => {
     const step = () => {};

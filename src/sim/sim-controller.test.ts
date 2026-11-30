@@ -78,6 +78,19 @@ describe('SimController playback', () => {
     expect(clampTimeScale(0.3)).toBe(0.3);
   });
 
+  it('reports the loop alpha while playing and none while paused (#30)', () => {
+    const { controller } = setup();
+    controller.advance(FRAME / 2);
+    expect(controller.interpolationAlpha).toBeCloseTo(0.5, 9);
+    controller.pause();
+    expect(controller.interpolationAlpha).toBeUndefined();
+    controller.play(); // play() starts accumulating afresh
+    expect(controller.interpolationAlpha).toBe(0);
+    controller.advance(FRAME / 4);
+    controller.reset();
+    expect(controller.interpolationAlpha).toBe(0);
+  });
+
   it('clamps a time scale passed to the constructor', () => {
     const { controller } = setup({ loop: { timeScale: 0 } });
     expect(controller.timeScale).toBe(MIN_TIME_SCALE);

@@ -19,7 +19,10 @@ afterEach(() => {
 });
 
 /** A box resting on a static slab tilted by `angle` (rad) about z. */
-function boxOnIncline(angle: number, mu = MU): { world: PhysicsWorld; slab: SimBody; box: SimBody } {
+function boxOnIncline(
+  angle: number,
+  mu = MU,
+): { world: PhysicsWorld; slab: SimBody; box: SimBody } {
   const world = new PhysicsWorld();
   worlds.push(world);
   const rotation: Quat = { x: 0, y: 0, z: Math.sin(angle / 2), w: Math.cos(angle / 2) };
@@ -101,6 +104,10 @@ describe('readContacts', () => {
   });
 
   it('skips unloaded contacts in the summary', () => {
-    expect(summarizeFriction([])).toEqual({ loadedContacts: 0, maxUtilization: 0, nearSlipping: 0 });
+    expect(summarizeFriction([])).toEqual({
+      loadedContacts: 0,
+      maxUtilization: 0,
+      nearSlipping: 0,
+    });
   });
 });

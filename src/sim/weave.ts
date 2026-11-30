@@ -16,14 +16,22 @@
  *    other as they try to straighten, which is how a woven bomb is loaded by hand, and the
  *    simulation finds the equilibrium. No kinematic bodies, pins or sleeping are involved.
  *
- * Sticks are built with twisting joints (`StickSimOptions.torsion`, ADR 003) unless the caller
+ * Sticks are built with twisting joints (`StickSimOptions.torsion`, ADR 004) unless the caller
  * says otherwise: with ADR 001's twist-locked hinges, sloped planks meet edge to face where they
- * cross and every weave we tried rolled apart (ADR 003 has the measurements).
+ * cross and every weave we tried rolled apart (ADR 004 has the measurements).
  *
  * Headless; sim units (cm, kg, s). #14's presets build on {@link BASKET_WEAVE}.
  */
 import { withTemps } from './jolt-memory';
-import { addVec3, multiplyQuat, quatFromAxisAngle, rotateVec3, vec3, type Quat, type Vec3 } from './math';
+import {
+  addVec3,
+  multiplyQuat,
+  quatFromAxisAngle,
+  rotateVec3,
+  vec3,
+  type Quat,
+  type Vec3,
+} from './math';
 import { createStick, type SegmentPose, type SegmentedStick } from './stick-body';
 import { DEFAULT_STICK, type StickDefinition } from './stick-definition';
 import { mapStickToSim, type StickSimOptions } from './stick-mapping';
@@ -128,8 +136,7 @@ export const PROFILE_DEGREE = 5;
 export const DEFAULT_WEAVE_CLEARANCE = 0.01;
 
 /** Heading → rotation about +y. */
-export const headingRotation = (heading: number): Quat =>
-  quatFromAxisAngle(vec3(0, 1, 0), heading);
+export const headingRotation = (heading: number): Quat => quatFromAxisAngle(vec3(0, 1, 0), heading);
 
 /**
  * A plain (basket) weave: `count` sticks along x (rows) and `count` along z (columns), `spacing`
@@ -175,7 +182,7 @@ export function basketWeave(name: string, count: number, spacing: number): Weave
  * Smaller and diagonal weaves do not hold: a four-stick weave in which every stick crosses the
  * other three, a five-stick pentagram and a six-stick hexagram all relax to straight sticks
  * stacked at a tilt, because with three or more directions tilted straight sticks can satisfy
- * the crossings (ADR 003).
+ * the crossings (ADR 004).
  */
 export const BASKET_WEAVE: WeaveDesign = Object.freeze(
   basketWeave('basket-3x3', 3, 3 * mapStickToSim(DEFAULT_STICK).segmentLength),
@@ -395,8 +402,7 @@ function cornerDeviation(
       // Corner = A·d_over + B·d_under from the crossing point, on both sticks' edges.
       const a = (ia * sizes[under]!.width) / (2 * sin);
       const b = (ib * sizes[c.over]!.width) / (2 * sin);
-      const gap =
-        heightAt(pOver, sOver + a + b * c.cos) - heightAt(pUnder, sUnder + a * c.cos + b);
+      const gap = heightAt(pOver, sOver + a + b * c.cos) - heightAt(pUnder, sUnder + a * c.cos + b);
       min = Math.min(min, gap - centre);
     }
   }

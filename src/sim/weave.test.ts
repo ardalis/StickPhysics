@@ -148,7 +148,8 @@ function holdAndMeasure(world: PhysicsWorld, weave: Weave, settleTime: number): 
     );
     const loaded = contacts.filter((c) => c.normalForce >= LOAD_BEARING_FORCE);
     loadBearingContacts = Math.max(loadBearingContacts, loaded.length);
-    for (const c of loaded) maxLoadBearingUtilization = Math.max(maxLoadBearingUtilization, c.utilization);
+    for (const c of loaded)
+      maxLoadBearingUtilization = Math.max(maxLoadBearingUtilization, c.utilization);
     lightContactsAtLimit = Math.max(
       lightContactsAtLimit,
       contacts.filter((c) => c.normalForce < LOAD_BEARING_FORCE && c.utilization >= 0.99).length,
@@ -179,18 +180,6 @@ describe('BASKET_WEAVE: a six-stick bomb held by friction', () => {
     ({ world, weave } = buildScene());
     const settleTime = tensionAndSettle(world, weave);
     result = holdAndMeasure(world, weave, settleTime);
-    // The numbers the PR and ADR 003 quote.
-    console.info('basket weave hold', {
-      settleTime: result.settleTime.toFixed(3),
-      storedMilliJoules: (result.storedAtSettle * 0.1).toFixed(2),
-      maxKeJoules: (result.maxKe * 1e-4).toExponential(2),
-      inPlaneMicrons: (result.maxInPlane * 1e4).toFixed(1),
-      verticalMicrons: (result.maxVertical * 1e4).toFixed(1),
-      maxLoadBearingUtilization: result.maxLoadBearingUtilization.toFixed(3),
-      loadBearingContacts: result.loadBearingContacts,
-      lightContactsAtLimit: result.lightContactsAtLimit,
-      maxStressRatio: result.maxStressRatio.toFixed(3),
-    });
   }, 120_000);
 
   afterAll(() => world?.dispose());
@@ -293,9 +282,15 @@ describe('basketWeave', () => {
     const sizes = BASKET_WEAVE.sticks.map(() => ({ length: 11.4, thickness: 0.2, width: 1 }));
     const missing = { ...BASKET_WEAVE, crossings: BASKET_WEAVE.crossings.slice(1) };
     expect(() => planWeave(missing, sizes)).toThrow(/not listed/);
-    const twice = { ...BASKET_WEAVE, crossings: [...BASKET_WEAVE.crossings, BASKET_WEAVE.crossings[0]!] };
+    const twice = {
+      ...BASKET_WEAVE,
+      crossings: [...BASKET_WEAVE.crossings, BASKET_WEAVE.crossings[0]!],
+    };
     expect(() => planWeave(twice, sizes)).toThrow(/twice/);
-    const parallel = { ...BASKET_WEAVE, crossings: [...BASKET_WEAVE.crossings, { a: 0, b: 1, over: 0 }] };
+    const parallel = {
+      ...BASKET_WEAVE,
+      crossings: [...BASKET_WEAVE.crossings, { a: 0, b: 1, over: 0 }],
+    };
     expect(() => planWeave(parallel, sizes)).toThrow(/do not cross/);
   });
 });

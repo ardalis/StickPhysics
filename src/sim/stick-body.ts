@@ -20,14 +20,17 @@ import {
   IDENTITY_QUAT,
   addVec3,
   conjugateQuat,
-  multiplyQuat,
   rotateVec3,
   vec3,
   type Quat,
   type Vec3,
 } from './math';
 import type { StickDefinition } from './stick-definition';
-import { angularStiffnessFromSim } from './units';
+import {
+  jointAnglesFromRotations,
+  stressRatioPerRadian,
+  twistAnglesFromRotations,
+} from './tension';
 import {
   SEGMENT_BEND_AXIS,
   SEGMENT_LONG_AXIS,
@@ -48,8 +51,6 @@ import {
 const SEGMENT_THICKNESS_AXIS: Vec3 = Object.freeze(vec3(0, 1, 0));
 /** Any perpendicular to the hinge axis works as the hinge's zero-angle reference. */
 const SEGMENT_NORMAL_AXIS: Vec3 = SEGMENT_LONG_AXIS;
-/** Modulus of rupture used by {@link SegmentedStick.jointStressRatios}, Pa (birch, domain skill). */
-export const MODULUS_OF_RUPTURE_PA = 100e6;
 /** Convex radius as a fraction of the half-thickness (ADR 001: ≤ 10%). */
 const CONVEX_RADIUS_FRACTION = 0.1;
 
@@ -188,16 +189,12 @@ export class SegmentedStick {
 
   /**
    * Peak bending stress at each joint as a fraction of birch's modulus of rupture
-   * ({@link MODULUS_OF_RUPTURE_PA}): σ = M·c/I with M = k·θ and c = t/2. 1 is where a real stick
+   * (`MODULUS_OF_RUPTURE_PA`, `tension.ts`): σ = M·c/I with M = k·θ and c = t/2. 1 is where a real stick
    * would snap (the simulation does not break sticks).
    */
   jointStressRatios(): number[] {
-    const si = this.params.si;
-    const k = angularStiffnessFromSim(this.params.jointStiffness); // N·m/rad
-    const c = si.thickness / 2;
-    return this.jointAngles().map(
-      (theta) => (Math.abs(k * theta) * c) / si.secondMomentOfArea / MODULUS_OF_RUPTURE_PA,
-    );
+    const perRadian = stressRatioPerRadian(this.params);
+    return this.jointAngles().map((theta) => Math.abs(theta) * perRadian);
   }
 
   /**
@@ -236,43 +233,7 @@ export class SegmentedStick {
   }
 }
 
-/**
- * Splits the relative rotation of consecutive segments into swing · twist, with the twist about
- * the segment x (long) axis, as Jolt's six-DOF constraint does. q and −q fold to the same angles.
- */
-function swingTwist(a: Quat, b: Quat): { bend: number; twist: number } {
-  const rel = multiplyQuat(conjugateQuat(a), b);
-  const sign = rel.w < 0 ? -1 : 1;
-  const tx = sign * rel.x;
-  const tw = sign * rel.w;
-  const twist = 2 * Math.atan2(tx, tw);
-  const n = Math.hypot(tx, tw);
-  if (n < 1e-12) return { bend: Math.PI, twist }; // a half turn of swing; never in practice
-  // swing = rel · twist⁻¹ with twist = (tx, 0, 0, tw)/n; only its z and w parts are needed.
-  const qx = tx / n;
-  const qw = tw / n;
-  const sz = sign * (rel.z * qw + rel.y * qx);
-  const sw = sign * (rel.w * qw + rel.x * qx);
-  return { bend: 2 * Math.atan2(sz, sw), twist };
-}
-
-/** Bend angle about the segment z axis between consecutive rotations (the swing part), rad. */
-export function jointAnglesFromRotations(rotations: readonly Quat[]): number[] {
-  const angles: number[] = [];
-  for (let i = 0; i + 1 < rotations.length; i++) {
-    angles.push(swingTwist(rotations[i]!, rotations[i + 1]!).bend);
-  }
-  return angles;
-}
-
-/** Twist angle about the segment x axis between consecutive rotations, rad. */
-export function twistAnglesFromRotations(rotations: readonly Quat[]): number[] {
-  const angles: number[] = [];
-  for (let i = 0; i + 1 < rotations.length; i++) {
-    angles.push(swingTwist(rotations[i]!, rotations[i + 1]!).twist);
-  }
-  return angles;
-}
+export { jointAnglesFromRotations, twistAnglesFromRotations };
 
 /** Builds a straight segmented stick from `def` at `options.position`. */
 export function createStick(
@@ -370,7 +331,7 @@ export function createStick(
 }
 
 /**
- * A joint that bends about z and twists about x on springs (ADR 003): a six-DOF constraint with
+ * A joint that bends about z and twists about x on springs (ADR 004): a six-DOF constraint with
  * every translation and the stiff width-wise bend (y) locked, and position motors with
  * `StiffnessAndDamping` springs on x (k_t = GJ/ℓ) and z (k = EI/ℓ). Same anchors and space as
  * the hinge.

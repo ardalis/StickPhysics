@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { SimStats } from '../sim/sim-controller';
+import type { SimStats, StabilityReport } from '../sim/sim-controller';
 import { energyToSim } from '../sim/units';
-import { formatMillijoules, formatOverlayRows } from './debug-overlay';
+import {
+  formatFriction,
+  formatMillijoules,
+  formatOverlayRows,
+  formatSettled,
+} from './debug-overlay';
 
 const STATS: SimStats = {
   time: 1.5,
@@ -14,6 +19,7 @@ const STATS: SimStats = {
   contactCount: 1,
   kineticEnergy: energyToSim(0.00123), // 1.23 mJ
   elasticEnergy: undefined,
+  stability: undefined,
 };
 
 const values = (rows: ReturnType<typeof formatOverlayRows>) =>
@@ -29,6 +35,8 @@ describe('formatOverlayRows', () => {
       contacts: '1',
       kinetic: '1.23 mJ',
       elastic: 'n/a',
+      settled: '—',
+      friction: '—',
     });
   });
 
@@ -54,5 +62,37 @@ describe('formatMillijoules', () => {
     expect(formatMillijoules(energyToSim(1.23456e-6))).toBe('0.00123 mJ');
     expect(formatMillijoules(energyToSim(0.5))).toBe('500 mJ');
     expect(formatMillijoules(energyToSim(2.8e-15))).toBe('< 0.001 mJ'); // no '2.8e-12'
+  });
+});
+
+describe('stability rows (#13)', () => {
+  const report: StabilityReport = {
+    settled: false,
+    restingFor: 0,
+    maxSpeed: 0.123,
+    friction: { loadedContacts: 9, maxUtilization: 0.374, nearSlipping: 0 },
+    slipping: new Set(),
+  };
+
+  it('shows whether the structure has settled', () => {
+    expect(formatSettled(report)).toBe('no (1.2 mm/s)');
+    expect(formatSettled({ ...report, maxSpeed: 31 })).toBe('no (0.310 m/s)');
+    expect(formatSettled({ ...report, settled: true, restingFor: 2.34 })).toBe('yes (2.3 s)');
+  });
+
+  it('shows the highest friction use and the contacts near slipping', () => {
+    expect(formatFriction(report)).toBe('max 0.37');
+    expect(formatFriction({ ...report, friction: { ...report.friction, nearSlipping: 2 } })).toBe(
+      'max 0.37 · 2 near slip',
+    );
+    expect(formatFriction({ ...report, friction: { ...report.friction, loadedContacts: 0 } })).toBe(
+      'no contacts',
+    );
+  });
+
+  it('shows the rows in the overlay', () => {
+    const v = values(formatOverlayRows({ ...STATS, stability: report }, 60));
+    expect(v.settled).toBe('no (1.2 mm/s)');
+    expect(v.friction).toBe('max 0.37');
   });
 });

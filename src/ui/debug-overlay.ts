@@ -1,9 +1,10 @@
-import type { SimStats } from '../sim/sim-controller';
+import type { SimStats, StabilityReport } from '../sim/sim-controller';
 import { energyFromSim } from '../sim/units';
 
 /**
- * The debug overlay (#11): FPS, sim time and speed, body and contact counts, and total kinetic
- * and elastic energy. Elastic energy shows "n/a" when no
+ * The debug overlay (#11): FPS, sim time and speed, body and contact counts, total kinetic and
+ * elastic energy, and stability (#13): whether the structure has settled, and how close its
+ * contacts are to slipping (the highest |F_t| / (μ·F_n), and how many are at 0.9 or more). Elastic energy shows "n/a" when no
  * `ElasticEnergySource` is set on the `SimController`; the app sums its sticks' bending energy.
  *
  * Not a live region: values change several times a second and would flood a screen reader.
@@ -56,7 +57,31 @@ export function formatOverlayRows(
           : formatMillijoules(stats.elasticEnergy)
         : dash,
     },
+    { id: 'settled', label: 'Settled', value: formatSettled(stats?.stability) },
+    { id: 'friction', label: 'Friction use', value: formatFriction(stats?.stability) },
   ];
+}
+
+/** "yes (2.3 s)", or "no (1.2 mm/s)" with the fastest body's speed. */
+export function formatSettled(stability: StabilityReport | undefined): string {
+  if (!stability) return '—';
+  if (stability.settled) return `yes (${stability.restingFor.toFixed(1)} s)`;
+  return `no (${formatSpeed(stability.maxSpeed)})`;
+}
+
+/** "max 0.35", plus "· 2 near slip" when any loaded contact is at 0.9 of its limit or more. */
+export function formatFriction(stability: StabilityReport | undefined): string {
+  if (!stability) return '—';
+  const f = stability.friction;
+  if (f.loadedContacts === 0) return 'no contacts';
+  const near = f.nearSlipping > 0 ? ` · ${f.nearSlipping} near slip` : '';
+  return `max ${f.maxUtilization.toFixed(2)}${near}`;
+}
+
+/** Sim speed (cm/s) → "1.2 mm/s" (three significant figures). */
+function formatSpeed(cmPerSecond: number): string {
+  const mm = cmPerSecond * 10;
+  return mm >= 100 ? `${(mm / 1000).toPrecision(3)} m/s` : `${Number(mm.toPrecision(2))} mm/s`;
 }
 
 /** Smallest energy shown as a number, mJ; below it (e.g. resting jitter) shows "< 0.001 mJ". */

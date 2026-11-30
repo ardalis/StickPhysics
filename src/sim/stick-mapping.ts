@@ -80,13 +80,13 @@ export interface StickSimOptions {
   readonly dampingRatio?: number;
   /**
    * Let the joints twist about the stick's long axis on a torsion spring (k = GJ/ℓ), as well as
-   * bend (ADR 003). Off by default (ADR 001's hinges lock twist). Woven sticks need it: without
+   * bend (ADR 004). Off by default (ADR 001's hinges lock twist). Woven sticks need it: without
    * twist, sloped planks meet edge to face where they cross and the weave rolls apart.
    */
   readonly torsion?: boolean;
 }
 
-/** Torsion (twist) joint constants, for {@link StickSimOptions.torsion} (ADR 003). */
+/** Torsion (twist) joint constants, for {@link StickSimOptions.torsion} (ADR 004). */
 export const STICK_TORSION = Object.freeze({
   /**
    * Shear modulus along the grain as a fraction of Young's modulus. Birch: G_LT ≈ 0.6–0.9 GPa
@@ -143,7 +143,7 @@ export interface StickSimParameters {
   /** The ζ used for `jointDamping`. */
   readonly dampingRatio: number;
 
-  /** Whether the joints also twist (ADR 003). The twist values below are 0 when false. */
+  /** Whether the joints also twist (ADR 004). The twist values below are 0 when false. */
   readonly torsion: boolean;
   /** Twist spring stiffness k_t = G·J/ℓ, sim angular stiffness. */
   readonly twistStiffness: number;
@@ -206,11 +206,13 @@ export function mapStickToSim(
   const effectiveInertia = bendInertia / 2;
   const damping = dampingRatio * 2 * Math.sqrt(stiffness * effectiveInertia); // N·m·s/rad
 
-  // Twist (ADR 003): k_t = G·J/ℓ; the long-axis inertia is scaled only as far as the joint
+  // Twist (ADR 004): k_t = G·J/ℓ; the long-axis inertia is scaled only as far as the joint
   // frequency ceiling needs (twist inertia also slows a stick's roll, so keep it small).
   const torsion = options.torsion === true;
   const twistStiffness = torsion
-    ? (STICK_TORSION.shearModulusRatio * si.youngsModulus * torsionConstant(si.width, si.thickness)) /
+    ? (STICK_TORSION.shearModulusRatio *
+        si.youngsModulus *
+        torsionConstant(si.width, si.thickness)) /
       segLength
     : 0;
   const twistInertiaScale = torsion

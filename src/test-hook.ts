@@ -59,6 +59,20 @@ export interface SimTestHook {
   readonly pressPoints: readonly PressPointSnapshot[];
   /** True once every remaining press point has ramped in (always true without press points). */
   readonly pressRampComplete: boolean;
+  /** Stability readout (#13); tracked only while the debug overlay is shown. */
+  readonly stability: StabilitySnapshot | undefined;
+}
+
+export interface StabilitySnapshot {
+  readonly settled: boolean;
+  /** s */
+  readonly restingFor: number;
+  /** Fastest body's peak point speed, cm/s. */
+  readonly maxSpeed: number;
+  /** Highest |F_t| / (μ·F_n) over loaded contacts. */
+  readonly maxFrictionUtilization: number;
+  readonly nearSlipping: number;
+  readonly loadedContacts: number;
 }
 
 export interface CameraTestHook {

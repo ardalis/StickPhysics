@@ -69,7 +69,7 @@ const overlay = createDebugOverlay(
   document.querySelector<HTMLElement>('#debug-overlay')!,
   // Contact counting slows stepping; only pay for it while the overlay shows it.
   (visible) => {
-    if (sim) sim.countContacts = visible;
+    if (sim) sim.countContacts = sim.trackStability = visible;
   },
 );
 const simControls = bindSimControls({
@@ -152,6 +152,7 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
         ...(sim && { timeScale: sim.timeScale }),
       },
       countContacts: overlay.visible,
+      trackStability: overlay.visible,
       elasticEnergySource: () => d.sticks.reduce((sum, s) => sum + s.stick.elasticEnergy(), 0),
     });
     // A restored snapshot says where the press points are; their JS-side state follows it.
@@ -180,7 +181,11 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
   stickPanel.enable();
   sceneControls.showPressPoints(demo.pressPoints?.list());
   try {
-    for (const s of demo.sticks) view?.addStickView(s.stick, s.stick.params, STICK_COLOR);
+    for (const s of demo.sticks) {
+      // Glows while one of its contacts is near slipping and the scene has not settled (#13).
+      const highlight = () => s.stick.segments.some((b) => controller.stability()?.slipping.has(b));
+      view?.addStickView(s.stick, s.stick.params, STICK_COLOR, { highlight });
+    }
     addPressPointViews(demo);
   } catch (error) {
     // A rendering failure: the new simulation runs, but drop any half-built views.
@@ -297,6 +302,19 @@ function simHook(demo: DemoScene, controller: SimController): SimTestHook {
     },
     get pressRampComplete() {
       return demo.pressPoints?.rampComplete ?? true;
+    },
+    get stability() {
+      const s = controller.stability();
+      return (
+        s && {
+          settled: s.settled,
+          restingFor: s.restingFor,
+          maxSpeed: s.maxSpeed,
+          maxFrictionUtilization: s.friction.maxUtilization,
+          nearSlipping: s.friction.nearSlipping,
+          loadedContacts: s.friction.loadedContacts,
+        }
+      );
     },
   };
 }

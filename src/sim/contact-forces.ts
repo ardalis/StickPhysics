@@ -113,7 +113,17 @@ export function readContacts(
       const body1 = byId.get(id1);
       const body2 = byId.get(id2);
       readings.push(
-        toReading(body1, body2, localNormal, local1, lambdas, lambdaN, Math.hypot(fx, fy), angular, h),
+        toReading(
+          body1,
+          body2,
+          localNormal,
+          local1,
+          lambdas,
+          lambdaN,
+          Math.hypot(fx, fy),
+          angular,
+          h,
+        ),
       );
     }
   }

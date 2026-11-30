@@ -7,5 +7,10 @@ import { isRunDir, runDistDir } from './dist-dir';
 export default async function globalTeardown(): Promise<void> {
   const dir = runDistDir();
   if (!isRunDir(dir)) return;
-  await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  try {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  } catch (error) {
+    // A locked file (antivirus, an indexer) must not fail a green run; the next run prunes it.
+    console.warn(`Could not delete ${dir}; the next e2e run will.`, error);
+  }
 }

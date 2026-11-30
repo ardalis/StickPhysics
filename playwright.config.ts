@@ -40,11 +40,15 @@ if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65_535) {
 process.env.E2E_DIST_DIR ??=
   process.env.CI || REUSE_SERVER ? 'dist' : `${E2E_DIST_ROOT}/${PORT}-${process.pid}`;
 const DIST_DIR = process.env.E2E_DIST_DIR;
-const BYPASS_LOCK = DIST_DIR === 'dist' ? '' : ' --bypass-lock';
-if (!/^[\w./-]+$/.test(DIST_DIR)) {
-  // It goes into a shell command line unquoted.
-  throw new Error(`E2E_DIST_DIR must be a plain relative path, not '${DIST_DIR}'.`);
+// The variable only carries the runner's choice to the workers. `vite build` empties its outDir
+// and the value goes into a shell command unquoted, so accept nothing else.
+const RUN_DIR_PREFIX = `${E2E_DIST_ROOT}/`;
+const isRunDirName = (dir: string) =>
+  dir.startsWith(RUN_DIR_PREFIX) && /^[\w-]+$/.test(dir.slice(RUN_DIR_PREFIX.length));
+if (DIST_DIR !== 'dist' && !isRunDirName(DIST_DIR)) {
+  throw new Error(`E2E_DIST_DIR must be 'dist' or '${E2E_DIST_ROOT}/<name>', not '${DIST_DIR}'.`);
 }
+const BYPASS_LOCK = DIST_DIR === 'dist' ? '' : ' --bypass-lock';
 const HOST = '127.0.0.1';
 const BASE_URL = `http://${HOST}:${PORT}/StickPhysics/`;
 

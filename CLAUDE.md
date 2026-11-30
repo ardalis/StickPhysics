@@ -23,7 +23,7 @@ labeled `story` and the tasks that implement them are their sub-issues.
   left alone. CI builds into and serves `dist/`. `E2E_PORT` pins the port; reusing a running
   `npm run preview` (which serves `dist/`) needs `E2E_REUSE_SERVER=1` plus its `E2E_PORT`. The
   run fails if the served page's build id (`<meta name="stickphysics-build">`) differs from the
-  `index.html` it built.
+  `index.html` it built (with reuse: `dist/index.html`).
 
 ## Working on issues
 

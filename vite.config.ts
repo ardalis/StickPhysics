@@ -26,6 +26,8 @@ function buildId(): Plugin {
 export default defineConfig({
   base: '/StickPhysics/',
   plugins: [buildId()],
+  // Local e2e runs build into .e2e-dist/ (#53); `npm run dev` must not watch those builds.
+  server: { watch: { ignored: ['**/.e2e-dist/**'] } },
   build: {
     target: 'es2022',
     // Three.js's WebGLRenderer alone is ~500 kB minified (~130 kB gzip), and Jolt's Emscripten

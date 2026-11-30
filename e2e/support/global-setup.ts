@@ -35,7 +35,9 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
   }
   const local = BUILD_ID.exec(localHtml)?.[1];
   if (!local) {
-    throw new Error(`${distIndex} has no build-id meta tag; rebuild it with \`npm run build\`.`);
+    throw new Error(
+      `${distIndex} has no build-id meta tag; run the tests again (or, when reusing, rebuild with \`npm run build\`).`,
+    );
   }
 
   const response = await fetch(baseURL, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });

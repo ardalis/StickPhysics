@@ -26,8 +26,13 @@ flaky 404s and missing assets.
 - **Build-id check points at the served directory.** `e2e/support/global-setup.ts` reads
   `$E2E_DIST_DIR/index.html` instead of `dist/index.html`.
 - **Cleanup.** A `globalTeardown` deletes the run's own directory (only if it is inside
-  `.e2e-dist/`). Global setup also removes sibling directories older than 24 hours, left behind
-  by runs that were killed before teardown.
+  `.e2e-dist/`), warning rather than failing if a file is locked. Global setup also removes
+  sibling `<port>-<pid>` directories whose runner pid is no longer alive: runs that were killed,
+  or whose web server failed to start (Playwright skips global teardown then).
+- **Vite 8's command lock.** Vite allows one `vite build` and one `vite preview` per project
+  (keyed by root, config and mode, not outDir), so the second run in a checkout failed to start
+  its server. Found while testing two concurrent runs. Runs with their own directory pass
+  `--bypass-lock`; CI and `npm run build` do not.
 - **Unchanged:** CI (one run per runner) keeps building into and serving `dist/`, with the same
   port and command shape. `E2E_REUSE_SERVER=1` reuses a `npm run preview` server, which serves
   `dist/`, so the check reads `dist/index.html` then. `npm run build` / deploys are untouched.
@@ -59,9 +64,21 @@ Test-infrastructure change; the e2e suite itself is the test.
 
 ### 5. Independent review
 
-- [ ] Fresh-context agent reviews the full diff (correctness, security, performance,
-      accessibility)
-- [ ] Address significant findings; record any not addressed here
+- [x] Fresh-context agent reviews the full diff (correctness, security, performance,
+      accessibility). Nothing blocking; it confirmed against Playwright 1.65.1 and Vite 8.4.0
+      that teardown runs before the web server stops, workers inherit `E2E_DIST_DIR`, and
+      `--outDir` / `--bypass-lock` apply to both `build` and `preview`.
+- [x] Addressed:
+  - `npm run dev` would watch `.e2e-dist/` builds; `server.watch.ignored` now excludes it.
+  - A locked file in teardown would fail a green run; teardown now warns instead.
+  - Plan described an age-based prune; corrected to the pid rule above.
+  - `E2E_DIST_DIR` accepted any `[\w./-]+` path (e.g. `src`, which `vite build` would empty);
+    now only `dist` or `.e2e-dist/<name>`.
+  - Missing-meta message and CLAUDE.md / skill wording for the reuse case.
+- Not addressed, with reasons:
+  - Windows can reuse a dead runner's pid, so its directory may be kept until that pid exits;
+    harmless (never deletes a live run's directory).
+  - The empty `.e2e-dist/` parent is left in place; it is gitignored and reused.
 
 ### 6. Verification
 

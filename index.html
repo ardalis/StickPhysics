@@ -18,6 +18,8 @@
         role="application"
         tabindex="0"
       ></canvas>
+      <!-- Replay mode (#29): visible over the view while a recording is shown, not live. -->
+      <p id="replay-badge" class="replay-badge" aria-hidden="true" hidden>Replay</p>
       <!-- Narrow screens stack these two panels in one scrolling column (style.css). -->
       <div class="panel-stack">
         <section class="panel settings-panel" aria-label="Scene settings">
@@ -348,6 +350,31 @@
           />
           <output id="time-scale-value" for="time-scale" aria-hidden="true">1.00×</output>
         </div>
+        <div class="replay" role="group" aria-labelledby="replay-heading">
+          <h2 id="replay-heading" class="visually-hidden">Replay</h2>
+          <div class="button-row">
+            <button id="replay-toggle" type="button" disabled>Replay last 10 s</button>
+            <button id="replay-play" type="button" hidden disabled>Pause replay</button>
+          </div>
+          <div id="replay-scrub-row" class="slider-row" hidden>
+            <span id="replay-scrubber-label">Replay time</span>
+            <input
+              id="replay-scrubber"
+              aria-labelledby="replay-scrubber-label"
+              type="range"
+              min="0"
+              max="1"
+              value="0"
+              disabled
+            />
+            <output id="replay-time" for="replay-scrubber" aria-hidden="true">0.00 s</output>
+          </div>
+          <label class="checkbox">
+            <input id="replay-record" type="checkbox" checked disabled />
+            Record for replay
+          </label>
+          <p id="replay-announcer" class="visually-hidden" role="status"></p>
+        </div>
         <label class="checkbox">
           <input id="show-overlay" type="checkbox" />
           Show debug overlay
@@ -358,7 +385,8 @@
         </label>
         <p id="shortcut-help" class="hint">
           Space or K play/pause, . step, S save state, R reset, [ and ] slower/faster, D debug
-          overlay, 1–9 remove a press point.
+          overlay, 1–9 remove a press point, Escape exit replay. The time scale also sets the replay
+          speed.
         </p>
         <p id="sim-announcer" class="visually-hidden" role="status"></p>
       </section>

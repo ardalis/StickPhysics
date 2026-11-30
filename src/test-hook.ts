@@ -171,6 +171,23 @@ export interface RenderTestHook {
   readonly shadowMapSize: number;
 }
 
+/** Replay mode (#29). Sim units (cm, s). */
+export interface ReplayTestHook {
+  readonly active: boolean;
+  /** The replay is advancing (not paused or held at the end). */
+  readonly playing: boolean;
+  /** Shown time while replaying (the newest recorded time while live), s. */
+  readonly time: number | undefined;
+  /** Recorded window, s (NaN when nothing is recorded). */
+  readonly startTime: number | undefined;
+  readonly endTime: number | undefined;
+  readonly samples: number;
+  /** Bytes the recording allocated. */
+  readonly bytes: number;
+  /** Where the replay draws segment `segment` of the stick at `stick` (scene order); undefined live. */
+  replayedPosition(stick: number, segment: number): { x: number; y: number; z: number } | undefined;
+}
+
 export interface StickPhysicsTestHook {
   physics: PhysicsStatus;
   /** Present once the physics engine has loaded and the scene is running. */
@@ -183,6 +200,8 @@ export interface StickPhysicsTestHook {
   builder?: BuilderTestHook;
   /** The explosion triggers panel (#15; always present). */
   triggers?: TriggersTestHook;
+  /** Replay mode (#29; always present). */
+  replay?: ReplayTestHook;
 }
 
 declare global {

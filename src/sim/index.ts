@@ -74,6 +74,7 @@ export {
   type EquilibriumOptions,
   type EquilibriumState,
 } from './equilibrium';
+export { PoseChangeTracker, DEFAULT_POSE_TOLERANCE, type PoseChangeOptions } from './pose-change';
 export { MODULUS_OF_RUPTURE_PA, bendAngle, twistAngle, stressRatioPerRadian } from './tension';
 export {
   BASKET_WEAVE,

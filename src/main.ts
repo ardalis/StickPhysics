@@ -104,6 +104,14 @@ const overlay = createDebugOverlay(
   document.querySelector<HTMLElement>('#debug-overlay')!,
   // Contact counting slows stepping; only pay for it while the overlay shows it.
   (visible) => (client.overlay = visible),
+  // Its Close button (phones, #117) unticks the Playback tab's toggle, one source of truth; the
+  // button goes with the overlay, so focus moves to the view.
+  () => {
+    const toggle = document.querySelector<HTMLInputElement>('#show-overlay')!;
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+    canvas.focus();
+  },
 );
 const simControls = bindSimControls({
   overlay,

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { lengthFromSim, lengthToSim } from '../sim/units';
+import { pickNear, TOUCH_PICK_RADIUS_PX } from './touch-pick';
 import {
   AngleSweep,
   tiltAngleOf,
@@ -37,6 +38,8 @@ export interface GizmoContext {
   readonly raycaster: THREE.Raycaster;
   /** Aims `raycaster` through the pointer. */
   setRay(event: PointerEvent): void;
+  /** Aims `raycaster` through a point on the page, CSS px. */
+  aimAt(x: number, y: number): void;
   requestRender(): void;
   /** The mesh of this stick view (an `addStickView` handle), if it is still shown. */
   meshOf(view: object): THREE.Mesh | undefined;
@@ -119,6 +122,8 @@ interface Drag {
   readonly sweep: AngleSweep | undefined;
   readonly mesh: THREE.Mesh | undefined;
   moved: boolean;
+  /** Grabbed by a finger near the handle, not on it (#117): never a click as well. */
+  readonly near: boolean;
   last?: GizmoDrag;
   free: boolean;
   /** A move waiting for the next animation frame (moves are applied once per frame). */
@@ -353,6 +358,50 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
     return { handle: ring.part.handle };
   };
 
+  /** Where the gizmo's centre shows on the page, CSS px. */
+  const screenCentre = (pose: GizmoPose) => {
+    const ndc = centreOf(pose).project(camera);
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: rect.left + ((ndc.x + 1) / 2) * rect.width,
+      y: rect.top + ((1 - ndc.y) / 2) * rect.height,
+    };
+  };
+
+  /**
+   * The handle a press at the pointer grabs; leaves `raycaster` aimed through the pointer. A
+   * finger that misses everything (handles and sticks) also grabs a ring, the arrow or a knob up
+   * to `TOUCH_PICK_RADIUS_PX` away (#117), unless a stick is in front of it there. Only the
+   * handles take the extra rays, not every stick; the stick itself is a big enough target.
+   */
+  const handleAt = (
+    event: PointerEvent,
+  ): { handle: GizmoHandle; point?: THREE.Vector3; near?: true } | undefined => {
+    ctx.setRay(event);
+    const exact = handleUnderRay();
+    if (exact || event.pointerType !== 'touch' || !target || parts.length === 0) return exact;
+    // A finger on a stick (another one, as the gizmo's own would have hit) selects it instead.
+    if (raycaster.intersectObjects(ctx.stickMeshes(), false)[0]) return undefined;
+    // A ring's angle is measured about the gizmo's centre: a finger too close to it (a ring seen
+    // small, zoomed out) would turn the stick by large jumps, so it grabs only the arrow.
+    const centre = screenCentre(target.pose);
+    const nearCentre =
+      Math.hypot(event.clientX - centre.x, event.clientY - centre.y) < TOUCH_PICK_RADIUS_PX;
+    const handles = parts
+      .filter((p) => !nearCentre || (p.handle !== 'turn' && p.handle !== 'tilt'))
+      .flatMap((p) => [p.knob, p.pick]);
+    const near = pickNear(event.clientX, event.clientY, event.pointerType, (x, y) => {
+      ctx.aimAt(x, y);
+      const hit = raycaster.intersectObjects(handles, false)[0];
+      const part = hit && parts.find((p) => p.knob === hit.object || p.pick === hit.object);
+      if (!hit || !part) return undefined;
+      const front = raycaster.intersectObjects(ctx.stickMeshes(), false)[0];
+      return front && front.distance < hit.distance ? undefined : part.handle;
+    });
+    ctx.setRay(event); // the drag starts where the finger is
+    return near && { handle: near, near: true };
+  };
+
   /** The plane a drag of `handle` moves in, through `centre` (render m). */
   const dragPlane = (handle: GizmoHandle, centre: THREE.Vector3, grabbed?: THREE.Vector3) => {
     const pose = target!.pose;
@@ -437,8 +486,7 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
 
   const onDown = (event: PointerEvent) => {
     if (!target || drag || event.button !== 0 || ctx.blocked()) return;
-    ctx.setRay(event);
-    const hit = handleUnderRay();
+    const hit = handleAt(event);
     if (!hit) return;
     const centre = centreOf(target.pose);
     const plane = dragPlane(hit.handle, centre, hit.point);
@@ -469,6 +517,7 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
       sweep,
       mesh: m,
       moved: false,
+      near: hit.near === true,
       free: event.shiftKey,
       frame: undefined,
     };
@@ -492,8 +541,9 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
 
   const onUp = (event: PointerEvent) => {
     if (!drag || event.pointerId !== drag.pointerId || event.button !== 0) return;
-    // A drag is not a click on whatever is under the pointer now; a press that never moved is.
-    if (drag.moved) ctx.cancelClick();
+    // A drag is not a click on whatever is under the pointer now; a press that never moved is,
+    // unless a finger grabbed a handle near it (#117): that tap was for the handle.
+    if (drag.moved || drag.near) ctx.cancelClick();
     finish(true);
   };
 

@@ -22,6 +22,7 @@ import {
   type PoseLike,
 } from './stick-curve';
 import { TensionColorizer, type Rgb } from './tension-colors';
+import { pickNear } from './touch-pick';
 
 /**
  * The Three.js scene: ground, lights with shadows, an orbit camera, and meshes that mirror
@@ -456,25 +457,36 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   let downAt: { x: number; y: number } | undefined;
-  /** What a click at the pointer would pick: a press point first, else a pickable stick. */
+  /** Aims `raycaster` through a point on the page, CSS px. */
+  const aimAt = (x: number, y: number) => {
+    const rect = canvas.getBoundingClientRect();
+    pointer.set(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointer, camera);
+  };
+  /**
+   * What a click at the pointer would pick: a press point first, else a pickable stick. A finger
+   * that hits neither also picks a press point up to `TOUCH_PICK_RADIUS_PX` away (#117); a
+   * finger on a pickable stick picks that stick, which is a big enough target.
+   */
   const pickAt = (event: PointerEvent): { onPick: () => void } | undefined => {
     const pickableSticks = stickViews.filter((v) => v.onPick);
     if (pressViews.length === 0 && pickableSticks.length === 0) return undefined;
-    const rect = canvas.getBoundingClientRect();
-    pointer.set(
-      ((event.clientX - rect.left) / rect.width) * 2 - 1,
-      -((event.clientY - rect.top) / rect.height) * 2 + 1,
-    );
-    raycaster.setFromCamera(pointer, camera);
     const targets = pressViews.filter((v) => v.group.visible).map((v) => v.hit);
-    const pressHit = raycaster.intersectObjects(targets, false)[0];
-    if (pressHit) return pressViews.find((v) => v.hit === pressHit.object);
+    const pressAt = (x: number, y: number) => {
+      aimAt(x, y);
+      const hit = raycaster.intersectObjects(targets, false)[0];
+      return hit && pressViews.find((v) => v.hit === hit.object);
+    };
+    const press = pressAt(event.clientX, event.clientY);
+    if (press) return press;
     const stickHit = raycaster.intersectObjects(
       pickableSticks.map((v) => v.mesh),
       false,
     )[0];
     const stick = stickHit && pickableSticks.find((v) => v.mesh === stickHit.object);
-    return stick?.onPick ? { onPick: stick.onPick } : undefined;
+    if (stick?.onPick) return { onPick: stick.onPick };
+    if (targets.length === 0 || event.pointerType !== 'touch') return undefined;
+    return pickNear(event.clientX, event.clientY, event.pointerType, pressAt);
   };
   // Touch (#111): fingers on the canvas now. A second finger makes a pinch or a two-finger pan,
   // never a tap, so it cancels a pending pick, a pending poke and a gizmo drag (committing what
@@ -571,14 +583,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   };
   const dragPlane = new THREE.Plane();
   const dragEnd = new THREE.Vector3();
-  const setRay = (event: PointerEvent) => {
-    const rect = canvas.getBoundingClientRect();
-    pointer.set(
-      ((event.clientX - rect.left) / rect.width) * 2 - 1,
-      -((event.clientY - rect.top) / rect.height) * 2 + 1,
-    );
-    raycaster.setFromCamera(pointer, camera);
-  };
+  const setRay = (event: PointerEvent) => aimAt(event.clientX, event.clientY);
   /** The stick under the pointer, unless a press point is in front of it. */
   const stickUnder = (event: PointerEvent) => {
     if (stickViews.length === 0) return undefined;
@@ -694,6 +699,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     controls,
     raycaster,
     setRay,
+    aimAt,
     requestRender,
     meshOf: (handle) => {
       const view = stickViewOfHandle.get(handle);

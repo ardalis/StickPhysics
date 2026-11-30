@@ -34,6 +34,11 @@ export interface StickPanelHandle {
   disable(): void;
   /** The stick the simulation was last built with. */
   readonly applied: StickDefinition;
+  /**
+   * Shows `definition` as the applied stick without rebuilding (a loaded configuration, #16:
+   * the caller rebuilds once for everything it loads). Discards unapplied edits.
+   */
+  setApplied(definition: StickDefinition): void;
 }
 
 const CUSTOM = 'custom';
@@ -119,12 +124,7 @@ export function bindStickPanel(options: StickPanelOptions): StickPanelHandle {
     pending.hidden = formMatches(readValues(), applied);
   };
 
-  const apply = (def: StickDefinition): boolean => {
-    const error = options.onApply(def);
-    if (error !== undefined) {
-      status.textContent = `The stick was not applied: ${error}`;
-      return false;
-    }
+  const show = (def: StickDefinition) => {
     applied = def;
     const presetId = presetIdOf(def);
     customOption.hidden = presetId !== undefined;
@@ -132,6 +132,15 @@ export function bindStickPanel(options: StickPanelOptions): StickPanelHandle {
     fill(def); // e.g. an end radius that followed a new width
     preview(def);
     showPending();
+  };
+
+  const apply = (def: StickDefinition): boolean => {
+    const error = options.onApply(def);
+    if (error !== undefined) {
+      status.textContent = `The stick was not applied: ${error}`;
+      return false;
+    }
+    show(def);
     status.textContent = `Applied the ${def.name.toLowerCase()} stick, ${summarizeStick(def).dimensions}. The simulation restarted.`;
     return true;
   };
@@ -196,6 +205,10 @@ export function bindStickPanel(options: StickPanelOptions): StickPanelHandle {
     },
     get applied() {
       return applied;
+    },
+    setApplied(definition) {
+      show(definition);
+      status.textContent = '';
     },
   };
 }

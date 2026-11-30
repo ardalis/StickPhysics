@@ -5,7 +5,7 @@
 // (presets only): at the corners the press and rollers sink into the contact slop by a large
 // fraction of the bend, so the stored energy is not compared with theory here.
 import { afterEach, describe, expect, it } from 'vitest';
-import { GROUND_HALF_EXTENTS, SURFACES, groundFrictionFor } from './ground';
+import { addGround, SURFACES, groundFrictionFor } from './ground';
 import { quatFromAxisAngle, vec3 } from './math';
 import { createStick } from './stick-body';
 import { STICK_LIMITS, createStickDefinition, type StickDefinition } from './stick-definition';
@@ -128,11 +128,7 @@ describe.each(EDGE_STICKS)('a stick at the limits: $name', ({ def }) => {
     // As in stick-validation.test.ts: dropped from 10 cm, tilted, onto a table, ζ from the stick.
     const dropHeight = 10; // cm
     const world = createWorld();
-    const ground = world.addBox({
-      halfExtents: GROUND_HALF_EXTENTS,
-      position: vec3(0, -GROUND_HALF_EXTENTS.y, 0),
-      motion: 'static',
-    });
+    const ground = addGround(world);
     ground.friction = groundFrictionFor(SURFACES.table.stickPairFriction, def.staticFriction);
     const stick = createStick(world, def, {
       position: vec3(0, dropHeight, 0),

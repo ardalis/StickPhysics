@@ -14,6 +14,7 @@
 import { readContacts, summarizeFriction } from '../sim/contact-forces';
 import type { DemoScene } from '../sim/demo-scene';
 import { totalKineticEnergy } from '../sim/energy';
+import { isInWorld } from '../sim/ground';
 import { DEFAULT_EXPLOSION_OPTIONS, ExplosionDetector } from '../sim/explosion';
 import { MAX_STICK_FRICTION } from '../sim/friction-control';
 import { normalizeVec3, scaleVec3, type Vec3 } from '../sim/math';
@@ -251,7 +252,9 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
       // Only a new simulated frame is worth sampling: an idle, paused page does nothing here.
       if (frame === sampledFrame || scene.sticks.length === 0) return;
       sampledFrame = frame;
-      const ke = totalKineticEnergy(scene.bodies.map((b) => b.body));
+      // A stick that fell off the ground (#83) keeps speeding up: leave it out, or the scene
+      // would never count as quiet again.
+      const ke = totalKineticEnergy(scene.bodies.map((b) => b.body).filter(isInWorld));
       if (slowToggle.checked) {
         const elastic = scene.sticks.reduce((sum, s) => sum + s.stick.elasticEnergy(), 0);
         if (detector.update(ke, elastic) && controller.timeScale > EXPLOSION_TIME_SCALE) {

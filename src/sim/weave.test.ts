@@ -11,8 +11,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readContacts, type ContactReading } from './contact-forces';
 import { EquilibriumDetector } from './equilibrium';
-import { GROUND_HALF_EXTENTS, SURFACES, groundFrictionFor } from './ground';
-import { vec3 } from './math';
+import { addGround, SURFACES, groundFrictionFor } from './ground';
 import type { SegmentPose } from './stick-body';
 import { DEFAULT_STICK, stickDefinitionToSI } from './stick-definition';
 import { STICK_SIM_TUNING, jointDampingFor } from './stick-mapping';
@@ -81,11 +80,7 @@ interface HoldResult {
 
 function buildScene(stickFriction?: number): { world: PhysicsWorld; weave: Weave } {
   const world = new PhysicsWorld();
-  const ground = world.addBox({
-    halfExtents: GROUND_HALF_EXTENTS,
-    position: vec3(0, -GROUND_HALF_EXTENTS.y, 0),
-    motion: 'static',
-  });
+  const ground = addGround(world);
   // The app's default table surface, solved against the stick's own μ (#25).
   ground.friction = groundFrictionFor(
     SURFACES.table.stickPairFriction,

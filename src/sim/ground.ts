@@ -6,7 +6,7 @@
  * the pair's static coefficient against a stick (from the `stick-physics-domain` table), and the
  * ground body's own coefficient is solved from the stick's: μ_ground = μ_pair² / μ_stick.
  */
-import { vec3, type Vec3 } from './math';
+import type { PhysicsWorld, SimBody } from './world';
 
 export interface SurfacePreset {
   readonly id: SurfaceId;
@@ -25,8 +25,51 @@ export const SURFACES: Readonly<Record<SurfaceId, SurfacePreset>> = Object.freez
 
 export const DEFAULT_SURFACE: SurfaceId = 'table';
 
-/** Ground slab size, cm: 200 × 200 cm, 2 cm thick, with its top face at y = 0. */
-export const GROUND_HALF_EXTENTS: Vec3 = Object.freeze(vec3(100, 1, 100));
+/**
+ * Half the ground's side, cm: the ground is a 10 × 10 m slab, 2 cm thick, its top face at y = 0,
+ * centred on the origin (#83). The renderer draws it at this size, so what is drawn is what the
+ * sticks stand on.
+ *
+ * It was 2 × 2 m, and an explosion can throw a stick farther than that: at low stick friction
+ * (μ ≈ 0.015) a woven bomb's sticks were measured up to 2.4 m out, and a 1.5 g stick holding
+ * 20 mJ can reach ~5 m/s and slide ~3.6 m at the table's pair friction (0.35). A stick that left
+ * the slab fell forever, so the scene never settled. 5 m from the centre to each edge covers both.
+ *
+ * Why not larger, or a Jolt plane: the woven bomb's settling is sensitive to bit-level
+ * differences in its contacts with the ground, and the box's size alone changes them. Measured on
+ * the weave, explosion and loader tests: 2, 6, 8 and 10 m boxes pass, 4 and 20 m boxes and a
+ * `PlaneShape` leave the bomb creeping so it never arms. Changing this size means re-running them.
+ */
+export const GROUND_HALF_SIZE = 500;
+/** Half the ground slab's thickness, cm. */
+const GROUND_HALF_THICKNESS = 1;
+
+/**
+ * Bodies below this height, cm, have fallen off the ground and **left the world** (#83): the
+ * equilibrium detector and the kinetic energy readouts leave them out, so a scene can still
+ * settle without them. A metre below the surface: nothing resting on the ground, or on a pile of
+ * sticks, comes near it.
+ */
+export const OUT_OF_WORLD_HEIGHT = -100;
+
+/** Whether `body` is still in the world (not fallen below {@link OUT_OF_WORLD_HEIGHT}). */
+export function isInWorld(body: SimBody): boolean {
+  return body.position().y >= OUT_OF_WORLD_HEIGHT;
+}
+
+/**
+ * Adds the ground to `world`: a static slab with its top face at y = 0, {@link GROUND_HALF_SIZE}
+ * from the origin to each edge. Set its friction with {@link groundFrictionFor} for the surface
+ * and stick.
+ */
+export function addGround(world: PhysicsWorld, options: { friction?: number } = {}): SimBody {
+  return world.addBox({
+    halfExtents: { x: GROUND_HALF_SIZE, y: GROUND_HALF_THICKNESS, z: GROUND_HALF_SIZE },
+    position: { x: 0, y: -GROUND_HALF_THICKNESS, z: 0 },
+    motion: 'static',
+    ...options,
+  });
+}
 
 /** The coefficient Jolt uses for a contact between bodies with coefficients `a` and `b`. */
 export function combinedFriction(a: number, b: number): number {

@@ -120,7 +120,10 @@ energy without blowing up, at a cost a browser can afford?
    `mNumVelocitySteps = 20` (default 10), `mNumPositionSteps = 2`,
    `mPenetrationSlop = 0.01` cm, `mSpeculativeContactDistance = 0.1` cm,
    `mLinearCastThreshold = 0.1` cm, `mManifoldTolerance = 0.001` cm,
-   `mMaxPenetrationDistance = 0.2` cm. Per body: `mMaxLinearVelocity` ≥ 10,000 cm/s and
+   `mMaxPenetrationDistance = 0.2` cm, `mMinVelocityForRestitution = 1` cm/s (Jolt's default
+   value, set explicitly: scaling it to Jolt's intended 1 m/s would stop every drop under ~5 cm
+   bouncing; 1 cm/s is above the speed gravity gives a resting contact in one substep, #63).
+   Per body: `mMaxLinearVelocity` ≥ 10,000 cm/s and
    `mMaxAngularVelocity` ≈ 1e4 rad/s (the defaults, 500 units/s and 47 rad/s, clip a released
    stick), and `mLinearDamping = mAngularDamping = 0` (Jolt defaults to 0.05/s). Friction is one
    coefficient per body, combined by Jolt as the geometric mean √(μ₁μ₂); map the stick's
@@ -329,6 +332,16 @@ reused or `Jolt.destroy`ed, so `src/sim` should wrap it (see Consequences).
 - **Contacts sit in the penetration slop.** At 15 kHz a resting stick settles 0.1 mm (the
   0.01 cm slop) into its support. This is invisible at stick scale but sets a floor for contact-based
   measurements.
+- **Jolt drops slow rotations.** It skips a body's rotation step when |ω|·h ≤ 1e-6 rad, so at
+  3840 Hz nothing spinning slower than 3.84 mrad/s turns, while its linear velocity still
+  integrates. A resting stick's segments spin that slowly relative to each other, so they never
+  came to rest: their joints opened every substep, and on 150 mm sticks a ≈ 5 µm limit cycle at
+  the tip never decayed. `PhysicsWorld.step` now applies the skipped rotation itself, at about 5%
+  of the step cost with many resting bodies
+  ([#34](https://github.com/ardalis/StickPhysics/issues/34),
+  [plan](../plans/2026-11-29-issue-034-cantilever-jitter.md)). Re-check the cutoff when upgrading
+  `jolt-physics` (`world.test.ts` fails if it changes), and if sleeping is enabled (#13): the
+  workaround touches every resting body every substep.
 
 ## Open Issues
 

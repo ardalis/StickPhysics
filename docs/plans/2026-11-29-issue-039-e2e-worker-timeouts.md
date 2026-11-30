@@ -96,11 +96,21 @@ load). Playwright's default here is 10 workers (50 % of the logical CPUs).
 
 ## Phase 5: Independent review
 
-- [ ] Fresh-context review agent: full diff against #39 (correctness, regressions, test coverage,
-      security, performance, accessibility)
-- [ ] Address all significant findings, or record here why one was not
+- [x] Fresh-context review agent: full diff against #39 (correctness, regressions, test coverage,
+      security, performance, accessibility). It found nothing significant and confirmed that no
+      spec lost a wait (`controls` and `stick-panel` now also wait for `sim`, which is stricter).
+- [x] Addressed the minor findings:
+  - CI at 2 workers on 4 vCPUs sits at the edge of the "~2 CPUs per worker" estimate. The last 9
+    CI runs on main passed with no retries or flaky tests; the config comment now says so and
+    points at #44 as the real fix. CI is left unchanged.
+  - `waitForSim`'s `sim` wait now has its own clear message.
+  - The CPU-starvation hint is shown only when the status is still `'loading'`, and the message no
+    longer contradicts itself if the engine became ready just after the timeout.
+  - The `waitForFunction` handles are disposed.
+- [x] Not changed: any non-empty `CI` (even `"false"`) counts as CI. That matches the existing
+      `forbidOnly` and `retries` lines.
 
 ## Phase 6: Verification
 
-- [ ] `npm run verify` passes
-- [ ] `npm run test:e2e` passes
+- [x] `npm run verify` passes
+- [x] `npm run test:e2e` passes

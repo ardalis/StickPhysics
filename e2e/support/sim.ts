@@ -22,27 +22,37 @@ const POLL_MS = 100;
  * causes the timeout.
  */
 export async function waitForEngine(page: Page, timeout = ENGINE_READY_TIMEOUT_MS): Promise<void> {
-  let status: string | undefined;
+  let status: string;
   try {
-    const handle = await page.waitForFunction(
-      () => {
-        const s = window.__stickPhysics?.physics;
-        return s === 'ready' || s === 'error' ? s : undefined;
-      },
-      undefined,
-      { timeout, polling: POLL_MS },
-    );
-    status = (await handle.jsonValue()) as string;
+    status = await page
+      .waitForFunction(
+        () => {
+          const s = window.__stickPhysics?.physics;
+          return s === 'ready' || s === 'error' ? s : undefined;
+        },
+        undefined,
+        { timeout, polling: POLL_MS },
+      )
+      .then(async (handle) => {
+        const value = (await handle.jsonValue()) as string;
+        await handle.dispose();
+        return value;
+      });
   } catch (error) {
     if (!(error instanceof errors.TimeoutError)) throw error;
     const seen = await page
       .evaluate(() => window.__stickPhysics?.physics ?? 'no test hook')
       .catch(() => 'unknown (the page did not respond)');
+    // Still loading is the CPU starvation of #39; anything else is a different failure.
+    const hint =
+      seen === 'loading'
+        ? ' Each Playwright worker renders WebGL in software, which uses about 2 CPU cores, so ' +
+          'too many workers or other CPU load starve the Jolt WASM compile. Try fewer workers ' +
+          '(--workers=N; see playwright.config.ts).'
+        : '';
     throw new Error(
-      `The physics engine was not ready after ${timeout / 1000} s ` +
-        `(window.__stickPhysics.physics is '${seen}'). Each Playwright worker renders WebGL in ` +
-        'software, which uses about 2 CPU cores, so too many workers or other CPU load starve ' +
-        'the Jolt WASM compile. Try fewer workers (--workers=N; see playwright.config.ts).',
+      `The physics engine was not ready within ${timeout / 1000} s ` +
+        `(window.__stickPhysics.physics was '${seen}' afterwards).${hint}`,
       { cause: error },
     );
   }
@@ -54,11 +64,25 @@ export async function waitForEngine(page: Page, timeout = ENGINE_READY_TIMEOUT_M
   }
 }
 
+/** How long `waitForSim` waits for the scene once the engine is ready (it is built at once). */
+const SIM_TIMEOUT_MS = 5_000;
+
 /** Waits for the engine, then for the running simulation (`window.__stickPhysics.sim`). */
 export async function waitForSim(page: Page): Promise<void> {
   await waitForEngine(page);
-  await page.waitForFunction(() => window.__stickPhysics?.sim !== undefined, undefined, {
-    timeout: 5_000,
-    polling: POLL_MS,
-  });
+  try {
+    const handle = await page.waitForFunction(
+      () => window.__stickPhysics?.sim !== undefined,
+      undefined,
+      { timeout: SIM_TIMEOUT_MS, polling: POLL_MS },
+    );
+    await handle.dispose();
+  } catch (error) {
+    if (!(error instanceof errors.TimeoutError)) throw error;
+    throw new Error(
+      `The physics engine is ready but window.__stickPhysics.sim did not appear within ` +
+        `${SIM_TIMEOUT_MS / 1000} s, so the scene was not built.`,
+      { cause: error },
+    );
+  }
 }

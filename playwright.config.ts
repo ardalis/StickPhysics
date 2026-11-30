@@ -9,7 +9,8 @@ const BASE_URL = `http://localhost:${PORT}/StickPhysics/`;
 // logical CPUs) therefore saturates the machine, and the Jolt WASM compile starves: on 20 threads,
 // engine start took about 12 s at 10 workers but 1.5 s at 5 (#39). Physics and the WASM download
 // are not the bottleneck. Locally, allow one worker per 4 logical CPUs. CI keeps the default (2 on
-// GitHub's 4-vCPU runners), which is green. `--workers=N` overrides either.
+// GitHub's 4-vCPU runners). That is at the edge by this estimate, but CI has passed without
+// retries; rendering on demand (#44) is the real fix. `--workers=N` overrides either.
 const LOCAL_WORKERS = Math.max(1, Math.floor(availableParallelism() / 4));
 
 // E2E tests run against the production build (`vite preview`) so they exercise the same

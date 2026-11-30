@@ -3,13 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Quat, Vec3 } from '../sim/math';
 import type { StickSimParameters } from '../sim/stick-mapping';
 import { lengthFromSim } from '../sim/units';
-import {
-  StickCurve,
-  buildStickMeshTemplate,
-  deformStickMesh,
-  type PoseLike,
-  type StickMeshTemplate,
-} from './stick-curve';
+import { StickMeshDeformer, buildStickMeshTemplate, type PoseLike } from './stick-curve';
 
 /**
  * The Three.js scene: ground, lights with shadows, an orbit camera, and meshes that mirror
@@ -144,8 +138,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   const views: { source: PoseSource; mesh: THREE.Mesh }[] = [];
   const stickViews: {
     source: StickPoseSource;
-    segmentLength: number;
-    template: StickMeshTemplate;
+    deformer: StickMeshDeformer;
     geometry: THREE.BufferGeometry;
   }[] = [];
   const disposables: { dispose(): void }[] = [
@@ -162,17 +155,12 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       mesh.position.set(simToRender(p.x), simToRender(p.y), simToRender(p.z));
       mesh.quaternion.set(q.x, q.y, q.z, q.w);
     }
-    for (const { source, segmentLength, template, geometry } of stickViews) {
+    // Deformed in place, straight into the attribute arrays, with no per-frame objects (#31).
+    for (const { source, deformer, geometry } of stickViews) {
       const position = geometry.getAttribute('position') as THREE.BufferAttribute;
       const normal = geometry.getAttribute('normal') as THREE.BufferAttribute;
-      const curve = new StickCurve(source.segmentPoses(), segmentLength);
-      deformStickMesh(
-        template,
-        curve,
-        simToRender(1),
-        position.array as Float32Array,
-        normal.array as Float32Array,
-      );
+      deformer.setPoses(source.segmentPoses());
+      deformer.deform(simToRender(1), position.array as Float32Array, normal.array as Float32Array);
       position.needsUpdate = true;
       normal.needsUpdate = true;
       geometry.computeBoundingSphere();
@@ -233,7 +221,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       scene.add(mesh);
-      stickViews.push({ source, segmentLength: params.segmentLength, template, geometry });
+      const deformer = new StickMeshDeformer(template, params.segmentLength);
+      stickViews.push({ source, deformer, geometry });
       disposables.push(geometry, material);
       syncViews(); // valid geometry (and bounds) before the first frame
     },

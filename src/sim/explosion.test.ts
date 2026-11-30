@@ -20,7 +20,7 @@ import { DemoScene } from './demo-scene';
 import { EquilibriumDetector } from './equilibrium';
 import { ExplosionDetector } from './explosion';
 import type { StickFriction } from './friction-control';
-import { SURFACES, combinedFriction } from './ground';
+import { GROUND_HALF_EXTENTS, SURFACES, combinedFriction } from './ground';
 import { vec3, type Vec3 } from './math';
 import { pokeStick } from './poke';
 import type { SegmentedStick } from './stick-body';
@@ -57,6 +57,9 @@ const MAX_REST_HEIGHT = 1.2;
  * its energy and can fly off the 2 m ground slab.
  */
 const FULL_RELEASE_SHARE = 0.3;
+/** A release's peak kinetic energy is at least this share of the stored energy. */
+const MIN_PEAK_SHARE = 0.1;
+
 /** The centre crossing's upper stick and segment, and the poke (sim units) that trips it. */
 const POKE = { stick: 'row-2', segment: 4, impulse: vec3(0, -impulseToSim(0.01), 0) };
 
@@ -70,6 +73,8 @@ interface CascadeResult {
   readonly releasedShare: readonly number[];
   readonly minDisplacement: number;
   readonly maxRestHeight: number;
+  readonly minRestHeight: number;
+  readonly maxReach: number;
   readonly finalKe: number;
 }
 
@@ -160,6 +165,10 @@ function runCascade(trigger: () => number): CascadeResult {
       ),
     ),
     maxRestHeight: Math.max(...segments().map((b) => b.position().y)),
+    minRestHeight: Math.min(...segments().map((b) => b.position().y)),
+    maxReach: Math.max(
+      ...segments().map((b) => Math.max(Math.abs(b.position().x), Math.abs(b.position().z))),
+    ),
     finalKe: kinetic(),
   };
 }
@@ -168,13 +177,18 @@ function expectFullCascade(r: CascadeResult): void {
   // All sticks released, none removed by hand: each straightened and moved.
   for (const share of r.releasedShare) expect(share).toBeLessThan(RELEASED_SHARE);
   expect(r.minDisplacement).toBeGreaterThan(MIN_DISPLACEMENT);
-  // Energy: the motion comes from the stored energy (plus the poke and the fall), never more.
+  // Energy: the motion comes from the stored energy (plus the poke and the fall), never more,
+  // and it is a real release, not a nudge (measured peaks: 23–27% of the stored energy).
   expect(r.peakKe).toBeLessThanOrEqual(r.stored + r.pokeWork + r.gravityWork);
+  expect(r.peakKe).toBeGreaterThan(MIN_PEAK_SHARE * r.stored);
   // The explosion was noticed once (what switches the app to slow motion).
   expect(r.explosions).toBe(1);
   // The sticks hit the ground and each other and come to rest, lying low.
   expect(r.settleTime).toBeLessThan(MAX_SETTLE_AFTER);
   expect(r.maxRestHeight).toBeLessThan(MAX_REST_HEIGHT);
+  // On the ground slab: not sunk through it, and still on it (#83: off the edge they fall).
+  expect(r.minRestHeight).toBeGreaterThan(0);
+  expect(r.maxReach).toBeLessThan(GROUND_HALF_EXTENTS.x);
 }
 
 beforeAll(() => {
@@ -276,6 +290,28 @@ describe('friction trigger', () => {
 });
 
 describe('poke trigger', () => {
+  it('a small poke moves the bomb but does not set it off, and is not taken for one', () => {
+    restoreArmed();
+    const detector = new ExplosionDetector();
+    for (let i = 0; i < 5; i++) {
+      scene.world.step();
+      detector.update(kinetic(), elastic());
+    }
+    const stored = elastic();
+    const target = scene.sticks.find((s) => s.name === 'row-1')!.stick;
+    // 1 mN·s down on an outer crossing: measured to hold (the plan's poke grid).
+    pokeStick(target, target.segments[1]!.position(), vec3(0, -impulseToSim(0.001), 0));
+    let peak = 0;
+    for (let i = 0; i < Math.round(HOLD_TRIAL / scene.world.frameDt); i++) {
+      scene.world.step();
+      peak = Math.max(peak, kinetic());
+      detector.update(kinetic(), elastic());
+    }
+    expect(peak).toBeGreaterThan(SLIPPING_KE); // it did move
+    expect(elastic()).toBeGreaterThan(0.95 * stored);
+    expect(detector.explosions).toBe(0);
+  });
+
   it(
     'a push at a joint sets the bomb off, in a cascade that settles on the ground',
     { timeout: 120_000 },

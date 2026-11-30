@@ -55,6 +55,9 @@ async function loadArmedBomb(page: Page) {
     .toBe('armed');
   await page.getByRole('button', { name: 'Pause' }).click();
   await expect.poll(async () => (await state(page)).playing).toBe(false);
+  // Back to the armed state the bomb saved, so every run pokes the same snapshot.
+  await page.getByRole('button', { name: 'Reset simulation' }).click();
+  await expect.poll(async () => (await state(page)).weavePhase).toBe('armed');
 }
 
 /** The largest movement of any segment of each stick since `before`, cm. */
@@ -140,7 +143,7 @@ test('the friction slider changes every stick live and reports the holding thres
   await expect
     .poll(async () => (await triggers()).holdingFriction ?? 0, { timeout: RELEASE_TIMEOUT_MS })
     .toBeGreaterThan(0.05);
-  await expect(page.getByText(/Holds down to about μ 0\.1\d/)).toBeVisible();
+  await expect(page.getByText(/Starts to slip below about μ 0\.1\d/)).toBeVisible();
 
   const slider = page.getByRole('slider', { name: 'Stick friction μ' });
   await slider.fill('0.05');
@@ -150,4 +153,12 @@ test('the friction slider changes every stick live and reports the holding thres
   await page.getByRole('button', { name: "Restore every stick's own friction" }).click();
   await expect.poll(async () => (await triggers()).globalFriction).toBeUndefined();
   for (const s of (await triggers()).sticks) expect(s.friction).toBeCloseTo(0.4, 6);
+
+  // Well below the threshold (0.3× headless lets go fully), playing: the bomb explodes.
+  const before = await state(page);
+  await slider.fill('0.04');
+  await page.getByRole('button', { name: 'Play' }).click();
+  await expect
+    .poll(async () => (await state(page)).elastic, { timeout: RELEASE_TIMEOUT_MS })
+    .toBeLessThan(RELEASED_SHARE * before.elastic);
 });

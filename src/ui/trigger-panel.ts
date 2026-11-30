@@ -14,7 +14,8 @@
 import { readContacts, summarizeFriction } from '../sim/contact-forces';
 import type { DemoScene } from '../sim/demo-scene';
 import { totalKineticEnergy } from '../sim/energy';
-import { ExplosionDetector } from '../sim/explosion';
+import { DEFAULT_EXPLOSION_OPTIONS, ExplosionDetector } from '../sim/explosion';
+import { MAX_STICK_FRICTION } from '../sim/friction-control';
 import { normalizeVec3, scaleVec3, type Vec3 } from '../sim/math';
 import { pokeStick } from '../sim/poke';
 import type { SimController } from '../sim/sim-controller';
@@ -61,6 +62,8 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
   const pokeOutput = requireElement('#poke-value', HTMLOutputElement);
   const slowToggle = requireElement('#auto-slow-motion', HTMLInputElement);
   const status = requireElement('#trigger-status', HTMLParagraphElement);
+  const pokeSelectedButton = requireElement('#poke-selected', HTMLButtonElement);
+  frictionInput.max = String(MAX_STICK_FRICTION);
 
   /** The user's friction settings, kept across scene rebuilds. */
   let globalFriction: number | undefined;
@@ -71,6 +74,21 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
   let sinceHolding = HOLDING_REFRESH_SECONDS;
   let holdingFrame = -1;
   let lastPoke: { stick: string; segment: number } | undefined;
+  /** The last frame the detector and the readout sampled: an idle page samples nothing. */
+  let sampledFrame = -1;
+  /** The time scale before slow motion switched on; Reset brings it back. */
+  let scaleBeforeSlow: number | undefined;
+  let shownNames: string | undefined;
+
+  /** A woven bomb still loading tensions at its own μ; the user's settings apply once armed. */
+  const loading = (scene: DemoScene) => scene.weave !== undefined && !scene.weave.armed;
+  const applySettings = (scene: DemoScene) => {
+    const hold = loading(scene);
+    scene.friction.copyFrom({
+      global: hold ? undefined : globalFriction,
+      overrideEntries: () => (hold ? [] : [...overrides.entries()]),
+    });
+  };
 
   const run = (action: () => void) => {
     try {
@@ -113,11 +131,14 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
   const showHolding = () => {
     holding.textContent =
       predicted !== undefined && predicted > 0 && Number.isFinite(predicted)
-        ? `Holds down to about μ ${predicted.toFixed(2)} (from the contact forces now).`
+        ? `Starts to slip below about μ ${predicted.toFixed(2)}; a woven bomb lets go fully near half that.`
         : '';
   };
 
   const fillTargets = (names: readonly string[]) => {
+    const key = names.join('\n');
+    if (key === shownNames) return; // a rebuild with the same sticks: leave the select alone
+    shownNames = key;
     const keep = selected();
     targetSelect.replaceChildren(
       new Option('All sticks', ''),
@@ -126,7 +147,13 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
     if (keep && !names.includes(keep)) targetSelect.value = '';
   };
 
-  targetSelect.addEventListener('change', showFriction);
+  const showPokeSelected = () => {
+    pokeSelectedButton.disabled = !attached || selected() === undefined;
+  };
+  targetSelect.addEventListener('change', () => {
+    showFriction();
+    showPokeSelected();
+  });
 
   frictionInput.addEventListener('input', () =>
     run(() => {
@@ -134,11 +161,14 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
       if (!f) return;
       const value = frictionInput.valueAsNumber;
       const name = selected();
-      if (name) {
-        overrides.set(name, value);
+      if (name) overrides.set(name, value);
+      else globalFriction = value;
+      if (attached && loading(attached.scene)) {
+        status.textContent =
+          'The bomb is still loading; the new friction applies once it is armed.';
+      } else if (name) {
         f.setOverride(name, value);
       } else {
-        globalFriction = value;
         f.setGlobal(value);
       }
       showFriction();
@@ -147,15 +177,10 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
 
   restoreButton.addEventListener('click', () =>
     run(() => {
-      const f = attached?.scene.friction;
       const name = selected();
-      if (name) {
-        overrides.delete(name);
-        f?.setOverride(name, undefined);
-      } else {
-        globalFriction = undefined;
-        f?.setGlobal(undefined);
-      }
+      if (name) overrides.delete(name);
+      else globalFriction = undefined;
+      if (attached) applySettings(attached.scene);
       showFriction();
       status.textContent = name
         ? `${name} has its own friction again.`
@@ -166,53 +191,83 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
   pokeToggle.addEventListener('change', () => options.onPokeToolChange(pokeToggle.checked));
   pokeInput.addEventListener('input', showPoke);
   slowToggle.addEventListener('change', () => detector.reset());
+  // The keyboard route to a poke: the selected stick, at its middle segment, straight down.
+  pokeSelectedButton.addEventListener('click', () => {
+    const entry = attached?.scene.sticks.find((s) => s.name === selected());
+    if (!entry) return;
+    const middle = entry.stick.segments[Math.floor(entry.stick.segments.length / 2)]!;
+    handle.poke(entry.stick, middle.position(), { x: 0, y: -1, z: 0 });
+  });
   showPoke();
 
   const controls = [targetSelect, frictionInput, pokeToggle, pokeInput];
+  const forget = () => {
+    detector.reset();
+    predicted = undefined;
+    holdingFrame = -1;
+    sampledFrame = -1;
+    sinceHolding = HOLDING_REFRESH_SECONDS;
+  };
 
   const handle: TriggerPanelHandle = {
     attach(scene, controller) {
       attached?.offReset();
-      const offReset = controller.onReset(() => {
-        detector.reset();
-        predicted = undefined;
-        holdingFrame = -1;
-        sinceHolding = HOLDING_REFRESH_SECONDS;
+      const offResetListener = controller.onReset(() => {
+        forget();
+        // The weave loader (bound before this) has re-applied its phase: loading means own μ.
+        applySettings(scene);
+        if (scaleBeforeSlow !== undefined) {
+          controller.timeScale = scaleBeforeSlow;
+          scaleBeforeSlow = undefined;
+          options.playbackChanged();
+          status.textContent = 'Reset: back to normal speed.';
+        }
       });
+      const offArmed = scene.weave?.onArmed(() => applySettings(scene));
+      const offReset = () => {
+        offResetListener();
+        offArmed?.();
+      };
       attached = { scene, controller, offReset };
-      detector.reset();
-      predicted = undefined;
-      holdingFrame = -1;
-      sinceHolding = HOLDING_REFRESH_SECONDS;
+      forget();
+      scaleBeforeSlow = undefined;
       fillTargets(scene.friction.names);
       // The user's settings carry over to the new scene (overrides of sticks it has).
       for (const name of [...overrides.keys()]) {
         if (!scene.friction.names.includes(name)) overrides.delete(name);
       }
-      scene.friction.copyFrom({
-        global: globalFriction,
-        overrideEntries: () => [...overrides.entries()],
-      });
+      applySettings(scene);
       for (const c of controls) c.disabled = false;
       showFriction();
+      showPokeSelected();
       showHolding();
     },
     update(dt) {
       const a = attached;
       if (!a) return;
       const { scene, controller } = a;
-      if (slowToggle.checked && scene.sticks.length > 0) {
-        const ke = totalKineticEnergy(scene.bodies.map((b) => b.body));
-        const elastic = scene.sticks.reduce((sum, s) => sum + s.stick.elasticEnergy(), 0);
-        if (detector.update(ke, elastic) && controller.timeScale > EXPLOSION_TIME_SCALE) {
-          controller.timeScale = EXPLOSION_TIME_SCALE;
-          options.playbackChanged();
-          status.textContent = `Explosion! Slow motion ${EXPLOSION_TIME_SCALE.toFixed(2)}×.`;
-        }
-      }
       sinceHolding += dt;
       const frame = scene.world.frameCount;
-      if (sinceHolding >= HOLDING_REFRESH_SECONDS && frame !== holdingFrame && frame > 0) {
+      // Only a new simulated frame is worth sampling: an idle, paused page does nothing here.
+      if (frame === sampledFrame || scene.sticks.length === 0) return;
+      sampledFrame = frame;
+      const ke = totalKineticEnergy(scene.bodies.map((b) => b.body));
+      if (slowToggle.checked) {
+        const elastic = scene.sticks.reduce((sum, s) => sum + s.stick.elasticEnergy(), 0);
+        if (detector.update(ke, elastic) && controller.timeScale > EXPLOSION_TIME_SCALE) {
+          scaleBeforeSlow = controller.timeScale;
+          controller.timeScale = EXPLOSION_TIME_SCALE;
+          options.playbackChanged();
+          status.textContent = `Explosion! Slow motion ${EXPLOSION_TIME_SCALE.toFixed(2)}× (Reset returns to normal speed).`;
+        }
+      }
+      // The threshold means something only while the structure is at rest.
+      const quiet = ke <= DEFAULT_EXPLOSION_OPTIONS.quietEnergy;
+      if (!quiet && predicted !== undefined) {
+        predicted = undefined;
+        showHolding();
+      }
+      if (quiet && sinceHolding >= HOLDING_REFRESH_SECONDS && frame !== holdingFrame && frame > 0) {
         sinceHolding = 0;
         holdingFrame = frame;
         predicted = summarizeFriction(readContacts(scene.world)).holdingFriction;
@@ -243,6 +298,7 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
     disable() {
       for (const c of controls) c.disabled = true;
       restoreButton.disabled = true;
+      pokeSelectedButton.disabled = true;
       if (pokeToggle.checked) {
         pokeToggle.checked = false;
         options.onPokeToolChange(false);

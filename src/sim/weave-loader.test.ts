@@ -84,8 +84,12 @@ describe('the basket-weave scene', () => {
     const savedElapsed = scene.weave!.weave.tensionElapsed;
     expect(savedElapsed).toBeCloseTo(0.2, 6);
     for (let i = 0; i < 48; i++) controller.stepOnce();
+    const uninterrupted = elastic();
     expect(controller.reset()).toBe('saved');
     expect(scene.weave!.capture()).toEqual({ phase: 'loading', elapsed: savedElapsed });
+    // The resumed ramp replays the uninterrupted run exactly (restores are bit-exact).
+    for (let i = 0; i < 48; i++) controller.stepOnce();
+    expect(elastic()).toBe(uninterrupted);
     // And it still arms from there.
     for (let i = 0; i < Math.round(MAX_ARM_TIME / scene.world.frameDt); i++) {
       controller.stepOnce();

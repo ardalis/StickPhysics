@@ -179,7 +179,8 @@ export function summarizeFriction(readings: readonly ContactReading[]): Friction
  *
  * It predicts where slipping **starts**. Once a contact slips the forces redistribute, and the
  * structure may catch again: a woven bomb lets go completely only at about half this value
- * (`explosion.test.ts`). Assumes every stick has the same μ.
+ * (`explosion.test.ts`). Assumes every stick has the same μ, counts a held (kinematic) stick as
+ * fixed at its current coefficient, and checks linear friction only, not the twisting part.
  */
 export function holdingFriction(readings: readonly ContactReading[]): number {
   return summarizeFriction(readings).holdingFriction;

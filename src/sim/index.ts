@@ -19,6 +19,7 @@ export * from './stick-mapping';
 export {
   PhysicsWorld,
   SimBody,
+  WorldSnapshot,
   applyBodyDefaults,
   FRAME_DT,
   SUBSTEPS,
@@ -49,3 +50,14 @@ export {
   type SurfacePreset,
 } from './ground';
 export { DemoScene, PLACEHOLDER_BOX, type DemoSceneOptions, type SceneBody } from './demo-scene';
+export { kineticEnergy, totalKineticEnergy, type ElasticEnergySource } from './energy';
+export { ContactCounter } from './contacts';
+export {
+  SimController,
+  MIN_TIME_SCALE,
+  MAX_TIME_SCALE,
+  clampTimeScale,
+  type SimControllerOptions,
+  type SimStats,
+  type ResetTarget,
+} from './sim-controller';

@@ -22,6 +22,7 @@ type JoltPhysicsSystem = InstanceType<JoltModule['PhysicsSystem']>;
 type JoltBodyInterface = InstanceType<JoltModule['BodyInterface']>;
 type JoltBody = InstanceType<JoltModule['Body']>;
 type JoltBodyCreationSettings = InstanceType<JoltModule['BodyCreationSettings']>;
+type JoltStateRecorder = InstanceType<JoltModule['StateRecorderImpl']>;
 
 /** Fixed frame length, s. */
 export const FRAME_DT = 1 / 240;
@@ -162,6 +163,57 @@ export class SimBody {
 
 type SubstepListener = (substepDt: number) => void;
 
+/**
+ * A saved copy of a world's bodies, contacts and constraints (Jolt `SaveState`), plus its frame
+ * count, made by {@link PhysicsWorld.saveState}. Restoring one is bit-exact: stepping afterwards
+ * reproduces the original run.
+ *
+ * Not included: Jolt's global state (gravity) and per-body settings such as friction. Those are
+ * user settings, and a restore keeps their current values. State kept outside Jolt (e.g. forces
+ * applied in substep listeners) is not included either; its owner must restore it.
+ *
+ * A snapshot fits only the world it came from, with the same bodies: adding or removing a body
+ * makes older snapshots {@link WorldSnapshot.isCompatible | incompatible}.
+ */
+export class WorldSnapshot {
+  private disposed = false;
+
+  /** @internal Created by {@link PhysicsWorld.saveState}. */
+  constructor(
+    private readonly world: PhysicsWorld,
+    /** @internal */ readonly recorder: JoltStateRecorder,
+    /** Frame count when saved; restoring rewinds the world's time to it. */
+    readonly frameCount: number,
+    /** @internal */ readonly topologyVersion: number,
+  ) {}
+
+  /** Simulated time when saved, s. */
+  get time(): number {
+    return this.frameCount * this.world.frameDt;
+  }
+
+  get isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  /** Whether {@link PhysicsWorld.restoreState} can use this snapshot on `world`. */
+  isCompatible(world: PhysicsWorld): boolean {
+    return (
+      !this.disposed &&
+      world === this.world &&
+      !world.isDisposed &&
+      this.topologyVersion === world.topologyVersion
+    );
+  }
+
+  /** Frees the Jolt recorder. Safe to call twice; the world also frees its snapshots on dispose. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.world.releaseSnapshot(this);
+  }
+}
+
 export class PhysicsWorld {
   readonly jolt: JoltModule;
   /** Jolt's physics system, for constraints and settings this wrapper does not cover. */
@@ -174,7 +226,9 @@ export class PhysicsWorld {
   private readonly joltInterface: JoltInterface;
   private readonly bodies = new Set<SimBody>();
   private readonly substepListeners = new Set<SubstepListener>();
+  private readonly snapshots = new Set<WorldSnapshot>();
   private frames = 0;
+  private topology = 0;
   private disposed = false;
 
   /** Creates a world using the module from `loadJolt()`. */
@@ -239,6 +293,60 @@ export class PhysicsWorld {
 
   get bodyCount(): number {
     return this.bodies.size;
+  }
+
+  /** Changes whenever a body is added or removed; snapshots only fit the version they saw. */
+  get topologyVersion(): number {
+    return this.topology;
+  }
+
+  get isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  /** Every body in the world, static ones included. */
+  allBodies(): readonly SimBody[] {
+    return [...this.bodies];
+  }
+
+  /**
+   * Saves the bodies, contacts, constraints and frame count (see {@link WorldSnapshot}). The
+   * snapshot holds WASM memory: dispose it when replaced (the world frees any left over).
+   */
+  saveState(): WorldSnapshot {
+    this.assertAlive();
+    const J = this.jolt;
+    const recorder = new J.StateRecorderImpl();
+    try {
+      this.system.SaveState(recorder, snapshotStateMask(J));
+    } catch (error) {
+      J.destroy(recorder);
+      throw error;
+    }
+    const snapshot = new WorldSnapshot(this, recorder, this.frames, this.topology);
+    this.snapshots.add(snapshot);
+    return snapshot;
+  }
+
+  /** Restores a {@link saveState} snapshot of this world, including its frame count. */
+  restoreState(snapshot: WorldSnapshot): void {
+    this.assertAlive();
+    if (!snapshot.isCompatible(this)) {
+      throw new Error(
+        'restoreState: snapshot is disposed, from another world, or older than a body change.',
+      );
+    }
+    snapshot.recorder.Rewind();
+    if (!this.system.RestoreState(snapshot.recorder)) {
+      throw new Error('restoreState: Jolt could not restore the snapshot.');
+    }
+    this.frames = snapshot.frameCount;
+  }
+
+  /** @internal Called by {@link WorldSnapshot.dispose}. */
+  releaseSnapshot(snapshot: WorldSnapshot): void {
+    if (!this.snapshots.delete(snapshot)) return;
+    this.jolt.destroy(snapshot.recorder);
   }
 
   /**
@@ -308,6 +416,7 @@ export class PhysicsWorld {
     this.bodyInterface.AddBody(joltBody.GetID(), this.jolt.EActivation_Activate);
     const body = new SimBody(joltBody);
     this.bodies.add(body);
+    this.topology++;
     return body;
   }
 
@@ -319,12 +428,14 @@ export class PhysicsWorld {
     this.bodyInterface.RemoveBody(id);
     this.bodyInterface.DestroyBody(id);
     this.bodies.delete(body);
+    this.topology++;
     body.markRemoved();
   }
 
   /** Frees every Jolt object the world owns, including its bodies. Safe to call twice. */
   dispose(): void {
     if (this.disposed) return;
+    for (const snapshot of [...this.snapshots]) snapshot.dispose();
     this.disposed = true;
     for (const body of this.bodies) body.markRemoved();
     this.bodies.clear();
@@ -335,6 +446,13 @@ export class PhysicsWorld {
   private assertAlive(): void {
     if (this.disposed) throw new Error('PhysicsWorld: used after dispose().');
   }
+}
+
+/** Bodies | Contacts | Constraints: everything but Jolt's global state (gravity). */
+function snapshotStateMask(J: JoltModule) {
+  return (J.EStateRecorderState_Bodies |
+    J.EStateRecorderState_Contacts |
+    J.EStateRecorderState_Constraints) as typeof J.EStateRecorderState_All;
 }
 
 function motionType(J: JoltModule, motion: MotionKind) {

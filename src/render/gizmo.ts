@@ -117,12 +117,17 @@ interface Drag {
   readonly mesh: THREE.Mesh | undefined;
   moved: boolean;
   last?: GizmoDrag;
+  free: boolean;
+  /** A move waiting for the next animation frame (moves are applied once per frame). */
+  frame: number | undefined;
 }
 
 export function createGizmo(ctx: GizmoContext): Gizmo {
   const { canvas, camera, controls, raycaster } = ctx;
   let target: GizmoTarget | undefined;
   let group: THREE.Group | undefined;
+  /** World-aligned (not turned with the stick): the turn ring's ticks mark absolute angles. */
+  let fixedGroup: THREE.Group | undefined;
   let tiltKnob: THREE.Object3D | undefined;
   let parts: HandleParts[] = [];
   let disposables: { dispose(): void }[] = [];
@@ -185,6 +190,8 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
 
   const clear = () => {
     if (group) ctx.scene.remove(group);
+    if (fixedGroup) ctx.scene.remove(fixedGroup);
+    fixedGroup = undefined;
     for (const d of disposables) d.dispose();
     disposables = [];
     parts = [];
@@ -210,8 +217,14 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
       holder.add(mesh(new THREE.TorusGeometry(r, tube, 6, 96), material));
       const materials: (THREE.MeshBasicMaterial | THREE.LineBasicMaterial)[] = [material];
       if (t.snapAngle !== undefined) {
+        // Ticks at the turns a snapped drag lands on, so they stay put while the ring turns.
         const { lines, material: tickMaterial } = ticks(r, t.snapAngle, 0, 2 * Math.PI, TURN_COLOR);
-        holder.add(lines);
+        const flat = new THREE.Group();
+        flat.rotation.x = -Math.PI / 2;
+        flat.add(lines);
+        fixedGroup = new THREE.Group();
+        fixedGroup.add(flat);
+        ctx.scene.add(fixedGroup);
         materials.push(tickMaterial);
       }
       const pick = mesh(new THREE.TorusGeometry(r, pickTube, 6, 48), pickMaterial);
@@ -282,6 +295,7 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
     if (!group) return;
     group.position.set(toRender(pose.x), toRender(pose.y), toRender(pose.z));
     group.quaternion.setFromAxisAngle(Y_AXIS, pose.yaw);
+    fixedGroup?.position.copy(group.position);
     if (tiltKnob && target) {
       const r = TILT_RADIUS * toRender(target.halfLength);
       tiltKnob.position.set(r * Math.cos(pose.tilt), r * Math.sin(pose.tilt), 0);
@@ -321,18 +335,19 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
     group.updateMatrixWorld();
     const first = (objects: THREE.Object3D[]) => {
       const hit = raycaster.intersectObjects(objects, false)[0];
-      return hit && parts.find((p) => p.knob === hit.object || p.pick === hit.object);
+      const part = hit && parts.find((p) => p.knob === hit.object || p.pick === hit.object);
+      return part && { part, distance: hit.distance };
     };
     const knob = first(parts.map((p) => p.knob));
-    if (knob) return { handle: knob.handle };
+    if (knob) return { handle: knob.part.handle };
     const stick =
       target.handles.includes('move') && target.source ? ctx.meshOf(target.source) : undefined;
-    if (stick) {
-      const front = raycaster.intersectObjects(ctx.stickMeshes(), false)[0];
-      if (front?.object === stick) return { handle: 'move', point: front.point.clone() };
-    }
+    const front = raycaster.intersectObjects(ctx.stickMeshes(), false)[0];
+    if (stick && front?.object === stick) return { handle: 'move', point: front.point.clone() };
     const ring = first(parts.map((p) => p.pick));
-    return ring && { handle: ring.handle };
+    // Another stick in front of the ring's pick volume: a click there selects that stick.
+    if (!ring || (front && front.distance < ring.distance)) return undefined;
+    return { handle: ring.part.handle };
   };
 
   /** The plane a drag of `handle` moves in, through `centre` (render m). */
@@ -375,21 +390,41 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
   const centreOf = (pose: GizmoPose) =>
     new THREE.Vector3(toRender(pose.x), toRender(pose.y), toRender(pose.z));
 
-  const emit = (free: boolean) => {
+  const emit = () => {
     const t = target;
-    if (!drag?.last || !t) return;
-    const pose = t.drag(drag.last, free);
+    const d = drag;
+    if (!d?.last || !t) return;
+    if (d.frame !== undefined) cancelAnimationFrame(d.frame);
+    d.frame = undefined;
+    const pose = t.drag(d.last, d.free);
     if (pose) show(pose);
   };
 
-  const finish = (commit: boolean) => {
-    const d = drag;
-    if (!d) return;
+  /** Applies the latest move on the next frame: one edit per frame, however fast moves come. */
+  const emitSoon = (d: Drag) => {
+    d.frame ??= requestAnimationFrame(() => {
+      d.frame = undefined;
+      if (drag === d) emit();
+    });
+  };
+
+  /** Stops a drag without telling the target: hidden, replaced, or about to call `end`. */
+  const stop = (d: Drag) => {
+    if (d.frame !== undefined) cancelAnimationFrame(d.frame);
+    d.frame = undefined;
     drag = undefined;
     controls.enabled = true;
     if (canvas.hasPointerCapture(d.pointerId)) canvas.releasePointerCapture(d.pointerId);
     restoreMesh(d.mesh);
     canvas.style.cursor = '';
+  };
+
+  const finish = (commit: boolean) => {
+    const d = drag;
+    if (!d) return;
+    // A move still waiting for its frame is part of the drag.
+    if (commit && d.frame !== undefined) emit();
+    stop(d);
     const t = target;
     if (t) show(t.pose); // back where it was built; `end` may rebuild it elsewhere
     setHot(undefined);
@@ -431,7 +466,10 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
       sweep,
       mesh: m,
       moved: false,
+      free: event.shiftKey,
+      frame: undefined,
     };
+    target.begin(hit.handle);
     setHot(hit.handle);
     canvas.style.cursor = CURSORS[hit.handle].drag;
   };
@@ -445,12 +483,14 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
     const point = new THREE.Vector3();
     if (!raycaster.ray.intersectPlane(d.plane, point)) return;
     d.last = dragAt(d, point, centreOf(target.pose));
-    emit(event.shiftKey);
+    d.free = event.shiftKey;
+    emitSoon(d);
   };
 
   const onUp = (event: PointerEvent) => {
     if (!drag || event.pointerId !== drag.pointerId || event.button !== 0) return;
-    ctx.cancelClick(); // a drag is not a click on whatever is under the pointer now
+    // A drag is not a click on whatever is under the pointer now; a press that never moved is.
+    if (drag.moved) ctx.cancelClick();
     finish(true);
   };
 
@@ -490,8 +530,10 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
       event.preventDefault();
       event.stopPropagation();
       finish(false);
-    } else if (event.key === 'Shift') {
-      emit(event.type === 'keydown'); // Shift drags freely: show the change without a move
+    } else if (event.key === 'Shift' && !event.repeat) {
+      // Shift drags freely: show the change without waiting for a move.
+      drag.free = event.type === 'keydown';
+      emitSoon(drag);
     }
   };
 
@@ -507,15 +549,8 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
 
   return {
     set(next) {
-      if (drag) {
-        // Abandoned: the scene changed under it (its target's `end` is not called).
-        const d = drag;
-        drag = undefined;
-        controls.enabled = true;
-        if (canvas.hasPointerCapture(d.pointerId)) canvas.releasePointerCapture(d.pointerId);
-        restoreMesh(d.mesh);
-        canvas.style.cursor = '';
-      }
+      // Abandoned: the scene changed under it (its target's `end` is not called).
+      if (drag) stop(drag);
       clear();
       target = next;
       if (next) {

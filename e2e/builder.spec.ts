@@ -345,4 +345,14 @@ test('drag a held stick in the view: it snaps to the 10 mm grid, as one undo ste
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect.poll(async () => (await builder(page)).sticks[0]!.pose).toEqual(start);
   expect((await builder(page)).canUndo).toBe(true); // the Add stick step is still there
+
+  // Escape during a drag takes it back: the description is as it was, and still one undo step.
+  await page.mouse.move(from!.x, from!.y);
+  await page.mouse.down();
+  await page.mouse.move(to!.x, to!.y, { steps: 8 });
+  await expect.poll(async () => (await builder(page)).sticks[0]!.pose.x).not.toBe(start.x);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(page.locator('#builder-status')).toHaveText('Drag cancelled.');
+  expect((await builder(page)).sticks[0]!.pose).toEqual(start);
 });

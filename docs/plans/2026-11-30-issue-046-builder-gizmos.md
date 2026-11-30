@@ -96,9 +96,32 @@ from above, the tilt arc lies right over the stick, and grabbing the stick matte
 
 ### 5. Independent review
 
-- [ ] A separate agent reviews the full diff (correctness, requirements, tests, security,
+- [x] A separate agent reviews the full diff (correctness, requirements, tests, security,
       performance, accessibility).
-- [ ] Address significant findings; record any not addressed here.
+- [x] Address significant findings; record any not addressed here.
+
+Review findings and what was done:
+
+- _Clicking a neighbour under a ring or arrow did not select it_ (medium): fixed. A ring or
+  arrow hit loses to a nearer stick, and only a press that moved cancels the click.
+- _A rebuild during a drag left the builder stuck_ (medium): fixed. `attach`, `load` and
+  `disable` drop the drag state; the moves so far stay committed as one undo step.
+- _A rebuild due from a field edit could fire between press and first move_ (low): fixed. The
+  gizmo calls `begin` on press, which holds rebuilds off until release.
+- _Turn ticks rotated with the stick, so they did not mark the snapped angles_ (low): fixed.
+  They are world-aligned now.
+- _Redundant gizmo build in `setActive`_ (low): removed; `attach` follows it.
+- _A commit on every pointer move_ (low, perf): moves are applied once per animation frame;
+  Shift key repeats are ignored.
+- _Label said 10 mm and 15° but lift snaps to 5 mm_ (low, a11y): label now says so.
+- _Weaving news announced twice_ (low, a11y): the moves no longer announce it; the release does.
+- _Escape after an Undo clears the redo list_ (low): **not changed**. A drag's first move pushes
+  a step, which clears redo, as any edit does. Typed field edits behave the same way when
+  refused. Restoring redo would need a new `History` operation for a corner case.
+- _Double raycast on hover_ (low, perf): **not changed**. It costs one raycast against at most
+  40 meshes per pointer move while hovering.
+- _Test gaps_: e2e now also covers Escape cancelling a drag. Lift, turn and tilt go through the
+  same commit path as the tested move, and their pose math is unit tested in `gizmo-drag.test.ts`.
 
 ### 6. Verification
 

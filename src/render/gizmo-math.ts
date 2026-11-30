@@ -37,14 +37,17 @@ export interface GizmoTarget {
   readonly handles: readonly GizmoHandle[];
   /** The angle snap, rad: the rings show tick marks at it. Undefined when snapping is off. */
   readonly snapAngle?: number;
+  /** A press on handle `handle`: a drag may follow (no change yet). */
+  begin(handle: GizmoHandle): void;
   /**
    * A pointer move: `free` is true while Shift is held (no snapping). Returns the pose to show
    * the stick at now, or undefined to keep showing the last one (the edit was refused).
    */
   drag(drag: GizmoDrag, free: boolean): GizmoPose | undefined;
   /**
-   * The drag is over: `commit` true on release (the pointer moved past the click slop), false
-   * if it was cancelled (Escape) or never moved.
+   * The press is over: `commit` true on release after the pointer moved past the click slop,
+   * false if it was cancelled (Escape) or never moved. Not called if the gizmo is replaced or
+   * hidden during the drag (the scene was rebuilt under it).
    */
   end(commit: boolean): void;
 }

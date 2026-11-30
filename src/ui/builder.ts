@@ -547,6 +547,19 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       // The weave sets a woven stick's height and tilt (#14).
       handles: isWoven(scene) ? ['move', 'turn'] : ['move', 'lift', 'turn', 'tilt'],
       ...(snapDrags ? { snapAngle: (GIZMO_SNAP.angleDeg * Math.PI) / 180 } : {}),
+      begin: (handle) => {
+        // The present, not `stick`: a field edit may have changed it since the last rebuild.
+        const start = history.present.sticks.find((s) => s.id === id);
+        if (!start) return;
+        gizmoDrag = {
+          id,
+          handle,
+          before: history.present,
+          start,
+          rebuildWasPending: rebuildPending,
+          pushed: false,
+        };
+      },
       drag: (drag, free) => {
         shown = undefined;
         run(() => (shown = gizmoDragTo(id, drag, free)));
@@ -562,23 +575,14 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
 
   /** A gizmo drag moved: commits the stick's new pose (one undo step), rebuilt on release. */
   function gizmoDragTo(id: string, drag: GizmoDrag, free: boolean): GizmoPose | undefined {
-    if (!gizmoDrag) {
-      const start = history.present.sticks.find((s) => s.id === id);
-      if (!start) return undefined;
-      endFieldRun(); // the drag is its own undo step
-      gizmoDrag = {
-        id,
-        handle: drag.handle,
-        before: history.present,
-        start,
-        rebuildWasPending: rebuildPending,
-        pushed: false,
-      };
-    }
+    // The gizmo is replaced on every rebuild, so its target always fits the present.
+    if (gizmoDrag?.id !== id) return undefined;
+    if (!gizmoDrag.pushed) endFieldRun(); // the drag is its own undo step
     const patch = gizmoPosePatch(gizmoDrag.start, drag, snapDrags && !free);
     const was = history.present;
     // No message while dragging: the fields show the values, and the release announces them.
-    commit(updateStick(was, id, { pose: patch }), '', `${id}:gizmo`);
+    // The release announces a change in weaving too.
+    commit(updateStick(was, id, { pose: patch }), '', `${id}:gizmo`, { announceCrossings: false });
     if (history.present === was) return undefined; // refused
     gizmoDrag.pushed = true;
     const stick = history.present.sticks.find((s) => s.id === id);
@@ -662,12 +666,15 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     setActive(value) {
       active = value;
       panel.show(value);
-      refreshGizmo();
+      // `attach` follows, and shows or hides the gizmo for the scene attached.
       render();
     },
     attach(next) {
       attached?.unbind();
       attached = undefined;
+      // A rebuild during a drag hides its gizmo without ending it (`SceneHandle.setGizmo`); the
+      // moves so far stay committed, as one undo step.
+      gizmoDrag = undefined;
       if (next) {
         // A woven scene (#14) is loaded by Settle, and settles for longer.
         const settler = new SceneSettler(
@@ -685,6 +692,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     select: (id) => select(id),
     load(description) {
       fieldRun = undefined;
+      gizmoDrag = undefined;
       const before = { selectedId, status, rebuildPending };
       // The rebuild that follows builds the loaded description, so a pending edit's is not due.
       rebuildPending = false;
@@ -739,6 +747,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     },
     disable() {
       enabled = false;
+      gizmoDrag = undefined;
       refreshGizmo();
       render();
     },

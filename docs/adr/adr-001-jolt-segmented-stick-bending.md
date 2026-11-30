@@ -329,6 +329,16 @@ reused or `Jolt.destroy`ed, so `src/sim` should wrap it (see Consequences).
 - **Contacts sit in the penetration slop.** At 15 kHz a resting stick settles 0.1 mm (the
   0.01 cm slop) into its support. This is invisible at stick scale but sets a floor for contact-based
   measurements.
+- **Jolt drops slow rotations.** It skips a body's rotation step when |ω|·h ≤ 1e-6 rad, so at
+  3840 Hz nothing spinning slower than 3.84 mrad/s turns, while its linear velocity still
+  integrates. A resting stick's segments spin that slowly relative to each other, so they never
+  came to rest: their joints opened every substep, and on 150 mm sticks a ≈ 5 µm limit cycle at
+  the tip never decayed. `PhysicsWorld.step` now applies the skipped rotation itself, at about 5%
+  of the step cost with many resting bodies
+  ([#34](https://github.com/ardalis/StickPhysics/issues/34),
+  [plan](../plans/2026-11-29-issue-034-cantilever-jitter.md)). Re-check the cutoff when upgrading
+  `jolt-physics` (`world.test.ts` fails if it changes), and if sleeping is enabled (#13): the
+  workaround touches every resting body every substep.
 
 ## Open Issues
 

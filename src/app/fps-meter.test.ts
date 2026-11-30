@@ -20,6 +20,19 @@ describe('FpsMeter', () => {
     expect(meter.fps).toBeCloseTo(15, 6);
   });
 
+  it('counts the time of frames that drew nothing, but not the frames (#44)', () => {
+    const meter = new FpsMeter(0.5);
+    for (let i = 0; i < 30; i++) meter.record(1 / 60, i % 3 === 0); // every third frame drew
+    expect(meter.fps).toBeCloseTo(20, 6);
+  });
+
+  it('reads 0 over a window in which nothing drew', () => {
+    const meter = new FpsMeter(0.5);
+    for (let i = 0; i < 30; i++) meter.record(1 / 60);
+    for (let i = 0; i < 30; i++) meter.record(1 / 60, false);
+    expect(meter.fps).toBe(0);
+  });
+
   it('rejects a non-positive window', () => {
     expect(() => new FpsMeter(0)).toThrow(RangeError);
   });

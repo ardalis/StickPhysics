@@ -26,12 +26,13 @@ Issue: [#17](https://github.com/ardalis/StickPhysics/issues/17) (supports #3 and
 
 - **Benchmarks** (`vitest bench`, outside `npm run verify`): physics step and render CPU kept
   separate, 10 / 50 / 100 / 250 sticks.
-- **Win in this PR: per-substep overhead in `world.ts`.** Keep the non-static bodies in an
-  array (rebuilt on topology change) instead of iterating the `Set` through the checked
+- **Win in this PR: per-substep overhead in `world.ts`.** Keep every body with its Jolt body and
+  ID in an array (rebuilt on topology change) instead of iterating the `Set` through the checked
   `SimBody.jolt` getter, and read Jolt's returned vectors and quaternions straight from
   `HEAPF32` (one WASM call per vector instead of four). Same arithmetic, so results stay
-  bit-identical; a test checks the heap read against the getters, so a Jolt upgrade that changes
-  the layout fails loudly.
+  bit-identical; tests compare whole runs against the getter-based passes and check the guard's
+  reported values against what was written, so a Jolt upgrade that changes the layout fails
+  loudly.
 - **Not auto-selecting N = 7 at 1920 Hz.** It loses ≈ 26% of the release energy (ADR 001), the
   ADR 002 joint-frequency ceiling is anchored to 3840 Hz (mini and twisting joints would need a
   new rule and new validation), and every scene the UI can build has ≤ 40 sticks. The benchmark
@@ -66,15 +67,17 @@ ground). Real time needs 4.17 ms.
 | 250    | 2251   | 430–700 ms               | ≈ 0.006–0.01× | 170–280 ms     | ≈ 0.02×   |
 
 **Frame overhead besides Jolt's `Step`** (16 skipped-rotation passes + the NaN guard), before
-and after the heap reads, same run:
+and after the heap reads, same run. "Before" is the pre-#17 code in
+`testing/reference-step-passes.ts` (one reused temp, no per-pass copy of the body list):
 
-| Sticks | Before  | After   | Share of the frame |
-| ------ | ------- | ------- | ------------------ |
-| 10     | 0.85 ms | 0.64 ms | ≈ 6% → 5%          |
-| 50     | 3.8 ms  | 3.6 ms  | ≈ 5%               |
-| 100    | 7.7 ms  | 7.2 ms  | ≈ 5%               |
-| 250    | 25.4 ms | 20.4 ms | ≈ 6% → 5%          |
+| Sticks | Before  | After   | Passes | Share of the frame |
+| ------ | ------- | ------- | ------ | ------------------ |
+| 10     | 0.45 ms | 0.39 ms | −13%   | ≈ 3–4%             |
+| 50     | 3.5 ms  | 3.2 ms  | −8%    | ≈ 4%               |
+| 100    | 7.2 ms  | 6.4 ms  | −12%   | ≈ 4–5%             |
+| 250    | 19.4 ms | 16.8 ms | −13%   | ≈ 3–4%             |
 
+So the whole frame gets ≈ 0.5% faster: real, but within run-to-run noise of a full frame.
 What is left of that pass is Jolt's `SetRotation` on the ≈ 45% of resting segments that need
 it, plus `IsDynamic` and `GetAngularVelocity` per body.
 
@@ -117,7 +120,7 @@ difference in Node.
       reading through the getters (compare against a reference implementation in the test);
       the cache follows added and removed bodies and motion-type changes (kinematic ↔ dynamic);
       existing `world.test.ts` / NaN guard / #34 tests stay green
-- [x] Before/after numbers from the bench (above): 5–25% off the passes, ≈ 1% of a frame.
+- [x] Before/after numbers from the bench (above): 8–13% off the passes, ≈ 0.5% of a frame.
       Mutation check: reading w from the wrong offset fails all three tests.
 
 ### 3. Docs and issue
@@ -127,9 +130,21 @@ difference in Node.
 
 ### 4. Independent review
 
-- [ ] Review of the full diff by a separate agent (correctness, security, performance,
-      accessibility)
-- [ ] Address all significant findings (or record why not here)
+- [x] Review of the full diff by a separate agent (correctness, security, performance,
+      accessibility). No correctness, security or accessibility findings (no UI change); it
+      confirmed the bit-identity reasoning, the fixed 128 MB heap, and the cache invalidation
+- [x] Addressed:
+  - the "before" bench baseline copied the body list and allocated a temp every pass, which
+    overstated the gain: now `ReferencePasses` (reused temp, list cached per topology), and the
+    table above is re-measured;
+  - guard tests did not pin which quantity or which components were read: one test per
+    position / linear / angular velocity, called directly after poisoning, checking the
+    reported values (a NaN rotation cannot be tested this way: `SetRotation` makes the
+    position NaN first, noted in the test);
+  - the fast-skip threshold had no near-cutoff test: free cubes at 0.5× … 2× the cutoff run
+    bit-identical to the reference (mutation `(1 − 1e-3)` fails it);
+  - doc nits (WASM call count, the fixed-heap assumption now stated, `>>> 2`), a bench world
+    leaking if the second build threw, the plan's wording
 
 ### 5. Verification
 

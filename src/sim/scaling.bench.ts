@@ -15,12 +15,9 @@
  * these numbers by ±40% between runs: compare within one run, not across runs.
  */
 import { test } from 'vitest';
-import {
-  referenceBodiesAreFinite,
-  referenceIntegrateSkippedRotations,
-} from './testing/reference-step-passes';
+import { ReferencePasses } from './testing/reference-step-passes';
 import { STICK_COUNTS, stickField } from './testing/stick-field';
-import { SUBSTEPS } from './world';
+import { SUBSTEPS, type PhysicsWorld } from './world';
 
 /** The world's private per-frame passes, called directly to time them on their own. */
 interface StepPasses {
@@ -40,28 +37,33 @@ const runOptions = (count: number) =>
 for (const count of STICK_COUNTS) {
   test(`one frame, ${count} sticks`, BENCH_TIMEOUT, async ({ bench }) => {
     const standard = stickField(count).world;
-    const fallback = stickField(count, { segmentCount: 7, substeps: SUBSTEPS / 2 }).world;
+    let fallback: PhysicsWorld | undefined;
     try {
+      const fast = (fallback = stickField(count, {
+        segmentCount: 7,
+        substeps: SUBSTEPS / 2,
+      }).world);
       await bench.compare(
         bench('N = 9 at 3840 Hz (default)', () => standard.step()),
-        bench('N = 7 at 1920 Hz (ADR 001 large-scene fallback)', () => fallback.step()),
+        bench('N = 7 at 1920 Hz (ADR 001 large-scene fallback)', () => fast.step()),
         runOptions(count),
       );
     } finally {
       standard.dispose();
-      fallback.dispose();
+      fallback?.dispose();
     }
   });
 
   test(`frame overhead besides Jolt's Step, ${count} sticks`, BENCH_TIMEOUT, async ({ bench }) => {
     const { world } = stickField(count);
     const passes = world as unknown as StepPasses;
+    const reference = new ReferencePasses(world);
     const h = world.substepDt;
     try {
       await bench.compare(
         bench('before #17: Jolt getters', () => {
-          for (let i = 0; i < world.substeps; i++) referenceIntegrateSkippedRotations(world, h);
-          if (!referenceBodiesAreFinite(world)) throw new Error('non-finite body');
+          for (let i = 0; i < world.substeps; i++) reference.integrateSkippedRotations(h);
+          if (!reference.bodiesAreFinite()) throw new Error('non-finite body');
         }),
         bench('after: heap reads', () => {
           for (let i = 0; i < world.substeps; i++) passes.integrateSkippedRotations(h);
@@ -69,6 +71,7 @@ for (const count of STICK_COUNTS) {
         }),
       );
     } finally {
+      reference.dispose();
       world.dispose();
     }
   });

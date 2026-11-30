@@ -226,9 +226,13 @@ interface BodyEntry {
  * `getPointer` replaces three or four `GetX()`-style WASM calls (#17). The getters return views
  * into memory the next call may overwrite (`jolt-memory.ts`): read them right away.
  * `world-step-passes.test.ts` checks these reads against the getters.
+ *
+ * Holding `HEAPF32` across calls is safe because Jolt's WASM memory cannot grow: jolt-physics
+ * 1.1.2 declares it fixed at 128 MB (min = max) and creates the heap views once. A build that
+ * allowed growth would detach the view on growth; recheck when upgrading `jolt-physics`.
  */
 function heapIndex(jolt: JoltModule, value: object): number {
-  return jolt.getPointer(value) >> 2;
+  return jolt.getPointer(value) >>> 2;
 }
 
 /**
@@ -637,7 +641,7 @@ export class PhysicsWorld {
    *
    * It runs 16 times a frame over every body, so it reads ω and q from Jolt's heap
    * ({@link heapIndex}) and walks the cached {@link bodyEntries} (#17): two WASM calls for a body
-   * spinning faster than the cutoff, five for one it rotates, against five and thirteen before.
+   * spinning faster than the cutoff, four for one it rotates, against five and thirteen before.
    */
   private integrateSkippedRotations(h: number): void {
     const J = this.jolt;

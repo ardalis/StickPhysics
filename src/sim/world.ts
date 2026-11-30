@@ -58,6 +58,8 @@ export interface PhysicsSettings {
 
 export const DEFAULT_PHYSICS_SETTINGS: PhysicsSettings = Object.freeze({
   numVelocitySteps: 20, // Jolt default 10; 20 brings release energy to ~100% of stored
+  // 8–16 steps (or Baumgarte < 0.15) stop a long stick's ≈ 5 µm rest limit cycle in some setups
+  // but not all, and the extra steps run for every island; not worth it for sub-pixel motion (#34).
   numPositionSteps: 2,
   penetrationSlop: 0.01, // 0.1 mm
   speculativeContactDistance: 0.1, // 1 mm

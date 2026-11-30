@@ -20,7 +20,7 @@ export interface SimTestHook {
   /** Simulated time, s. */
   readonly time: number;
   readonly frameCount: number;
-  /** Effective simulated seconds per wall-clock second (see `FixedStepLoop.simSpeed`). */
+  /** Effective simulated seconds per wall-clock second (see `FixedStepLoop.simSpeed`); 0 paused. */
   readonly simSpeed: number;
   readonly timeScale: number;
   readonly playing: boolean;
@@ -28,7 +28,7 @@ export interface SimTestHook {
   readonly savedTime: number | undefined;
   /** All bodies, static ground included. */
   readonly bodyCount: number;
-  /** Touching shape pairs in the last substep. */
+  /** Contact pairs in the last substep; counted only while the debug overlay is shown. */
   readonly contactCount: number | undefined;
   /** Total kinetic energy, sim units (kg·cm²/s²). */
   readonly kineticEnergy: number;

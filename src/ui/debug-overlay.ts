@@ -83,7 +83,14 @@ export interface DebugOverlayHandle {
   ): void;
 }
 
-export function createDebugOverlay(root: HTMLElement): DebugOverlayHandle {
+/**
+ * Builds the overlay in `root`. `onVisibilityChange` lets the app turn off costly measurements
+ * (contact counting) while nobody is looking.
+ */
+export function createDebugOverlay(
+  root: HTMLElement,
+  onVisibilityChange?: (visible: boolean) => void,
+): DebugOverlayHandle {
   const list = document.createElement('dl');
   const cells = new Map<string, HTMLElement>();
   for (const row of formatOverlayRows(undefined, undefined)) {
@@ -105,6 +112,7 @@ export function createDebugOverlay(root: HTMLElement): DebugOverlayHandle {
     setVisible(visible) {
       root.hidden = !visible;
       sinceUpdate = Infinity; // redraw on the next frame, not up to 0.25 s later
+      onVisibilityChange?.(visible);
     },
     update(dtSeconds, read) {
       if (root.hidden) return;

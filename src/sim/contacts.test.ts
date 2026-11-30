@@ -40,6 +40,11 @@ describe('ContactCounter', () => {
     expect(resting).toBe(true);
     stepFor(world, 0.1);
     expect(counter.count).toBe(1); // one manifold per touching pair, not per corner
+
+    counter.markStale();
+    expect(counter.count).toBeUndefined();
+    world.step();
+    expect(counter.count).toBe(1);
   });
 
   it('detaches on dispose, so another listener can take its place', () => {

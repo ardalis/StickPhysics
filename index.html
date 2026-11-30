@@ -52,18 +52,33 @@
           <button id="step" type="button" disabled>Step</button>
           <button id="save-state" type="button" disabled>Save state</button>
           <button id="reset-sim" type="button" disabled>Reset simulation</button>
+          <button id="clear-save" type="button" disabled>Clear saved state</button>
         </div>
-        <label>
-          Time scale
-          <input id="time-scale" type="range" min="0.05" max="1" step="0.05" value="1" disabled />
-          <output id="time-scale-value" for="time-scale">1.00×</output>
-        </label>
+        <p id="reset-target" class="hint">Reset returns to the start.</p>
+        <div class="slider-row">
+          <span id="time-scale-label">Time scale</span>
+          <input
+            id="time-scale"
+            aria-labelledby="time-scale-label"
+            type="range"
+            min="0.05"
+            max="1"
+            step="0.05"
+            value="1"
+            disabled
+          />
+          <output id="time-scale-value" for="time-scale" aria-hidden="true">1.00×</output>
+        </div>
         <label class="checkbox">
           <input id="show-overlay" type="checkbox" />
           Show debug overlay
         </label>
-        <p class="hint">
-          Keys: Space or K play/pause, . step, S save state, R reset, [ and ] slower/faster, D debug
+        <label class="checkbox">
+          <input id="shortcuts-enabled" type="checkbox" checked aria-describedby="shortcut-help" />
+          Keyboard shortcuts
+        </label>
+        <p id="shortcut-help" class="hint">
+          Space or K play/pause, . step, S save state, R reset, [ and ] slower/faster, D debug
           overlay.
         </p>
         <p id="sim-announcer" class="visually-hidden" role="status"></p>

@@ -4,8 +4,9 @@ import { SHORTCUT_KEYS, nextTimeScale, shortcutFor, type ShortcutAction } from '
 
 /**
  * The "Simulation controls" panel in `index.html` (#11): play/pause, single-step, save state,
- * reset, the slow-motion slider, the debug-overlay toggle, and their keyboard shortcuts.
- * Everything stays disabled until {@link SimControlsHandle.attach} hands it a simulation.
+ * reset, clear the saved state, the slow-motion slider, the debug-overlay toggle, and keyboard
+ * shortcuts (which can be turned off, WCAG 2.1.4). Everything stays disabled until
+ * {@link SimControlsHandle.attach} hands it a simulation.
  */
 
 /** What the panel drives. `SimController` (`src/sim/sim-controller.ts`) fits. */
@@ -15,6 +16,9 @@ export interface PlaybackTarget {
   stepOnce(): boolean;
   saveState(): void;
   reset(): ResetTarget;
+  clearSavedState(): void;
+  /** Sim time of the state Reset returns to when one was saved, s. */
+  readonly savedTime: number | undefined;
   timeScale: number;
   readonly time: number;
 }
@@ -32,34 +36,59 @@ export interface SimControlsHandle {
   disable(): void;
 }
 
+/** Remembers whether the user turned keyboard shortcuts off (per browser). */
+const SHORTCUTS_STORAGE_KEY = 'stickphysics.shortcuts';
+/** Step announcements wait this long, so holding "." does not flood a screen reader. */
+const STEP_ANNOUNCE_DELAY_MS = 300;
+
 export function bindSimControls(options: SimControlsOptions): SimControlsHandle {
   const playButton = requireElement('#play-pause', HTMLButtonElement);
   const stepButton = requireElement('#step', HTMLButtonElement);
   const saveButton = requireElement('#save-state', HTMLButtonElement);
   const resetButton = requireElement('#reset-sim', HTMLButtonElement);
+  const clearSaveButton = requireElement('#clear-save', HTMLButtonElement);
+  const resetTarget = requireElement('#reset-target', HTMLParagraphElement);
   const timeScaleInput = requireElement('#time-scale', HTMLInputElement);
   const timeScaleOutput = requireElement('#time-scale-value', HTMLOutputElement);
   const overlayToggle = requireElement('#show-overlay', HTMLInputElement);
+  const shortcutsToggle = requireElement('#shortcuts-enabled', HTMLInputElement);
   const announcer = requireElement('#sim-announcer', HTMLParagraphElement);
   const { overlay, onError } = options;
 
   timeScaleInput.min = String(MIN_TIME_SCALE);
   timeScaleInput.max = String(MAX_TIME_SCALE);
-  playButton.setAttribute('aria-keyshortcuts', SHORTCUT_KEYS['toggle-play']);
-  stepButton.setAttribute('aria-keyshortcuts', SHORTCUT_KEYS.step);
-  saveButton.setAttribute('aria-keyshortcuts', SHORTCUT_KEYS.save);
-  resetButton.setAttribute('aria-keyshortcuts', SHORTCUT_KEYS.reset);
-  timeScaleInput.setAttribute(
-    'aria-keyshortcuts',
-    `${SHORTCUT_KEYS.slower} ${SHORTCUT_KEYS.faster}`,
-  );
-  overlayToggle.setAttribute('aria-keyshortcuts', SHORTCUT_KEYS['toggle-overlay']);
+  const shortcutTargets: [HTMLElement, string][] = [
+    [playButton, SHORTCUT_KEYS['toggle-play']],
+    [stepButton, SHORTCUT_KEYS.step],
+    [saveButton, SHORTCUT_KEYS.save],
+    [resetButton, SHORTCUT_KEYS.reset],
+    [timeScaleInput, `${SHORTCUT_KEYS.slower} ${SHORTCUT_KEYS.faster}`],
+    [overlayToggle, SHORTCUT_KEYS['toggle-overlay']],
+  ];
+  const showShortcuts = (enabled: boolean) => {
+    for (const [element, keys] of shortcutTargets) {
+      if (enabled) element.setAttribute('aria-keyshortcuts', keys);
+      else element.removeAttribute('aria-keyshortcuts');
+    }
+  };
+  shortcutsToggle.checked = readStoredShortcutsEnabled();
+  showShortcuts(shortcutsToggle.checked);
 
   let target: PlaybackTarget | undefined;
-  const playbackControls = [playButton, stepButton, saveButton, resetButton, timeScaleInput];
+  const playbackControls = [
+    playButton,
+    stepButton,
+    saveButton,
+    resetButton,
+    clearSaveButton,
+    timeScaleInput,
+  ];
 
-  const announce = (message: string) => {
-    announcer.textContent = message;
+  let announceTimer: ReturnType<typeof setTimeout> | undefined;
+  const announce = (message: string, delayMs = 0) => {
+    clearTimeout(announceTimer);
+    if (delayMs === 0) announcer.textContent = message;
+    else announceTimer = setTimeout(() => (announcer.textContent = message), delayMs);
   };
 
   const run = (action: (t: PlaybackTarget) => void) => {
@@ -71,10 +100,21 @@ export function bindSimControls(options: SimControlsOptions): SimControlsHandle 
     }
   };
 
-  const showPlaying = () => {
+  // Step and Clear use aria-disabled rather than `disabled` while they do not apply, so a
+  // focused button keeps focus when e.g. Play is pressed with the keyboard shortcut.
+  const setApplicable = (button: HTMLButtonElement, applicable: boolean) =>
+    button.setAttribute('aria-disabled', String(!applicable));
+
+  const showState = () => {
     const playing = target?.playing ?? true;
     playButton.textContent = playing ? 'Pause' : 'Play';
-    stepButton.disabled = !target || playing;
+    setApplicable(stepButton, !!target && !playing);
+    const savedTime = target?.savedTime;
+    setApplicable(clearSaveButton, savedTime !== undefined);
+    resetTarget.textContent =
+      savedTime === undefined
+        ? 'Reset returns to the start.'
+        : `Reset returns to the state saved at ${formatTime(savedTime)}.`;
   };
 
   const showTimeScale = (value: number) => {
@@ -94,16 +134,17 @@ export function bindSimControls(options: SimControlsOptions): SimControlsHandle 
     'toggle-play': () =>
       run((t) => {
         announce(t.togglePlaying() ? 'Playing' : `Paused at ${formatTime(t.time)}`);
-        showPlaying();
+        showState();
       }),
     step: () =>
       run((t) => {
-        if (t.stepOnce()) announce(`Stepped to ${formatTime(t.time)}`);
+        if (t.stepOnce()) announce(`Stepped to ${formatTime(t.time)}`, STEP_ANNOUNCE_DELAY_MS);
       }),
     save: () =>
       run((t) => {
         t.saveState();
         announce(`Saved state at ${formatTime(t.time)}`);
+        showState();
       }),
     reset: () =>
       run((t) => {
@@ -111,8 +152,9 @@ export function bindSimControls(options: SimControlsOptions): SimControlsHandle 
         announce(
           restored === 'saved'
             ? `Reset to saved state at ${formatTime(t.time)}`
-            : 'Reset to initial state',
+            : 'Reset to the start',
         );
+        showState(); // a save that no longer fits the scene is dropped by reset
       }),
     slower: () => run((t) => setTimeScale(nextTimeScale(t.timeScale, -1))),
     faster: () => run((t) => setTimeScale(nextTimeScale(t.timeScale, 1))),
@@ -126,14 +168,27 @@ export function bindSimControls(options: SimControlsOptions): SimControlsHandle 
   stepButton.addEventListener('click', actions.step);
   saveButton.addEventListener('click', actions.save);
   resetButton.addEventListener('click', actions.reset);
+  clearSaveButton.addEventListener('click', () =>
+    run((t) => {
+      if (t.savedTime === undefined) return;
+      t.clearSavedState();
+      announce('Saved state cleared; Reset returns to the start');
+      showState();
+    }),
+  );
   timeScaleInput.addEventListener('input', () => {
     const value = timeScaleInput.valueAsNumber;
     if (Number.isFinite(value)) setTimeScale(value);
   });
   overlayToggle.addEventListener('change', () => overlay.setVisible(overlayToggle.checked));
   overlay.setVisible(overlayToggle.checked);
+  shortcutsToggle.addEventListener('change', () => {
+    showShortcuts(shortcutsToggle.checked);
+    storeShortcutsEnabled(shortcutsToggle.checked);
+  });
 
   document.addEventListener('keydown', (event) => {
+    if (!shortcutsToggle.checked) return;
     // Holding a key repeats only Step (to scrub forward frame by frame).
     if (event.defaultPrevented || (event.repeat && event.key !== '.')) return;
     const action = shortcutFor(event);
@@ -143,14 +198,14 @@ export function bindSimControls(options: SimControlsOptions): SimControlsHandle 
     actions[action]();
   });
 
-  showPlaying();
+  showState();
   showTimeScale(MAX_TIME_SCALE);
 
   return {
     attach(next) {
       target = next;
       for (const control of playbackControls) control.disabled = false;
-      showPlaying();
+      showState();
       showTimeScale(next.timeScale);
     },
     disable() {
@@ -163,7 +218,7 @@ export function bindSimControls(options: SimControlsOptions): SimControlsHandle 
 /**
  * Whether a key press on `target` may trigger a shortcut. Text fields and selects keep their
  * keys (typing "r" in the gravity field must not reset). On buttons, checkboxes and sliders,
- * Space and Enter keep their native meaning (activate/toggle), so Space is not handled twice.
+ * Space keeps its native meaning (activate/toggle), so it is not handled twice.
  */
 function acceptsShortcut(target: EventTarget | null, key: string): boolean {
   if (!(target instanceof HTMLElement)) return true;
@@ -177,6 +232,22 @@ function acceptsShortcut(target: EventTarget | null, key: string): boolean {
     return key !== ' ';
   }
   return true;
+}
+
+function readStoredShortcutsEnabled(): boolean {
+  try {
+    return localStorage.getItem(SHORTCUTS_STORAGE_KEY) !== 'off';
+  } catch {
+    return true; // storage blocked: shortcuts on, as by default
+  }
+}
+
+function storeShortcutsEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(SHORTCUTS_STORAGE_KEY, enabled ? 'on' : 'off');
+  } catch {
+    // Storage blocked (private mode, policy): the choice lasts until reload.
+  }
 }
 
 const formatTime = (seconds: number): string => `${seconds.toFixed(3)} s`;

@@ -81,9 +81,11 @@ test('the time-scale slider sets slow motion', async ({ page }) => {
   await expect.poll(async () => (await sim(page)).timeScale).toBeCloseTo(0.25, 9);
   await expect(page.locator('#time-scale-value')).toHaveText('0.25×');
   await expect(slider).toHaveAttribute('aria-valuetext', '0.25× speed');
-  // The measured speed follows (one box keeps up with real time even on slow CI machines).
-  await expect.poll(async () => (await sim(page)).simSpeed, { timeout: 10_000 }).toBeLessThan(0.3);
-  expect((await sim(page)).simSpeed).toBeGreaterThan(0.15);
+  // The measured speed (0.5 s windows) follows. One box keeps up with real time even on slow CI
+  // machines; polling tolerates a window spoiled by a stalled frame.
+  await expect
+    .poll(async () => Math.abs((await sim(page)).simSpeed - 0.25), { timeout: 10_000 })
+    .toBeLessThan(0.1);
 
   await slider.fill('0.05');
   await expect.poll(async () => (await sim(page)).timeScale).toBeCloseTo(0.05, 9);
@@ -118,6 +120,16 @@ test('Reset returns to the initial state, or to a saved one', async ({ page }) =
   await expect(
     page.getByRole('status').filter({ hasText: /^Reset to saved state/ }),
   ).toBeAttached();
+  await expect(page.locator('#reset-target')).toHaveText(
+    'Reset returns to the state saved at 0.050 s.',
+  );
+
+  // Clearing the save sends Reset back to the start.
+  await page.getByRole('button', { name: 'Clear saved state' }).click();
+  await expect(page.locator('#reset-target')).toHaveText('Reset returns to the start.');
+  await expect(page.getByRole('button', { name: 'Clear saved state' })).toBeDisabled();
+  await reset.click();
+  expect((await sim(page)).frameCount).toBe(0);
 });
 
 test('keyboard shortcuts drive the controls, but not while typing', async ({ page }) => {
@@ -181,4 +193,32 @@ test('the debug overlay shows FPS, bodies, contacts and energy', async ({ page }
   await page.locator('body').press('d');
   await expect(overlay).toBeHidden();
   await expect(page.getByRole('checkbox', { name: 'Show debug overlay' })).not.toBeChecked();
+});
+
+test('keyboard shortcuts can be turned off, and keep focus on the Step button', async ({
+  page,
+}) => {
+  await page.locator('body').press('k');
+  await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
+
+  // Resuming with K while Step is focused: Step becomes unavailable but keeps focus.
+  const step = page.getByRole('button', { name: 'Step' });
+  await step.focus();
+  await page.keyboard.press('k');
+  await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+  await expect(step).toBeDisabled();
+  await expect(step).toBeFocused();
+
+  const shortcuts = page.getByRole('checkbox', { name: 'Keyboard shortcuts' });
+  await shortcuts.uncheck();
+  await page.locator('body').press('k');
+  await page.keyboard.press('r');
+  expect((await sim(page)).playing).toBe(true);
+  await expect(page.getByRole('button', { name: 'Pause' })).not.toHaveAttribute(
+    'aria-keyshortcuts',
+  );
+
+  // The choice survives a reload.
+  await page.reload();
+  await expect(page.getByRole('checkbox', { name: 'Keyboard shortcuts' })).not.toBeChecked();
 });

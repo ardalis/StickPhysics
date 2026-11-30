@@ -206,13 +206,36 @@ describe('SimController stats', () => {
     const { controller } = setup();
     for (let i = 0; i < 40; i++) controller.advance(1 / 60);
     expect(controller.stats().simSpeed).toBeCloseTo(1, 6);
+    expect(controller.simSpeed).toBeCloseTo(1, 6);
     controller.pause();
     expect(controller.stats().simSpeed).toBe(0);
+    expect(controller.simSpeed).toBe(0);
   });
 
-  it('can run without a contact counter', () => {
-    const { controller } = setup({ countContacts: false });
+  it('can run without a contact counter, and switch it on and off', () => {
+    const { world, controller } = setup({ countContacts: false });
+    expect(controller.countContacts).toBe(false);
     expect(controller.stats().contactCount).toBeUndefined();
+
+    stepFor(world, 1); // resting on the ground
+    controller.countContacts = true;
+    expect(controller.stats().contactCount).toBeUndefined(); // unknown until the next step
+    world.step();
+    expect(controller.stats().contactCount).toBe(1);
+
+    controller.countContacts = false;
+    world.step();
+    expect(controller.stats().contactCount).toBeUndefined();
+  });
+
+  it('reports the contact count as unknown after a reset until the next step', () => {
+    const { world, controller } = setup({ paused: true });
+    stepFor(world, 1);
+    expect(controller.stats().contactCount).toBe(1);
+    controller.reset(); // back in mid-air
+    expect(controller.stats().contactCount).toBeUndefined();
+    controller.stepOnce();
+    expect(controller.stats().contactCount).toBe(0);
   });
 
   it('throws after dispose', () => {

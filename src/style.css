@@ -103,6 +103,17 @@ body,
   gap: 0.375rem;
 }
 
+.sim-panel .slider-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sim-panel button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .sim-panel input[type='range'] {
   flex: 1;
   width: auto;

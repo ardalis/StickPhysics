@@ -54,7 +54,13 @@ const controls = bindControls({
   },
 });
 view?.setGroundColor(GROUND_COLORS[controls.surface]);
-const overlay = createDebugOverlay(document.querySelector<HTMLElement>('#debug-overlay')!);
+const overlay = createDebugOverlay(
+  document.querySelector<HTMLElement>('#debug-overlay')!,
+  // Contact counting slows stepping; only pay for it while the overlay shows it.
+  (visible) => {
+    if (sim) sim.countContacts = visible;
+  },
+);
 const simControls = bindSimControls({
   overlay,
   onError: (error) => failPhysics('the simulation stopped after an error', error),
@@ -77,12 +83,14 @@ startFrameDriver((dt) => {
   if (sim) {
     try {
       sim.advance(dt);
+      overlay.update(dt, () => ({ stats: sim?.stats(), fps: fps.fps }));
     } catch (error) {
       // Stop stepping (the error would repeat every frame) and report it once.
       failPhysics('the simulation stopped after an error', error);
     }
+  } else {
+    overlay.update(dt, () => ({ stats: undefined, fps: fps.fps }));
   }
-  overlay.update(dt, () => ({ stats: sim?.stats(), fps: fps.fps }));
   view?.render();
 });
 
@@ -94,6 +102,7 @@ loadPhysics(hook)
     });
     const controller = new physics.SimController(demo.world, {
       loop: { budgetSeconds: STEP_BUDGET_SECONDS, now: nowSeconds },
+      countContacts: overlay.visible,
     });
     for (const b of demo.bodies) view?.addBoxView(b.body, b.halfExtents, STICK_COLOR);
     scene = demo;
@@ -121,7 +130,7 @@ function simHook(demo: DemoScene, controller: SimController): SimTestHook {
       return demo.world.frameCount;
     },
     get simSpeed() {
-      return controller.loop.simSpeed;
+      return controller.simSpeed;
     },
     get timeScale() {
       return controller.timeScale;

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { withTemps } from './jolt-memory';
 import { vec3 } from './math';
 import { stepFor } from './testing/helpers';
 import { PhysicsWorld, type SimBody } from './world';
@@ -24,6 +25,31 @@ function dropScene(world: PhysicsWorld): SimBody {
     motion: 'dynamic',
     mass: 0.0015,
   });
+}
+
+/** A box hanging from a static anchor by a point constraint, swinging. Returns the constraint. */
+function pendulum(world: PhysicsWorld) {
+  const J = world.jolt;
+  const anchor = world.addBox({
+    halfExtents: vec3(1, 1, 1),
+    position: vec3(0, 20, 0),
+    motion: 'static',
+  });
+  const bob = world.addBox({
+    halfExtents: vec3(1, 1, 1),
+    position: vec3(8, 20, 0),
+    motion: 'dynamic',
+    mass: 0.05,
+  });
+  const constraint = withTemps(J, (t) => {
+    const settings = t.keep(new J.PointConstraintSettings());
+    settings.mSpace = J.EConstraintSpace_WorldSpace;
+    settings.mPoint1 = t.rvec3(vec3(0, 20, 0));
+    settings.mPoint2 = t.rvec3(vec3(0, 20, 0));
+    return settings.Create(anchor.jolt, bob.jolt);
+  });
+  world.addConstraint(constraint);
+  return { bob, constraint };
 }
 
 const pose = (body: SimBody) => ({
@@ -99,6 +125,35 @@ describe('PhysicsWorld snapshots', () => {
     const beforeRemove = world.saveState();
     world.removeBody(extra);
     expect(beforeRemove.isCompatible(world)).toBe(false);
+  });
+
+  it('restores constraint state exactly', () => {
+    const world = createWorld();
+    const { bob } = pendulum(world);
+    stepFor(world, 0.2);
+    const snapshot = world.saveState();
+    stepFor(world, 0.3);
+    const original = pose(bob);
+    // The constraint holds: the bob stays 8 cm from the anchor.
+    const p = original.position;
+    expect(Math.hypot(p.x, p.y - 20, p.z)).toBeCloseTo(8, 1);
+
+    world.restoreState(snapshot);
+    stepFor(world, 0.3);
+    expect(pose(bob)).toEqual(original);
+  });
+
+  it('rejects a snapshot taken before a constraint was added or removed', () => {
+    const world = createWorld();
+    const beforeAdd = world.saveState();
+    const { constraint } = pendulum(world);
+    const withConstraint = world.saveState();
+    expect(beforeAdd.isCompatible(world)).toBe(false);
+
+    world.removeConstraint(constraint);
+    // Jolt would fail part-way through restoring a different constraint set.
+    expect(withConstraint.isCompatible(world)).toBe(false);
+    expect(() => world.restoreState(withConstraint)).toThrow(/older than a body change/);
   });
 
   it('rejects snapshots from another world', () => {

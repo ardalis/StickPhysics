@@ -7,7 +7,8 @@
  * Seams for later issues:
  * - #9 (segmented stick) builds its own `BodyCreationSettings` (inertia override, collision
  *   group), runs {@link applyBodyDefaults} on them and calls {@link PhysicsWorld.addBodyFromSettings};
- *   constraints go through {@link PhysicsWorld.system}.
+ *   constraints are added with {@link PhysicsWorld.addConstraint} (not `system.AddConstraint`, so
+ *   that saved snapshots know the world changed; see {@link WorldSnapshot}).
  * - #7 (physics loop) calls {@link PhysicsWorld.step} once per fixed frame and renders from
  *   {@link SimBody} reads. Per-substep forces go in {@link PhysicsWorld.onBeforeSubstep}, since Jolt
  *   clears applied forces after every `Step`.
@@ -23,6 +24,7 @@ type JoltBodyInterface = InstanceType<JoltModule['BodyInterface']>;
 type JoltBody = InstanceType<JoltModule['Body']>;
 type JoltBodyCreationSettings = InstanceType<JoltModule['BodyCreationSettings']>;
 type JoltStateRecorder = InstanceType<JoltModule['StateRecorderImpl']>;
+type JoltConstraint = InstanceType<JoltModule['Constraint']>;
 
 /** Fixed frame length, s. */
 export const FRAME_DT = 1 / 240;
@@ -172,8 +174,10 @@ type SubstepListener = (substepDt: number) => void;
  * user settings, and a restore keeps their current values. State kept outside Jolt (e.g. forces
  * applied in substep listeners) is not included either; its owner must restore it.
  *
- * A snapshot fits only the world it came from, with the same bodies: adding or removing a body
- * makes older snapshots {@link WorldSnapshot.isCompatible | incompatible}.
+ * A snapshot fits only the world it came from, with the same bodies and constraints: adding or
+ * removing either (through {@link PhysicsWorld}) makes older snapshots
+ * {@link WorldSnapshot.isCompatible | incompatible}. Jolt cannot restore a snapshot whose
+ * constraints differ, and would leave the world half restored.
  */
 export class WorldSnapshot {
   private disposed = false;
@@ -295,7 +299,7 @@ export class PhysicsWorld {
     return this.bodies.size;
   }
 
-  /** Changes whenever a body is added or removed; snapshots only fit the version they saw. */
+  /** Changes whenever a body or constraint is added or removed; snapshots fit only their version. */
   get topologyVersion(): number {
     return this.topology;
   }
@@ -333,7 +337,7 @@ export class PhysicsWorld {
     this.assertAlive();
     if (!snapshot.isCompatible(this)) {
       throw new Error(
-        'restoreState: snapshot is disposed, from another world, or older than a body change.',
+        'restoreState: snapshot is disposed, from another world, or older than a body change (bodies or constraints added or removed).',
       );
     }
     snapshot.recorder.Rewind();
@@ -418,6 +422,23 @@ export class PhysicsWorld {
     this.bodies.add(body);
     this.topology++;
     return body;
+  }
+
+  /**
+   * Adds a constraint (made with e.g. `TwoBodyConstraintSettings.Create`). Use this rather than
+   * `system.AddConstraint`, so snapshots taken before it are known to be stale.
+   */
+  addConstraint(constraint: JoltConstraint): void {
+    this.assertAlive();
+    this.system.AddConstraint(constraint);
+    this.topology++;
+  }
+
+  /** Removes a constraint added with {@link addConstraint}. */
+  removeConstraint(constraint: JoltConstraint): void {
+    this.assertAlive();
+    this.system.RemoveConstraint(constraint);
+    this.topology++;
   }
 
   /** Removes a body from the world and frees it (Jolt needs both RemoveBody and DestroyBody). */

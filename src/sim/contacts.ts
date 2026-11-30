@@ -1,10 +1,15 @@
 /**
- * Counts touching shape pairs, for the debug overlay (#11).
+ * Counts contact pairs, for the debug overlay (#11).
  *
- * Jolt reports every touching pair once per collision step, as `OnContactAdded` (new) or
+ * Jolt reports every contact pair once per collision step, as `OnContactAdded` (new) or
  * `OnContactPersisted` (continuing). The count is the number of those reports in the most recent
  * substep, so it reads the contacts as of the end of the last {@link PhysicsWorld.step}. A pair
- * is one contact manifold (e.g. a box lying on the ground counts once, not per corner).
+ * is one contact manifold (e.g. a box lying on the ground counts once, not per corner). Pairs
+ * within the speculative contact distance (1 mm, ADR 001) count even before they touch.
+ *
+ * Costs one call from WASM into JavaScript per pair per substep, so enable it only while it is
+ * shown. Once sleeping is enabled (#13), Jolt stops reporting pairs of sleeping bodies, so a
+ * settled structure will read low.
  *
  * Jolt allows a single contact listener per physics system. #13 (per-contact friction readout)
  * needs contact callbacks too: extend this listener into a shared one there rather than
@@ -14,6 +19,7 @@ import type { PhysicsWorld } from './world';
 
 export class ContactCounter {
   private current = 0;
+  private stale = false;
   private attached = true;
   private readonly listener: InstanceType<PhysicsWorld['jolt']['ContactListenerJS']>;
   private readonly removeSubstepListener: () => void;
@@ -36,12 +42,21 @@ export class ContactCounter {
     world.system.SetContactListener(listener);
     this.removeSubstepListener = world.onBeforeSubstep(() => {
       this.current = 0;
+      this.stale = false;
     });
   }
 
-  /** Touching shape pairs in the last substep. 0 before the first step. */
-  get count(): number {
-    return this.current;
+  /**
+   * Contact pairs in the last substep: 0 before the first step, undefined after
+   * {@link markStale} until the next step.
+   */
+  get count(): number | undefined {
+    return this.stale ? undefined : this.current;
+  }
+
+  /** The bodies moved without a step (e.g. a snapshot restore): the count is unknown until one. */
+  markStale(): void {
+    this.stale = true;
   }
 
   /** Detaches from the world and frees the listener. Safe to call twice. */

@@ -27,7 +27,10 @@ export interface SimControllerOptions {
   readonly loop?: Omit<FixedStepLoopOptions, 'step' | 'frameDt'>;
   /** Start paused. Default false. */
   readonly paused?: boolean;
-  /** Count contacts for {@link SimController.stats} (adds a Jolt contact listener). Default true. */
+  /**
+   * Count contacts for {@link SimController.stats} (adds a Jolt contact listener, which costs a
+   * WASM→JS call per contact pair per substep). Default true; can change later.
+   */
   readonly countContacts?: boolean;
   readonly elasticEnergySource?: ElasticEnergySource;
 }
@@ -46,7 +49,7 @@ export interface SimStats {
   readonly isBehind: boolean;
   /** All bodies, static ground included. */
   readonly bodyCount: number;
-  /** Touching shape pairs, or undefined when contact counting is off. */
+  /** Contact pairs; undefined when contact counting is off or right after a reset. */
   readonly contactCount: number | undefined;
   readonly kineticEnergy: number;
   /** Undefined until an {@link ElasticEnergySource} is set (#9). */
@@ -61,7 +64,7 @@ export class SimController {
   private running: boolean;
   private initial: WorldSnapshot;
   private saved: WorldSnapshot | undefined;
-  private readonly contacts: ContactCounter | undefined;
+  private contacts: ContactCounter | undefined;
   private readonly resetListeners = new Set<(target: ResetTarget) => void>();
   private disposed = false;
 
@@ -78,12 +81,33 @@ export class SimController {
     });
     this.running = !options.paused;
     this.elasticEnergySource = options.elasticEnergySource;
-    this.contacts = options.countContacts === false ? undefined : new ContactCounter(world);
+    if (options.countContacts !== false) this.contacts = new ContactCounter(world);
     this.initial = world.saveState();
   }
 
   get playing(): boolean {
     return this.running;
+  }
+
+  /** Whether {@link stats} counts contacts. Turn off while nobody looks: it slows stepping. */
+  get countContacts(): boolean {
+    return this.contacts !== undefined;
+  }
+
+  set countContacts(on: boolean) {
+    if (on === this.countContacts) return;
+    if (on) {
+      this.contacts = new ContactCounter(this.world);
+      this.contacts.markStale(); // nothing counted until the next step
+    } else {
+      this.contacts?.dispose();
+      this.contacts = undefined;
+    }
+  }
+
+  /** Measured simulated s per wall s; 0 while paused. */
+  get simSpeed(): number {
+    return this.running ? this.loop.simSpeed : 0;
   }
 
   /** Simulated time, s (the world's). */
@@ -161,7 +185,7 @@ export class SimController {
 
   /**
    * Restores the last saved state, or the initial state if nothing usable was saved. Snapshots
-   * taken before a body was added or removed no longer fit and are dropped; if even the initial
+   * taken before a body or constraint was added or removed no longer fit and are dropped; if even the initial
    * one no longer fits, the current state becomes the new initial state (nothing moves).
    * Keeps the play/pause state and time scale. Returns what was restored.
    */
@@ -182,6 +206,7 @@ export class SimController {
       }
     }
     this.loop.reset();
+    this.contacts?.markStale();
     for (const listener of this.resetListeners) listener(target);
     return target;
   }
@@ -203,7 +228,7 @@ export class SimController {
       frameCount: world.frameCount,
       playing: this.running,
       timeScale: this.loop.timeScale,
-      simSpeed: this.running ? this.loop.simSpeed : 0,
+      simSpeed: this.simSpeed,
       isBehind: this.running && this.loop.isBehind,
       bodyCount: world.bodyCount,
       contactCount: this.contacts?.count,

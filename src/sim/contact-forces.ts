@@ -29,6 +29,8 @@ import type { PhysicsWorld, SimBody } from './world';
 
 /** A contact counts as near slipping at or above this utilization. */
 export const NEAR_SLIP_UTILIZATION = 0.9;
+/** Contacts carrying less than this share of the largest normal force are not summarised. */
+export const LOAD_BEARING_SHARE = 0.01;
 
 /** One contact manifold between two bodies, as the solver left it after the last step. */
 export interface ContactReading {
@@ -60,7 +62,7 @@ export interface ContactReading {
 
 /** Summary of {@link readContacts} for the overlay. */
 export interface FrictionSummary {
-  /** Contacts carrying a normal force. */
+  /** Load-bearing contacts (see {@link loadBearingForce}). */
   readonly loadedContacts: number;
   /** Highest linear {@link ContactReading.utilization} among them (0 if none). */
   readonly maxUtilization: number;
@@ -130,13 +132,26 @@ export function readContacts(
   return readings;
 }
 
-/** Counts and the worst utilization over `readings` (loaded contacts only). */
+/**
+ * The smallest normal force that counts as load-bearing in `readings`:
+ * {@link LOAD_BEARING_SHARE} of the largest. Contacts below it carry almost nothing (a resting
+ * contact's jitter, or a sliver where a crossing straddles two segments), so their friction ratio
+ * is noise: a 1 mN tangential wobble on a 0.1 mN contact reads as "slipping".
+ */
+export function loadBearingForce(readings: readonly ContactReading[]): number {
+  let max = 0;
+  for (const r of readings) max = Math.max(max, r.normalForce);
+  return max * LOAD_BEARING_SHARE;
+}
+
+/** Counts and the worst utilization over `readings` (load-bearing contacts only). */
 export function summarizeFriction(readings: readonly ContactReading[]): FrictionSummary {
   let loadedContacts = 0;
   let maxUtilization = 0;
   let nearSlipping = 0;
+  const minForce = loadBearingForce(readings);
   for (const r of readings) {
-    if (r.normalForce <= 0) continue;
+    if (r.normalForce <= 0 || r.normalForce < minForce) continue;
     loadedContacts++;
     maxUtilization = Math.max(maxUtilization, r.utilization);
     if (r.utilization >= NEAR_SLIP_UTILIZATION) nearSlipping++;

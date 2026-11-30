@@ -12,6 +12,7 @@
  * `docs/plans/2026-11-29-issue-011-sim-controls.md` for why.
  */
 import {
+  loadBearingForce,
   readContacts,
   summarizeFriction,
   NEAR_SLIP_UTILIZATION,
@@ -61,7 +62,7 @@ export interface StabilityReport {
   /** Per-contact friction utilization, summarised. */
   readonly friction: FrictionSummary;
   /**
-   * Bodies with a loaded contact at or above `NEAR_SLIP_UTILIZATION` of its friction limit,
+   * Bodies with a load-bearing contact at or above `NEAR_SLIP_UTILIZATION` of its friction limit,
    * while the structure has not settled: slipping, or about to.
    */
   readonly slipping: ReadonlySet<SimBody>;
@@ -172,8 +173,10 @@ export class SimController {
     const state = detector.state;
     const slipping = new Set<SimBody>();
     if (!state.settled) {
+      const minForce = loadBearingForce(contacts);
       for (const c of contacts) {
-        if (c.normalForce <= 0 || c.utilization < NEAR_SLIP_UTILIZATION) continue;
+        if (c.normalForce <= 0 || c.normalForce < minForce) continue;
+        if (c.utilization < NEAR_SLIP_UTILIZATION) continue;
         for (const body of [c.body1, c.body2]) if (body?.jolt.IsDynamic()) slipping.add(body);
       }
     }

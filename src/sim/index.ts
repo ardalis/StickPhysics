@@ -57,6 +57,8 @@ export {
   readContacts,
   summarizeFriction,
   NEAR_SLIP_UTILIZATION,
+  LOAD_BEARING_SHARE,
+  loadBearingForce,
   type ContactReading,
   type FrictionSummary,
 } from './contact-forces';

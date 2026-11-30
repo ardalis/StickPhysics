@@ -104,8 +104,12 @@ describe('PoseChangeTracker', () => {
       world.step();
       const position = box.position();
       const bumped = tracker.update();
-      // Bumps exactly when the body is further than the tolerance from where it last bumped.
-      expect(bumped).toBe(distance(position, reference) > DEFAULT_POSE_TOLERANCE);
+      // Bumps exactly when the body is further than the tolerance from where it last bumped
+      // (decided only away from the threshold itself: single-precision positions).
+      const moved = distance(position, reference);
+      if (Math.abs(moved - DEFAULT_POSE_TOLERANCE) > 1e-6) {
+        expect(bumped, `frame ${i}: moved ${moved}`).toBe(moved > DEFAULT_POSE_TOLERANCE);
+      }
       if (bumped) {
         reference = position;
         bumps++;
@@ -203,6 +207,8 @@ describe('PoseChangeTracker', () => {
       const forces = () => press.list().map((p) => p.forceN);
       const held = forces();
       expect(held.every((f) => f > 1)).toBe(true);
+      // All three touch (bits in creation order: left, right, centre), as the renderer keys it.
+      expect(press.touchingMask).toBe(0b111);
       let drift = 0;
       for (let i = 0; i < 480; i++) {
         s.world.step();
@@ -213,6 +219,7 @@ describe('PoseChangeTracker', () => {
       expect(drift).toBeLessThan(FORCE_DRIFT_N);
 
       expect(press.remove('Centre press')).toBe(true);
+      expect(press.touchingMask & 0b100).toBe(0);
       s.world.step();
       expect(tracker.update()).toBe(true);
       expect(bumpsOver(s.world, tracker, 0.05)).toBeGreaterThan(5);

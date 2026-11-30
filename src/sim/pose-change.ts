@@ -24,8 +24,8 @@ import type { PhysicsWorld, SimBody } from './world';
 
 /**
  * Default tolerance, cm (10 µm). At the closest camera zoom (3 cm away, 40° field of view) a
- * 720 px tall canvas shows about 30 µm per pixel, so a pose that has not bumped is drawn at most
- * about 2/3 px from where it is. It sits above the resting jitter of a stick on the ground
+ * 720 CSS px tall canvas shows about 30 µm per CSS px, so a pose that has not bumped is drawn at
+ * most about 2/3 CSS px (1.3 device px at the capped pixel ratio of 2) from where it is. It sits above the resting jitter of a stick on the ground
  * (about 4 µm, #9), so a resting scene stops bumping.
  */
 export const DEFAULT_POSE_TOLERANCE = 0.001;

@@ -80,8 +80,10 @@ test('slow motion draws every display frame, between physics frames (#30)', asyn
     .toBeCloseTo(0.05, 9);
   // Back to the stick in the air, so it is falling (a stick at rest draws nothing, #58).
   await page.getByRole('button', { name: 'Reset simulation' }).click();
-  // Over 60 display frames, count draws and new physics frames. At 0.05× a 60 Hz display gets a
+  // Over 30 display frames, count draws and new physics frames. At 0.05× a 60 Hz display gets a
   // new physics frame only every 5 display frames; the interpolated pose changes on all of them.
+  // The stick falls for about 2.8 s of wall time at 0.05×: 30 frames end in the air even at
+  // 15 fps (a stick at rest would stop drawing, #58).
   const counts = await page.evaluate(
     () =>
       new Promise<{ display: number; drawn: number; simFrames: number }>((resolve) => {
@@ -90,7 +92,7 @@ test('slow motion draws every display frame, between physics frames (#30)', asyn
         const sim0 = hook.sim!.frameCount;
         let display = 0;
         const tick = () => {
-          if (++display < 60) {
+          if (++display < 30) {
             requestAnimationFrame(tick);
             return;
           }

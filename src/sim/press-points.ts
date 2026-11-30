@@ -142,6 +142,7 @@ export class PressPoints {
   private disposed = false;
   private changes = 0;
   private cachedForces: { key: string; forces: Map<PressPoint, number> } | undefined;
+  private cachedTouching: { frame: number; changes: number; mask: number } | undefined;
 
   constructor(
     readonly world: PhysicsWorld,
@@ -186,6 +187,25 @@ export class PressPoints {
   /** Changes whenever a press point is removed or restored, for caches of {@link list}. */
   get version(): number {
     return this.changes;
+  }
+
+  /**
+   * Which press points touch the stick, one bit per point in creation order (bit 0 = index 1).
+   * Cached per frame, so it is cheap to read every display frame. Touching switches at a gap
+   * threshold, so a sub-tolerance move can flip it; the renderer keys on it beside the pose
+   * version (#58) so the arrow's colour and length never go stale.
+   */
+  get touchingMask(): number {
+    const frame = this.world.frameCount;
+    const c = this.cachedTouching;
+    if (c?.frame === frame && c.changes === this.changes) return c.mask;
+    const forces = this.forces();
+    let mask = 0;
+    this.points.forEach((p, i) => {
+      if (forces.has(p)) mask |= 1 << i;
+    });
+    this.cachedTouching = { frame, changes: this.changes, mask };
+    return mask;
   }
 
   /** Press points not yet removed. */

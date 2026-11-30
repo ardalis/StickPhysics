@@ -155,6 +155,9 @@ if (view) {
 
 let sincePanelRefresh = 0;
 startFrameDriver((dt) => {
+  // What the views will read (see the render call below); empty without a simulation.
+  let simStateKey = '';
+  let moving = false;
   if (sim) {
     try {
       sim.advance(dt);
@@ -163,6 +166,10 @@ startFrameDriver((dt) => {
       overlay.update(dt, () => ({ stats: sim?.stats(), fps: fps.fps }));
       sincePanelRefresh += dt;
       if (sincePanelRefresh >= PANEL_REFRESH_SECONDS) refreshPanel();
+      // Reads Jolt (inside the try, like the stepping above).
+      const press = scene?.pressPoints;
+      simStateKey = `${sim.poseVersion}:${press?.version ?? 0}:${press?.touchingMask ?? 0}`;
+      moving = sim.posesMoving;
     } catch (error) {
       // Stop stepping (the error would repeat every frame) and report it once.
       failPhysics('the simulation stopped after an error', error);
@@ -172,16 +179,17 @@ startFrameDriver((dt) => {
   }
   // Render on demand (#44): the views read the simulated poses and the press points, so a visible
   // pose change (play, Step, Settle) or a press point change redraws. The pose version bumps only
-  // when some body moved visibly (#58), so a playing scene at rest stops drawing; press point
-  // forces come from the stick's bend, so they cannot change while it stands still. Everything
+  // when some body moved visibly (#58), so a playing scene at rest stops drawing. Press point
+  // forces come from the stick's bend, so they barely change while it stands still (under 0.05 N,
+  // 0.1 mm of arrow, in the held bend); whether one touches can flip at its gap threshold, so
+  // that is in the key too. Everything
   // else visible asks for its own redraw (see `SceneHandle`); a reset asks in `loadScene`. While
   // something moves, stick views draw between frames by the loop's α (#30), which redraws every
   // display frame. At rest or paused, α is undefined: one last draw snaps to the latest frame and
   // the page goes idle.
-  const moving = sim?.posesMoving ?? false;
   const drew =
     view?.render(
-      scene && sim ? `${sim.poseVersion}:${scene.pressPoints?.version ?? 0}` : '',
+      simStateKey,
       scene?.world.frameCount,
       moving ? sim?.interpolationAlpha : undefined,
     ) ?? false;

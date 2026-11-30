@@ -5,6 +5,8 @@ weight: 4
 
 - **Date:** 2026-11-29
 - **Status:** Proposed
+- **Amended:** 2026-11-29, [#61](https://github.com/ardalis/StickPhysics/issues/61): the hold is
+  proven at the play damping ratio (see [Amendment](#amendment-hold-at-play-damping-61))
 
 ## Context
 
@@ -77,8 +79,9 @@ With × 10, the same floor ADR 002 uses for bending, it came to rest.
 
 The fluttering segments are the free tips beyond the outer crossings, and they touch nothing; the
 weave stays tensioned (stored energy within 0.1%) while they flap. A single twisting-joint stick
-held by three press points is stable at ζ = 0.05, so the joint alone is not unstable. The cause is
-not yet known; it is tracked in [#61](https://github.com/ardalis/StickPhysics/issues/61).
+held by three press points is stable at ζ = 0.05, so the joint alone is not unstable. The cause,
+found later, was Jolt skipping slow rotations; with that fixed the weave holds at ζ = 0.05 (see
+the [Amendment](#amendment-hold-at-play-damping-61)).
 
 **Friction readout.** Jolt 1.1.2's contact cache keeps, per manifold, the solver's accumulated
 non-penetration impulse per point and the linear and angular friction impulses, and
@@ -109,9 +112,11 @@ listener?
 2. **Weaves use twisting joints.** `buildWeave` sets `torsion: true` unless told otherwise.
 3. **The smallest weave is the 3 × 3 basket weave** (`BASKET_WEAVE`): six sticks, crossings three
    segment lengths apart, so each lands on a segment centre.
-4. **The headline hold uses the settling damping ratio** (ζ = 0.5, `STICK_SIM_TUNING`). Joint
-   damping only resists joints bending relative to each other; it cannot hold a stick against
-   sliding, so friction is still what holds the weave. Holding at the play ratio is #61.
+4. **The headline hold settles at the settling damping ratio** (ζ = 0.5, `STICK_SIM_TUNING`), as
+   `SceneSettler` does, **and holds at the play ratio** (ζ = 0.05, `DEFAULT_STICK.dampingRatio`).
+   Joint damping only resists joints bending relative to each other; it cannot hold a stick
+   against sliding, so friction is what holds the weave. (As first written, the hold also ran at
+   ζ = 0.5; amended for #61.)
 5. **Friction is read from Jolt's contact cache** (`readContacts` in
    `src/sim/contact-forces.ts`), not from a contact listener. `ContactCounter` keeps the one
    listener Jolt allows.
@@ -126,8 +131,9 @@ edge contacts is geometric, so no friction value or weave layout we found fixes 
 ### Option 2: Twisting joints for every stick (change the default)
 
 **Rejected for now because:** it changes the model behind every validated preset (ADR 001's
-release numbers, ADR 002's rule, #9's and #21's tests), and the play-damping flutter is not
-understood yet. Making it the default needs those re-measured: #62.
+release numbers, ADR 002's rule, #9's and #21's tests). Making it the default needs those
+re-measured: #62. (When this was written the play-damping flutter was not yet understood either;
+it is now, see the Amendment.)
 
 ### Option 3: A `SwingTwistConstraint` per joint
 
@@ -161,20 +167,20 @@ impulses gives a utilization that is exact by construction and needs no listener
 
 ### Positive
 
-- `src/sim/weave.test.ts` proves it: `BASKET_WEAVE` settles 1.5 s after loading, then holds for
-  5 s with KE ≤ 1.8e-11 J, 6.6 µm in-plane and 22 µm vertical movement (inside Jolt's 0.1 mm
-  penetration slop), 117.9 mJ stored (stable within 0.1%), peak stress 62% of birch's modulus of
-  rupture, every load-bearing contact at ≤ 0.37 of μ. With stick friction lowered to 0.02 the same
+- `src/sim/weave.test.ts` proves it: `BASKET_WEAVE` settles within 2 s of starting to load
+  (1.9 s with #74), then holds for 5 s at the play damping ratio with KE ≤ 3.5e-13 J, 0.02 µm
+  in-plane and 0.3 µm vertical movement, 117.9 mJ stored (stable within 0.001%), peak stress 62%
+  of birch's modulus of rupture, every load-bearing contact at ≤ 0.37 of μ. (As first written:
+  ζ = 0.5, 1.5 s, 1.8e-11 J, 6.6 µm and 22 µm.) With stick friction lowered to 0.02 the same
   weave springs apart, so friction is what holds it.
 - #14 has a working bomb to build presets from, and `buildWeave` builds any over/under design.
 - The friction readout is exact and costs one state save per read.
 
 ### Negative
 
-- **The hold is proven at ζ = 0.5, not the play ratio 0.05.** At ζ ≤ 0.3 the free tips flutter.
-  Explosion work (#15) at play damping will hit this. Mitigation: settle at ζ = 0.5
-  (`Weave.setDampingRatio` / `SegmentedStick.setDampingRatio` switch later);
-  [#61](https://github.com/ardalis/StickPhysics/issues/61).
+- ~~**The hold is proven at ζ = 0.5, not the play ratio 0.05.**~~ Resolved by #34's fix
+  ([PR #74](https://github.com/ardalis/StickPhysics/pull/74)): the hold now runs at ζ = 0.05 (see
+  the [Amendment](#amendment-hold-at-play-damping-61)).
 - **The readout depends on Jolt's binary state layout.** A Jolt upgrade could change it.
   Mitigation: the parser bounds-checks, and the statics tests fail loudly if the layout moves.
 - **Statically indeterminate contacts read high.** A stick lying on the ground can sit at a
@@ -189,8 +195,8 @@ impulses gives a utilization that is exact by construction and needs no listener
 
 ## Open Issues
 
-- The play-damping tip flutter (cause unknown: not the joint alone, not the timestep, not
-  inertia): [#61](https://github.com/ardalis/StickPhysics/issues/61).
+- ~~The play-damping tip flutter~~: resolved, see the
+  [Amendment](#amendment-hold-at-play-damping-61) ([#61](https://github.com/ardalis/StickPhysics/issues/61)).
 - Whether twisting joints should become the default for all sticks (Option 2):
   [#62](https://github.com/ardalis/StickPhysics/issues/62).
 
@@ -200,8 +206,54 @@ impulses gives a utilization that is exact by construction and needs no listener
   weaves.
 - If diagonal bombs are wanted (#14), revisit with width-wise bending free on a stiff spring.
 
+## Amendment: Hold at Play Damping (#61)
+
+**Cause.** The flutter was not in the twist joints, the contacts or the damping. Jolt skips a
+body's rotation step when |ω|·h ≤ 1e-6 rad (`Body::AddRotationStep`), but it still integrates the
+linear velocity. At 3840 Hz that drops every spin under 3.84 mrad/s. A resting weave's segments
+turn about that slowly, so their joints open a little every substep and the position solve
+closes them again. That limit cycle was the energy source, and at ζ ≤ 0.3 the joint damping no
+longer absorbed it. This explains the measurements above: 7680 Hz was worse because the cutoff
+in ω doubles, and more bend inertia only slowed the cycle down. #34 found the cause in a jittering
+cantilever, and [PR #74](https://github.com/ardalis/StickPhysics/pull/74) fixes it in
+`PhysicsWorld.step`, which now applies the skipped rotation (`JOLT_MIN_ROTATION_STEP`). ADR 001's
+"Jolt drops slow rotations" consequence records that change. No damping, inertia or contact setting changed for weaves.
+
+What #61's own probes showed before the cause was known (headless, settle at ζ = 0.5, hold at
+0.05): the "tip flutter" was the whole weave rocking as one rigid body about the world x axis on
+the middle row's two ground contacts. The column tips moved most because they are farthest from
+that axis, and the total energy (kinetic + gravity + elastic) rose during each burst. Friction
+(μ 0.4 to 2), restitution, ground friction and zero position steps did not change it.
+`mManifoldTolerance` 0.01–0.1 cm cut the bursts about 2000× but did not cure them, and it made
+the stored energy creep up by 0.5% in 5 s. It was a symptom, so it stays at 0.001 cm.
+
+**Measurements with #74** (3 × 3 basket, 38 mm, settled at ζ = 0.5, then held at the play ratio
+0.05 for 5 s; `src/sim/weave.test.ts`):
+
+| Quantity                          | Held at ζ = 0.5 (before #74) | Held at ζ = 0.05 (with #74) |
+| --------------------------------- | ---------------------------- | --------------------------- |
+| Largest stick KE                  | 1.8e-11 J                    | 3.5e-13 J                   |
+| In-plane movement                 | 6.6 µm                       | 0.02 µm                     |
+| Vertical movement                 | 22 µm                        | 0.3 µm                      |
+| Stored energy (drift)             | 117.9 mJ (< 0.1%)            | 117.9 mJ (0.001%)           |
+| Load-bearing contacts, max μ used | 9, ≤ 0.37                    | 9, ≤ 0.37                   |
+| Light contacts at the limit       | 1                            | 0                           |
+
+Without #74, the same hold at ζ = 0.05 reaches 8e-7 J. **Released at play damping** (stick
+friction dropped to 0.02 straight after the 5 s hold), the weave is still at rest when let go
+(KE under 1e-9 J), so #15's explosions start from a clean state rather than a fluttering one. It
+springs apart within a few frames, and its energy (elastic + kinetic + gravity) never rises above
+its value at release. About 74% of it is gone after 3 frames, taken by the collisions between
+the sticks, and the largest stick KE is about 7% of what was stored. That energy check only
+catches gross gains: a ~1e-6 J flutter would hide under the collision losses. The KE at release
+is what rules the flutter out.
+
 ## Related Links
 
+- Issue [#61](https://github.com/ardalis/StickPhysics/issues/61) (play-damping hold), plan
+  [`docs/plans/2026-11-29-issue-061-woven-tip-flutter.md`](../plans/2026-11-29-issue-061-woven-tip-flutter.md);
+  [#34](https://github.com/ardalis/StickPhysics/issues/34) /
+  [PR #74](https://github.com/ardalis/StickPhysics/pull/74) (the root-cause fix)
 - Issue [#13](https://github.com/ardalis/StickPhysics/issues/13), plan
   [`docs/plans/2026-11-29-issue-013-stability.md`](../plans/2026-11-29-issue-013-stability.md)
 - [ADR 001](adr-001-jolt-segmented-stick-bending.md) (§2 hinge model, extended here),

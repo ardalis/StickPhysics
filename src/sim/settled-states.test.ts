@@ -3,6 +3,7 @@
 // fresh settle. Headless, deterministic stepping (see the `physics-testing` skill).
 import { describe, expect, it } from 'vitest';
 import { DemoScene } from './demo-scene';
+import { DEFAULT_REST_SPEED } from './equilibrium';
 import { pokeStick } from './poke';
 import {
   SettledStateCache,
@@ -183,6 +184,29 @@ describe('PhysicsWorld.serializeState', () => {
   });
 });
 
+/**
+ * How far a shipped state's arming frame may be from a fresh settle's, frames. The detector arms
+ * on the first frame after 0.5 s below the rest speed; float-level differences between platforms
+ * leave that frame where it is or move it by one, while a physics change moves it by many.
+ */
+const ARM_FRAME_TOLERANCE = 2;
+/**
+ * How far any segment of a shipped state may be from a fresh settle's, cm (0.01 mm): a hundredth
+ * of a stick's thickness and 10× below the render's pose tolerance (`DEFAULT_POSE_TOLERANCE`, so
+ * not visible), yet far above float-level differences between platforms at rest.
+ */
+const POSITION_TOLERANCE = 0.001;
+/** Relative difference allowed in the stored elastic energy (1%). */
+const ENERGY_TOLERANCE = 0.01;
+
+/** Every segment's position, in body order. */
+function positions(scene: DemoScene): number[] {
+  return scene.bodies.flatMap(({ body }) => {
+    const p = body.position();
+    return [p.x, p.y, p.z];
+  });
+}
+
 describe('the shipped settled states (settled-states.data.ts)', () => {
   it('cover every baked stick', () => {
     expect(BAKED_SETTLED_STATES.map((s) => s.key)).toEqual(
@@ -214,18 +238,31 @@ describe('the shipped settled states (settled-states.data.ts)', () => {
         )!;
         const fresh = bakeWovenBomb(stick);
         const hint = 'the physics changed: run `npm run bake:settled` and commit the result';
-        expect(shipped.frameCount, hint).toBe(fresh.frameCount);
-        expect(shipped.settler, hint).toEqual(fresh.settler);
-        // Same Jolt build, same code, same float path: the bytes are equal. Positions are compared
-        // first so a mismatch says how far apart the states are.
+        // Not bit for bit: the last bits of the float path differ between platforms (CI's Linux
+        // settled the jumbo bomb on the same frame as Windows, with a different residual speed in
+        // the 1e-4 cm/s range), so the states are compared within tolerances that still catch
+        // any change to the physics.
+        expect(fresh.settler.phase, hint).toBe(shipped.settler.phase);
+        expect(fresh.settler.outcome?.settled, hint).toBe(true);
+        expect(shipped.settler.outcome?.settled, hint).toBe(true);
+        // The residual speed is float noise: only that both are at rest is compared.
+        expect(fresh.settler.outcome!.maxSpeed, hint).toBeLessThan(DEFAULT_REST_SPEED);
+        expect(shipped.settler.outcome!.maxSpeed, hint).toBeLessThan(DEFAULT_REST_SPEED);
+        expect(Math.abs(shipped.frameCount - fresh.frameCount), hint).toBeLessThanOrEqual(
+          ARM_FRAME_TOLERANCE,
+        );
         const a = armFromState(shipped, STICK_PRESETS[stick]);
         const b = armFromState(fresh, STICK_PRESETS[stick]);
         try {
-          const sa = bodyState(a);
-          const sb = bodyState(b);
-          const worst = Math.max(...sa.map((v, i) => Math.abs(v - sb[i]!)));
-          expect(worst, hint).toBe(0);
-          expect(shipped.bytes, hint).toBe(fresh.bytes);
+          const pa = positions(a);
+          const pb = positions(b);
+          const worst = Math.max(...pa.map((v, i) => Math.abs(v - pb[i]!)));
+          expect(worst, `${hint} (furthest segment apart: ${worst} cm)`).toBeLessThanOrEqual(
+            POSITION_TOLERANCE,
+          );
+          const ea = a.weave!.weave.elasticEnergy();
+          const eb = b.weave!.weave.elasticEnergy();
+          expect(Math.abs(ea - eb) / eb, hint).toBeLessThanOrEqual(ENERGY_TOLERANCE);
         } finally {
           a.dispose();
           b.dispose();

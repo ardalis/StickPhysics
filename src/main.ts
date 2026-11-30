@@ -84,7 +84,8 @@ const simControls = bindSimControls({
   onError: (error) => failPhysics('the simulation stopped after an error', error),
 });
 const builder = createBuilder({
-  rebuild: () => void loadScene('builder', stickPanel.applied),
+  rebuild: () => loadScene('builder', stickPanel.applied),
+  shortcutsEnabled: () => simControls.shortcutsEnabled,
   playbackChanged: () => simControls.refresh(),
   onError: (error) => failPhysics('the simulation stopped after an error', error),
   definition: () => stickPanel.applied,

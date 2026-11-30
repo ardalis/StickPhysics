@@ -9,6 +9,14 @@ const SETTLE_TIMEOUT_MS = 45_000;
 
 const builder = (page: Page) => page.evaluate(() => window.__stickPhysics!.builder!);
 const stickIds = async (page: Page) => (await builder(page)).sticks.map((s) => s.id);
+/** Mean height of a stick's segments in the running world, cm. */
+const stickCentreY = (page: Page, id: string) =>
+  page.evaluate((prefix) => {
+    const ys = window
+      .__stickPhysics!.sim!.bodies.filter((b) => b.name.startsWith(prefix))
+      .map((b) => b.position.y);
+    return ys.reduce((a, b) => a + b, 0) / ys.length;
+  }, `${id}/`);
 
 let errors: string[] = [];
 
@@ -60,14 +68,9 @@ test('add, place, duplicate, delete, undo and redo sticks', async ({ page }) => 
   // Lift 25 mm above the 0.09 cm half thickness of a level jumbo stick.
   expect(placed.pose.height).toBeCloseTo(2.5 + 0.09, 6);
 
-  // The world follows the description: stick 2's segments sit 2.59 cm up, still (held).
-  const centreY = await page.evaluate(() => {
-    const ys = window
-      .__stickPhysics!.sim!.bodies.filter((b) => b.name.startsWith('stick-2/'))
-      .map((b) => b.position.y);
-    return ys.reduce((a, b) => a + b, 0) / ys.length;
-  });
-  expect(centreY).toBeCloseTo(2.59, 3);
+  // The world follows the description (field edits rebuild within 0.1 s): stick 2's segments
+  // sit 2.59 cm up, held still.
+  await expect.poll(() => stickCentreY(page, 'stick-2')).toBeCloseTo(2.59, 3);
 
   await page.getByRole('button', { name: 'Duplicate Stick 2' }).click();
   await expect.poll(() => stickIds(page)).toEqual(['stick-1', 'stick-2', 'stick-3']);
@@ -108,13 +111,14 @@ test('Settle releases the sticks, then saves the settled state for Reset', async
   const savedTime = await page.evaluate(() => window.__stickPhysics!.sim!.savedTime);
   expect(savedTime).toBeGreaterThan(0);
   // Stick 2 fell onto stick 1: its centre is one thickness (0.2 cm) above stick 1's.
-  const centreY = await page.evaluate(() => {
-    const ys = window
-      .__stickPhysics!.sim!.bodies.filter((b) => b.name.startsWith('stick-2/'))
-      .map((b) => b.position.y);
-    return ys.reduce((a, b) => a + b, 0) / ys.length;
-  });
-  expect(centreY).toBeLessThan(0.5);
+  const settledY = await stickCentreY(page, 'stick-2');
+  expect(settledY).toBeLessThan(0.5);
+
+  // Reset simulation returns to the settled state, not to the held build.
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await page.getByRole('button', { name: 'Reset simulation' }).click();
+  expect((await builder(page)).phase).toBe('settled');
+  expect(await stickCentreY(page, 'stick-2')).toBeCloseTo(settledY, 3);
 
   // Back to building rebuilds the description: held where it was placed, 1 cm up.
   await page.getByRole('button', { name: 'Back to building' }).click();

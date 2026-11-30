@@ -38,6 +38,8 @@ export interface BuilderPanelCallbacks {
   onSelect(id: string): void;
   /** `display` is in the field's display unit (mm or °) and within its range. */
   onEdit(id: string, field: PoseField, display: number): void;
+  /** The user left a field: its edits so far are one undo step. */
+  onFieldDone(): void;
   onHeld(id: string, held: boolean): void;
   onDuplicate(id: string): void;
   onDelete(id: string): void;
@@ -117,6 +119,7 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
 
     input.addEventListener('input', () => submit(spec, input, parseDisplay(input.value)));
     input.addEventListener('change', () => {
+      callbacks.onFieldDone();
       // Leaving the field: show the applied value again (rounded, or undoing invalid text).
       const stick = selected();
       if (stick && input.getAttribute('aria-invalid') !== 'true') {
@@ -294,6 +297,7 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
     },
     render(v) {
       view = v;
+      const focusWasHere = section.contains(document.activeElement);
       const stick = selected();
       const hasSticks = v.sticks.length > 0;
       empty.hidden = hasSticks;
@@ -327,6 +331,16 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
       setApplicable(settleButton, v.phase !== 'building' || hasSticks);
       progress.hidden = v.phase !== 'settling';
       if (status.textContent !== v.status) status.textContent = v.status;
+      // A delete can remove or hide the focused control: keep focus in the panel.
+      const focused = document.activeElement;
+      const lost =
+        !(focused instanceof HTMLElement) ||
+        !section.contains(focused) ||
+        focused.closest('[hidden]') !== null;
+      if (focusWasHere && lost) {
+        const radio = list.querySelector<HTMLInputElement>('input:checked');
+        (radio ?? addButton).focus();
+      }
     },
     showProgress(value) {
       progress.value = value;

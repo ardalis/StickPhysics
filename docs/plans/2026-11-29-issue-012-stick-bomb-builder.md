@@ -86,13 +86,13 @@ one field, or repeated nudges of one field) merge into one undo step. Bounded de
 ### UI
 
 - `src/ui/builder-panel.ts`: the builder section of the settings panel, shown for the builder
-  scene. Size select + Add stick; stick list (select); selected stick's X, Z, Height (mm), Yaw,
+  scene. Add stick (the Stick panel's applied stick, #24); a to-scale top view; stick list (select); selected stick's X, Z, Lift (mm, gap under the lowest point), Turn,
   Tilt (°), Held; Duplicate, Delete; Undo, Redo; Settle / Back to building; status line.
 - `src/ui/builder-format.ts`: pure unit conversions and nudge steps (unit tested).
 - `src/ui/builder.ts`: owns the description and history, binds the panel, tells `main.ts` to
   rebuild, runs the settler each frame, exposes `window.__stickPhysics.builder`.
-- Keyboard: number fields step with ↑/↓ (Shift ×10); with shortcuts on and focus outside a text
-  field: Delete removes the selected stick, Ctrl/⌘+Z undo, Ctrl/⌘+Shift+Z or Ctrl+Y redo.
+- Keyboard: number fields step with ↑/↓ (Shift: coarse step), snapped to the step grid; with
+  focus outside a text field: Delete removes the selected stick, Ctrl/⌘+Z undo, Ctrl/⌘+Shift+Z or Ctrl+Y redo.
 - `src/render/scene.ts`: `addStickView` takes an optional `onPick` (click a stick to select it)
   and returns a handle with `setColor` (selected stick highlighted).
 - `src/main.ts`: minimal wiring only.
@@ -101,25 +101,25 @@ one field, or repeated nudges of one field) merge into one undo step. Bounded de
 
 ### 1. Headless model
 
-- [ ] `scene-description.ts` + tests (add/update/remove/duplicate, ids, validation, rotation)
-- [ ] `scene-history.ts` + tests (undo/redo, coalescing, depth limit, redo cleared by edit)
+- [x] `scene-description.ts` + tests (add/update/remove/duplicate, ids, validation, rotation)
+- [x] `scene-history.ts` + tests (undo/redo, coalescing, depth limit, redo cleared by edit)
 
 ### 2. Physics
 
-- [ ] `jointDampingFor` in `stick-mapping.ts` (+ test: equals `mapStickToSim`'s damping)
-- [ ] `SegmentedStick.setHeld` / `setDampingRatio` (+ tests: a held stick stays put under gravity,
+- [x] `jointDampingFor` in `stick-mapping.ts` (+ test: equals `mapStickToSim`'s damping)
+- [x] `SegmentedStick.setHeld` / `setDampingRatio` (+ tests: a held stick stays put under gravity,
       released it falls; damping read back from the hinge motor)
-- [ ] `DemoScene` builder preset from a description (+ tests: poses, held/kinematic, empty scene)
-- [ ] `SimController.onSave` (+ test)
-- [ ] `SceneSettler` (+ tests: release, phase change after `SETTLE_SECONDS`, damping restored,
+- [x] `DemoScene` builder preset from a description (+ tests: poses, held/kinematic, empty scene)
+- [x] `SimController.onSave` (+ test)
+- [x] `SceneSettler` (+ tests: release, phase change after `SETTLE_SECONDS`, damping restored,
       a dropped stick comes to rest, restore after reset)
 
 ### 3. UI
 
-- [ ] Load the `frontend-design` skill; builder section markup and styles
-- [ ] `builder-format.ts` + tests
-- [ ] `builder-panel.ts`, `builder.ts`, picking/highlight in `scene.ts`, wiring in `main.ts`
-- [ ] Test hook: `builder` (phase, sticks, selection)
+- [x] Load the `frontend-design` skill; builder section markup and styles
+- [x] `builder-format.ts` + tests
+- [x] `builder-panel.ts`, `builder.ts`, picking/highlight in `scene.ts`, wiring in `main.ts`
+- [x] Test hook: `builder` (phase, sticks, selection)
 
 ### 4. Tests (automated test requirements)
 
@@ -130,20 +130,21 @@ one field, or repeated nudges of one field) merge into one undo step. Bounded de
 
 ### 5. Follow-up issues (out of scope)
 
-- [ ] Drag gizmos with snapping for move/rotate in the 3D view (ui, story #3)
-- [ ] Spawn sticks pre-bent (initial curvature) for weaving (physics, story #3)
-- [ ] (If #43 has not merged by the end) use the stick panel's applied definition in the builder
+- [x] #46 Drag gizmos with snapping for move/rotate in the 3D view (ui, story #3)
+- [x] #47 Spawn sticks pre-bent (initial curvature) for weaving (physics, story #3)
+- [x] Not needed: #43 merged during this work; main was merged in and "Add stick" now adds
+      the Stick panel's applied stick (the builder's own size select was removed)
 
 ### 6. Independent review
 
-- [ ] Fresh-context review agent over the full diff: correctness against the issue, missed
+- [x] Fresh-context review agent over the full diff: correctness against the issue, missed
       requirements, test gaps, regressions, security, performance, accessibility
-- [ ] Address all significant findings (or record why not, below)
+- [x] Address all significant findings (or record why not, below)
 
 ### 7. Verification
 
-- [ ] `npm run verify` clean (typecheck, lint, format, unit tests, build)
-- [ ] `npm run test:e2e` passes
+- [x] `npm run verify` clean (typecheck, lint, format, unit tests, build)
+- [x] `npm run test:e2e` passes
 
 ## Assumptions
 
@@ -154,4 +155,32 @@ one field, or repeated nudges of one field) merge into one undo step. Bounded de
 
 ## Review notes
 
-(filled in after the review)
+A fresh-context review agent read the full diff. It found no high-severity bugs and confirmed
+the snapshot/Reset handling of holds and damping. Findings and what was done:
+
+1. **Failed rebuild left the panel and world out of step** (medium): fixed. `rebuild()` returns
+   `loadScene`'s error; the builder discards the edit (`History.discard`, tested), rebuilds the
+   restored description, and shows the error.
+2. **Every keystroke/arrow repeat rebuilt the world** (medium): fixed. Field edits rebuild at
+   most every 0.1 s (`FIELD_REBUILD_INTERVAL`); Settle flushes a pending edit first; undo/redo
+   ignore key repeat.
+3. **Assertive error announcements while typing** (medium): fixed. The field error is a polite
+   live region, and validation messages say "Stick 3", not `stick-3`.
+4. **Focus lost after a delete** (low): fixed; focus moves to the selected stick's radio, or to
+   Add stick when none is left.
+5. **Separate edits of one field merged into one undo step** (low): fixed; leaving a field
+   (`change`) ends the coalescing run.
+6. **Builder keys ignored the keyboard-shortcuts toggle** (low): fixed; Delete and Ctrl/⌘+Z
+   follow it, and `aria-keyshortcuts` lists every combination.
+7. **Stale status after Reset** (low): fixed; a Reset that changes the phase says so.
+8. **No overlap warning** (low): out of scope; filed as #49.
+9. **Test gaps**: the e2e Settle test now presses Reset simulation and checks it returns to the
+   settled state. A failed rebuild is not reproducible from valid input through the UI, so it is
+   covered by `History.discard`'s unit test and code review only.
+
+## Verification
+
+- `npm run verify`: clean (311 unit tests).
+- Playwright: all 21 tests pass. Port 4173 (the config's) was held by another worktree's
+  preview server, so the suite ran with a local copy of `playwright.config.ts` on port 4187 and
+  its own server (`reuseExistingServer: false`); nothing else differs.

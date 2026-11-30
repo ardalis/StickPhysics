@@ -56,6 +56,18 @@ describe('History', () => {
     expect([h.undo(), h.undo(), h.undo(), h.undo()]).toEqual([4, 3, 2, undefined]);
   });
 
+  it('discard() drops the present with no redo step, including a coalesced run', () => {
+    const h = new History('a');
+    h.push('b');
+    h.push('b1', 'k');
+    h.push('b12', 'k');
+    expect(h.discard()).toBe('b');
+    expect(h.canRedo).toBe(false);
+    expect(h.discard()).toBe('a');
+    expect(h.discard()).toBeUndefined();
+    expect(h.present).toBe('a');
+  });
+
   it('clear() forgets every step', () => {
     const h = new History(0);
     h.push(1);

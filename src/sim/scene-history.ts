@@ -71,6 +71,18 @@ export class History<T> {
     return next;
   }
 
+  /**
+   * Throws the present away (e.g. an edit that could not be applied), going back to the
+   * previous value with no redo step. Returns the new present, or undefined if there was none.
+   */
+  discard(): T | undefined {
+    const previous = this.past.pop();
+    if (previous === undefined) return undefined;
+    this.current = previous;
+    this.lastKey = undefined;
+    return previous;
+  }
+
   /** Ends the current coalescing run, so the next push adds an undo step even with the same key. */
   breakCoalescing(): void {
     this.lastKey = undefined;

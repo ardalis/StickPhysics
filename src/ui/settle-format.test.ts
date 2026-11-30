@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { energyToSim } from '../sim/units';
-import { RELAXED_ENERGY, formatSettling, settleOutcomeMessage, wovenBombOutcomeMessage } from './settle-format';
+import {
+  RELAXED_ENERGY,
+  formatSettling,
+  settleOutcomeMessage,
+  wovenBombOutcomeMessage,
+} from './settle-format';
 
 describe('formatSettling', () => {
   it('shows the running time to a tenth of a second', () => {

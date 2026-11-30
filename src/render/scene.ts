@@ -5,6 +5,12 @@ import type { StickSimParameters } from '../sim/stick-mapping';
 import { lengthFromSim } from '../sim/units';
 import { stressRatioPerRadian } from '../sim/tension';
 import { RenderGate } from './render-gate';
+import {
+  QUALITY_SETTINGS,
+  classifyRenderer,
+  probeRenderer,
+  type QualityTier,
+} from './render-quality';
 import { StickMeshDeformer, buildStickMeshTemplate, type PoseLike } from './stick-curve';
 import { TensionColorizer, type Rgb } from './tension-colors';
 
@@ -134,7 +140,26 @@ export interface SceneHandle {
   render(simStateKey?: string): boolean;
   /** Frames drawn so far (for the debug overlay's render rate and the e2e test hook). */
   readonly renderedFrames: number;
+  /**
+   * The quality tier chosen at startup (#57) and what it applied. Chosen once: a context restored
+   * on a different renderer keeps it.
+   */
+  readonly quality: SceneQuality;
   dispose(): void;
+}
+
+/** Rendering quality (#57): the probed renderer, the tier, and the settings in effect. */
+export interface SceneQuality {
+  /** `software` (no MSAA, smaller shadow map) on a software WebGL renderer, else `gpu`. */
+  readonly tier: QualityTier;
+  /** The probed WebGL renderer string, if the browser gave one. */
+  readonly rendererName: string | undefined;
+  /** The browser refused a context with `failIfMajorPerformanceCaveat`. */
+  readonly majorPerformanceCaveat: boolean;
+  /** Whether the canvas's context really has MSAA (from its context attributes). */
+  readonly antialias: boolean;
+  /** The sun's shadow map size in effect, texels. */
+  readonly shadowMapSize: number;
 }
 
 /** Sim length (cm) → render length (m). */
@@ -173,7 +198,11 @@ const PRESS_POINT_PICK_RADIUS = 1;
 const CLICK_SLOP_PX = 5;
 
 export function createScene(canvas: HTMLCanvasElement): SceneHandle {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  // `antialias` is fixed when the context is created, so probe the renderer first (#57).
+  const rendererInfo = probeRenderer(() => document.createElement('canvas'));
+  const tier = classifyRenderer(rendererInfo);
+  const settings = QUALITY_SETTINGS[tier];
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: settings.antialias });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -227,8 +256,9 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   const sun = new THREE.DirectionalLight(0xffffff, 2.2);
   sun.position.set(0.6, 1.2, 0.4);
   sun.castShadow = true;
-  // Sticks are 2 mm thick: spend the shadow map on a tight area around the work area.
-  sun.shadow.mapSize.set(2048, 2048);
+  // Sticks are 2 mm thick: spend the shadow map on a tight area around the work area. Smaller on
+  // software WebGL (#57; see QUALITY_SETTINGS for why thin shadows still read).
+  sun.shadow.mapSize.set(settings.shadowMapSize, settings.shadowMapSize);
   const shadowCamera = sun.shadow.camera;
   shadowCamera.left = -0.4;
   shadowCamera.right = 0.4;
@@ -585,6 +615,17 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     render,
     get renderedFrames() {
       return gate.drawnFrames;
+    },
+    quality: {
+      tier,
+      rendererName: rendererInfo.rendererName,
+      majorPerformanceCaveat: rendererInfo.majorPerformanceCaveat,
+      get antialias() {
+        return renderer.getContext().getContextAttributes()?.antialias ?? false;
+      },
+      get shadowMapSize() {
+        return sun.shadow.mapSize.x;
+      },
     },
     dispose() {
       observer.disconnect();

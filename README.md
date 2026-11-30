@@ -19,7 +19,7 @@ Live site (after the first deploy from `main`): <https://ardalis.github.io/Stick
 
 ## Getting started
 
-Prerequisites: Node.js 22 or later (CI uses Node 22) and npm.
+Prerequisites: Node.js 24 (see `.nvmrc`; CI uses the same version) and npm. Physics results can differ in the last bits between Node versions, so match CI when a physics test behaves differently locally.
 
 ```sh
 npm install

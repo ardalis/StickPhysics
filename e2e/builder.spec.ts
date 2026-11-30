@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { waitForSim } from './support/sim';
 
 // The stick bomb builder (#12). Assertions read the builder's scene description and the
 // simulation through `window.__stickPhysics` (sim units: cm, rad), never canvas pixels. The
@@ -27,9 +28,7 @@ test.beforeEach(async ({ page }) => {
     if (message.type() === 'error') errors.push(message.text());
   });
   await page.goto('./');
-  await expect
-    .poll(() => page.evaluate(() => window.__stickPhysics?.physics), { timeout: 15_000 })
-    .toBe('ready');
+  await waitForSim(page);
   const scene = page.getByRole('combobox', { name: 'Scene' });
   await expect(scene).toBeEnabled();
   await scene.selectOption({ label: 'Stick bomb builder' });

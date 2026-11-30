@@ -17,7 +17,7 @@
  */
 import { getJolt, type JoltModule } from './jolt';
 import { readQuat, readVec3, withTemps } from './jolt-memory';
-import { IDENTITY_QUAT, vec3, type Quat, type Vec3 } from './math';
+import { IDENTITY_QUAT, toUnitQuat, vec3, type Quat, type Vec3 } from './math';
 import { GRAVITY_SIM } from './units';
 
 type JoltInterface = InstanceType<JoltModule['JoltInterface']>;
@@ -116,7 +116,10 @@ export type MotionKind = 'static' | 'kinematic' | 'dynamic';
 interface BoxSpecBase {
   readonly halfExtents: Vec3;
   readonly position: Vec3;
+  /** A unit quaternion (see `toUnitQuat`; a non-unit one throws). */
   readonly rotation?: Quat;
+  /** Names the body in errors, e.g. {@link NonFiniteBodyStateError}. */
+  readonly label?: string;
   /** Jolt combines two bodies' friction as √(μ₁μ₂). Defaults to Jolt's 0.2. */
   readonly friction?: number;
   readonly restitution?: number;
@@ -147,8 +150,20 @@ export function applyBodyDefaults(settings: JoltBodyCreationSettings): void {
 export class SimBody {
   private removed = false;
 
-  /** @internal Created by {@link PhysicsWorld}. */
-  constructor(private readonly joltBody: JoltBody) {}
+  /**
+   * @internal Created by {@link PhysicsWorld}.
+   * @param label What the body is, for error messages (e.g. `stick 3 segment 0`).
+   */
+  constructor(
+    private readonly joltBody: JoltBody,
+    readonly label?: string,
+  ) {}
+
+  /** The label (if any) and Jolt body ID, e.g. `stick 3 segment 0 (Jolt body 27)`. */
+  describe(): string {
+    const id = `Jolt body ${this.jolt.GetID().GetIndexAndSequenceNumber()}`;
+    return this.label === undefined ? id : `${this.label} (${id})`;
+  }
 
   /** The underlying Jolt body, for code that needs the full Jolt API (e.g. constraints). */
   get jolt(): JoltBody {
@@ -195,6 +210,29 @@ export class SimBody {
 }
 
 type SubstepListener = (substepDt: number) => void;
+
+/**
+ * Thrown by {@link PhysicsWorld.step} when a body's position, rotation or velocity is no longer
+ * finite. A NaN spreads through contacts and constraints to every body it touches and from
+ * there into rendering, so the world stops at the first frame it appears in (#87). The world
+ * is not usable afterwards: restore a snapshot or rebuild it.
+ */
+export class NonFiniteBodyStateError extends Error {
+  constructor(
+    /** The first non-finite body found (bodies are checked in the order they were added). */
+    readonly body: SimBody,
+    /** The frame count after the frame that produced it. */
+    readonly frame: number,
+    /** Which quantity is not finite: `position`, `rotation`, `linear velocity`, `angular velocity`. */
+    readonly quantity: string,
+    values: readonly number[],
+  ) {
+    super(
+      `PhysicsWorld.step: ${body.describe()} has a non-finite ${quantity} (${values.join(', ')}) after frame ${frame}.`,
+    );
+    this.name = 'NonFiniteBodyStateError';
+  }
+}
 
 /**
  * A saved copy of a world's bodies, contacts and constraints (Jolt `SaveState`), plus its frame
@@ -481,6 +519,10 @@ export class PhysicsWorld {
    * Advances the world by one fixed frame, as `substeps` separate Jolt steps of one collision
    * step each. (`Step(dt, 64+)` stalls Jolt's job pool, ADR 001 §4.) After each one it applies
    * the rotation Jolt skipped for slowly spinning bodies (see {@link JOLT_MIN_ROTATION_STEP}).
+   *
+   * Then it checks that every non-static body's state is finite, and throws
+   * {@link NonFiniteBodyStateError} naming the first body that is not (see
+   * {@link assertFiniteBodies}).
    */
   step(): void {
     this.assertAlive();
@@ -491,6 +533,46 @@ export class PhysicsWorld {
       this.integrateSkippedRotations(h);
     }
     this.frames++;
+    this.assertFiniteBodies();
+  }
+
+  /**
+   * Throws {@link NonFiniteBodyStateError} for the first non-static body whose position,
+   * rotation, linear or angular velocity has a NaN or infinite component. It runs once per frame,
+   * always: on the 30-stick scene of #87 (270 bodies) it takes ≈ 0.1 ms against ≈ 29 ms for
+   * the frame's 16 Jolt substeps (0.4%). A sum of finite components is finite (they are far below 1e308), so one
+   * `Number.isFinite` per vector does.
+   */
+  private assertFiniteBodies(): void {
+    for (const body of this.bodies) {
+      const b = body.jolt;
+      if (b.IsStatic()) continue;
+      const p = b.GetPosition();
+      const px = p.GetX();
+      const py = p.GetY();
+      const pz = p.GetZ();
+      if (!Number.isFinite(px + py + pz)) this.nonFinite(body, 'position', [px, py, pz]);
+      const q = b.GetRotation();
+      const qx = q.GetX();
+      const qy = q.GetY();
+      const qz = q.GetZ();
+      const qw = q.GetW();
+      if (!Number.isFinite(qx + qy + qz + qw)) this.nonFinite(body, 'rotation', [qx, qy, qz, qw]);
+      const v = b.GetLinearVelocity();
+      const vx = v.GetX();
+      const vy = v.GetY();
+      const vz = v.GetZ();
+      if (!Number.isFinite(vx + vy + vz)) this.nonFinite(body, 'linear velocity', [vx, vy, vz]);
+      const w = b.GetAngularVelocity();
+      const wx = w.GetX();
+      const wy = w.GetY();
+      const wz = w.GetZ();
+      if (!Number.isFinite(wx + wy + wz)) this.nonFinite(body, 'angular velocity', [wx, wy, wz]);
+    }
+  }
+
+  private nonFinite(body: SimBody, quantity: string, values: readonly number[]): never {
+    throw new NonFiniteBodyStateError(body, this.frames, quantity, values);
   }
 
   /**
@@ -567,7 +649,7 @@ export class PhysicsWorld {
         new J.BodyCreationSettings(
           shape,
           t.rvec3(spec.position),
-          t.quat(spec.rotation ?? IDENTITY_QUAT),
+          t.quat(toUnitQuat(spec.rotation ?? IDENTITY_QUAT, 'addBox')),
           motionType(J, spec.motion),
           spec.motion === 'static' ? OBJECT_LAYER_STATIC : OBJECT_LAYER_MOVING,
         ),
@@ -579,22 +661,24 @@ export class PhysicsWorld {
         settings.mOverrideMassProperties = J.EOverrideMassProperties_CalculateInertia;
         settings.mMassPropertiesOverride.mMass = spec.mass;
       }
-      return this.addBodyFromSettings(settings);
+      return this.addBodyFromSettings(settings, spec.label);
     });
   }
 
   /**
    * Creates and adds a body from settings the caller built (and still owns: destroy them
-   * afterwards). Call {@link applyBodyDefaults} on them first unless you mean to differ.
+   * afterwards). Call {@link applyBodyDefaults} on them first unless you mean to differ. The
+   * settings' rotation must be a unit quaternion (run it through `toUnitQuat`): Jolt does not
+   * check. `label` names the body in errors (see {@link SimBody.label}).
    */
-  addBodyFromSettings(settings: JoltBodyCreationSettings): SimBody {
+  addBodyFromSettings(settings: JoltBodyCreationSettings, label?: string): SimBody {
     this.assertAlive();
     const joltBody = this.bodyInterface.CreateBody(settings);
     if (this.jolt.getPointer(joltBody) === 0) {
       throw new Error('addBodyFromSettings: Jolt could not create the body (body limit reached?).');
     }
     this.bodyInterface.AddBody(joltBody.GetID(), this.jolt.EActivation_Activate);
-    const body = new SimBody(joltBody);
+    const body = new SimBody(joltBody, label);
     this.bodies.add(body);
     this.topology++;
     return body;

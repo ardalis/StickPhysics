@@ -21,6 +21,7 @@ import {
   addVec3,
   conjugateQuat,
   rotateVec3,
+  toUnitQuat,
   vec3,
   type Quat,
   type Vec3,
@@ -58,7 +59,10 @@ const CONVEX_RADIUS_FRACTION = 0.1;
 export interface StickPlacement {
   /** Centre of the stick, cm. */
   readonly position: Vec3;
-  /** Orientation of the stick frame (x along the stick, y thickness, z width). */
+  /**
+   * Orientation of the stick frame (x along the stick, y thickness, z width): a unit quaternion
+   * (see `toUnitQuat`; a non-unit one throws).
+   */
   readonly rotation?: Quat;
 }
 
@@ -301,7 +305,7 @@ export function createStick(
 ): SegmentedStick {
   const params = mapStickToSim(def, options.sim);
   const J = world.jolt;
-  const rotation = options.rotation ?? IDENTITY_QUAT;
+  const rotation = toUnitQuat(options.rotation ?? IDENTITY_QUAT, 'createStick');
   const n = params.segmentCount;
   const l = params.segmentLength;
   const h = params.segmentHalfExtents;
@@ -342,7 +346,7 @@ export function createStick(
           settings.mCollisionGroup.SetGroupFilter(filter);
           settings.mCollisionGroup.SetGroupID(group);
           settings.mCollisionGroup.SetSubGroupID(i);
-          return world.addBodyFromSettings(settings);
+          return world.addBodyFromSettings(settings, `stick ${group} segment ${i}`);
         }),
       );
     }

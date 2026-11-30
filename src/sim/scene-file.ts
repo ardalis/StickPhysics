@@ -294,7 +294,7 @@ function readDescription(value: unknown, errors: string[]): SceneDescription | u
     const stick = readStick(entry, i, errors);
     if (stick) sticks.push(stick);
   });
-  const crossings = readCrossings(value.crossings, sticks.length, errors);
+  const crossings = readCrossings(value.crossings, raw.length, errors);
   if (errors.length > before || !crossings) return undefined;
   const problems = sceneDescriptionErrors({
     version: SCENE_DESCRIPTION_VERSION,
@@ -328,8 +328,10 @@ function readCrossings(
   stickCount: number,
   errors: string[],
 ): SceneCrossing[] | undefined {
+  // Absent: a scene that crosses nothing (a file from a build that wrote no crossings).
+  if (value === undefined) return [];
   if (!Array.isArray(value)) {
-    errors.push('The builder scene is missing its list of crossings.');
+    errors.push('The builder scene’s crossings must be a list.');
     return undefined;
   }
   const raw: unknown[] = value;

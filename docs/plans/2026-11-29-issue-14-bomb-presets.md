@@ -47,8 +47,24 @@ solver's warm-start impulses). The mini weave re-settled within 0.8 s after movi
 `DemoScene` builds the preset stress-free, tensions it (0.5 s ramp) under ζ = 0.5 and steps until
 the equilibrium detector says it has settled (≤ 3 s of sim time) before the scene is handed to
 the app. The controller's initial snapshot is therefore the settled weave, and Reset returns to
-it. Cost: about 1.5 s of sim time stepped synchronously when the preset is chosen (a few seconds
-of wall time; measured in the e2e run and reported in the PR).
+it. Cost: about 1.5 s of sim time stepped synchronously when the preset is chosen, measured in
+Chromium (Playwright, this machine) at **3.2 s** of wall time for the basket weave and **2.2 s**
+for the mini one. The Scene dropdown shows "Settling the bomb…" first and waits 200 ms (so
+arrowing through the list does not build every bomb on the way).
+
+Settling at other settings (sim time from the start of loading until the detector says at rest;
+the cap is 3 s, after which the scene loads where it got to, `DemoScene.bombSettleSeconds` is
+`Infinity` and the app warns on the console):
+
+| Preset            | table (default) | carpet  | wood floor | 0 g            | 2 g    | 50 m/s² |
+| ----------------- | --------------- | ------- | ---------- | -------------- | ------ | ------- |
+| basket-weave      | 1.49 s          | 1.90 s  | 3.9 s\*    | never (drifts) | 1.70 s | 2.41 s  |
+| mini-basket-weave | 1.36 s          | 6.2 s\* | 1.29 s     | never (drifts) | 1.33 s | 1.10 s  |
+
+\* Past the 3 s cap: a free tip flutters (peaks ≈ 6–8 cm/s, no contact on it) before it comes to
+rest, with the stored energy kept (the weave holds); the same tip flutter as #61, here at
+ζ = 0.5 on another ground friction. At 0 g nothing presses the weave onto the ground and it
+drifts off. The hold is proven at the default table surface and standard gravity.
 
 ## Design
 
@@ -58,7 +74,7 @@ of wall time; measured in the e2e run and reported in the PR).
   stick's crossings. Geometry (whether listed pairs really cross) is checked when the weave is
   planned, so the builder reports it as a build error, naming stick ids.
 - `src/sim/bomb-presets.ts` (no Jolt): `BOMB_PRESETS` (`basket-weave`, `mini-basket-weave`), each
-  a label and a woven `SceneDescription` (`bombDescription`). Every stick is held, so the builder
+  a woven `SceneDescription` (`basketWeaveDescription`); labels live in `scene-presets.ts`. Every stick is held, so the builder
   shows the weave as built until Settle.
 - `src/sim/scene-presets.ts`: the two bomb presets join the Scene dropdown.
 - `src/sim/weave.ts`: `Weave.setTension(fraction)` (deterministic loading, for the settler and
@@ -71,7 +87,8 @@ of wall time; measured in the e2e run and reported in the PR).
   (as a function of sim time since Settle started, so a Reset re-applies it exactly), runs
   longer for a weave (`WEAVE_SETTLE_SECONDS`), and keeps ζ = 0.5 afterwards (#61).
 - `src/sim/scene-file.ts`: format version 2 writes `scene.crossings`; a migration gives version 1
-  files an empty list. Crossing ids are renumbered with the sticks.
+  files an empty list, and a missing list reads as none. Crossing ids are renumbered with the
+  sticks.
 - `src/ui/scene-controls.ts` + `index.html`: an **Edit in builder** button shown for bomb
   presets; `src/main.ts` loads the preset's description into the builder through the existing
   `applyConfiguration` (a few lines).
@@ -87,53 +104,90 @@ of wall time; measured in the e2e run and reported in the PR).
 
 ### Phase 2: Simulation
 
-- [ ] `Weave.setTension`, `Weave.setPoses` (kept for tests/tools), `settleWeave`, `weaveDesignFromDescription`, named planWeave errors
-- [ ] `crossings` in the scene description, validation, `removeStick` cleanup
-- [ ] `bomb-presets.ts`; Scene dropdown entries
-- [ ] `DemoScene`: woven builder scenes; bomb presets settled at load
-- [ ] `SceneSettler`: weave tension, longer settle, hold damping
-- [ ] Save/load format v2 with crossings and a v1 migration
+- [x] `Weave.setTension`, `settleWeave`, `weaveDesignFromDescription`, named `planWeave` errors
+      (a `setPoses` for the pre-settled pose was tried and dropped, see above)
+- [x] `crossings` in the scene description, validation, `removeStick` cleanup
+- [x] `bomb-presets.ts`; Scene dropdown entries
+- [x] `DemoScene`: woven builder scenes; bomb presets settled at load
+- [x] `SceneSettler`: weave tension, longer settle, hold damping
+- [x] Save/load format v2 with crossings and a v1 migration
 
 ### Phase 3: UI
 
-- [ ] Edit in builder button (scene controls, `index.html`, `main.ts`)
-- [ ] Builder passes the weave to the settler
+- [x] Edit in builder button (scene controls, `index.html`, `main.ts`)
+- [x] Builder passes the weave to the settler
 
 ### Phase 4: Tests
 
-- [ ] Vitest `bomb-presets.test.ts`: each preset, built through `DemoScene`, has settled at load
+- [x] Vitest `bomb-presets.test.ts`: each preset, built through `DemoScene`, has settled at load
       and stays put for 5 s (KE, in-plane creep, vertical settling, stored energy within 0.1%),
       load-bearing contacts below 0.8 of μ (so below 1), stress below the modulus of rupture;
       `SimController.reset()` returns to the settled state
-- [ ] Vitest: preset descriptions are valid; the standard one is `BASKET_WEAVE`'s layout
-- [ ] Vitest: description crossings validation, `removeStick`, woven builder scene build errors
-- [ ] Vitest: `SceneSettler` with a weave tensions, settles, and Reset to building / settled
+- [x] Vitest: preset descriptions are valid; the standard one is `BASKET_WEAVE`'s layout
+- [x] Vitest: description crossings validation, `removeStick`, woven builder scene build errors
+- [x] Vitest: `SceneSettler` with a weave tensions, settles, and Reset to building / settled
       re-applies the tension
-- [ ] Vitest: scene file round-trips crossings, v1 files migrate, bad crossings are refused
-- [ ] Playwright (lean, one spec): choose the basket weave, it is tensioned and settled; Reset
+- [x] Vitest: scene file round-trips crossings, v1 files migrate, bad crossings are refused
+- [x] Playwright (lean, one spec): choose the basket weave, it is tensioned and settled; Reset
       keeps it; Edit in builder shows its six sticks
 
 ### Phase 5: Independent review
 
-- [ ] Separate agent reviews the full diff against #14 (correctness, missed requirements, tests,
+- [x] Separate agent reviews the full diff against #14 (correctness, missed requirements, tests,
       regressions, security of the file format, performance, accessibility)
-- [ ] Address all significant findings (or record why not, below)
+- [x] Address all significant findings (or record why not, below)
 
 ### Phase 6: Verification and PR
 
-- [ ] `npm run verify` and `npm run test:e2e` pass
-- [ ] Merge `origin/main`, push, open the PR (`Closes #14`)
-- [ ] Update #14's task list; comment on #61 and #15 (presets hold at ζ = 0.5 for now)
+- [x] `npm run verify` and `npm run test:e2e` pass
+- [x] Merge `origin/main`, push, open the PR (`Closes #14`)
+- [x] Update #14's task list; comment on #61 and #15 (presets hold at ζ = 0.5 for now), and on
+      #47 (format version, woven sticks ignore pose fields other than x, z, yaw)
 
 ## Assumptions
 
 - "Basic 4-stick bomb" and "5-stick star" are replaced by what holds (ADR 004); the cobra weave
   stays a stretch goal, not done here.
 - Bomb presets use their own sticks (standard or mini), not the Stick panel's applied stick.
-- Editing which stick goes over at a crossing has no UI yet; that belongs with #47 (pre-bent
-  sticks woven over and under). Moving or turning a woven stick works while its crossings stay
-  the same pairs.
+- Editing which stick goes over at a crossing has no UI yet: filed as
+  [#78](https://github.com/ardalis/StickPhysics/issues/78) (story #3's "which side of a
+  neighbour" criterion). Moving or turning a woven stick works while its crossings stay the same
+  pairs; Add stick and Duplicate in a woven scene fail with a message naming the new crossing.
 
 ## Review findings
 
-(filled in after the review)
+A separate agent reviewed the full diff. Addressed:
+
+1. **#47 also claims file format version 2.** A missing `crossings` list now reads as none, so a
+   version 2 file from #47's build loads here. Whichever branch merges second takes version 3
+   with its own migration (noted in the PR and on #47).
+2. **Stick panel Apply on a bomb preset re-ran the settle for nothing** (bombs use their own
+   sticks): `main.ts` no longer rebuilds a bomb preset on Apply.
+3. **A bomb that does not settle by the cap was loaded silently:** `DemoScene.bombSettleSeconds`
+   reports the settling time (`Infinity` past the cap) and `main.ts` warns on the console.
+   Measured at other surfaces and gravities (table above); kept the 3 s cap rather than freezing
+   the page longer.
+4. **Height and tilt edits did nothing on woven sticks:** the builder now refuses them with a
+   status message ("In a woven bomb the weave sets each stick's height and tilt"). Crossing
+   editing is #78.
+5. **Pre-bend (#47) on woven sticks:** documented on `SceneDescription.crossings`: woven sticks
+   ignore every pose field except x, z and yaw.
+6. **The status live region appeared with its text:** `#bomb-status` is now always rendered,
+   outside the hidden section (it takes no room when empty).
+7. **Edit in builder dropped focus** (the button hides): focus moves to the Scene select.
+8. **Arrowing through the Scene list built every bomb on the way:** the bomb build waits 200 ms
+   and only the latest choice runs; loading a configuration cancels a pending one.
+9. Nits: the settler's substep listener now sets the tension only when it changes (and its
+   comment is fixed); the crossing-count cap uses the file's stick count; plan text corrected.
+
+Not changed, with reasons:
+
+- **Import or share link of a bomb preset settles synchronously without the status:** rare,
+  and routing `applyConfiguration` through the deferred path would mean more `main.ts` changes
+  while #47 and #61 are in flight. The page still loads the bomb settled.
+- **The builder's woven Settle has a fixed 2.5 s length** rather than ending on equilibrium:
+  the presets come to rest at 1.3–1.5 s; an edited weave that needs longer saves a state that is
+  still moving slightly, as an edited plain builder scene already can. Ending Settle on the
+  equilibrium detector would change #12's Settle for every scene; left for #78.
+- **A loaded file can carry crossings whose geometry fails** only when the builder builds it:
+  the builder then shows the error and keeps the running scene, as for any build error.

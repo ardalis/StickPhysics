@@ -45,6 +45,9 @@ export interface SceneControlsHandle {
   updatePressPoints(points: readonly PressPointState[] | undefined): void;
 }
 
+/** Wait after choosing a bomb preset before building it, ms (see the change handler). */
+const BOMB_BUILD_DELAY_MS = 200;
+
 export function bindSceneControls(callbacks: SceneControlsCallbacks): SceneControlsHandle {
   const presetSelect = requireElement('#scene-preset', HTMLSelectElement);
   const pressSection = requireElement('#press-points', HTMLElement);
@@ -78,22 +81,24 @@ export function bindSceneControls(callbacks: SceneControlsCallbacks): SceneContr
       callbacks.onPresetChange(chosen);
       return;
     }
-    // A bomb settles while it is built, which blocks the page for a few seconds: say so, and let
-    // the message paint (next frame, then a task) before starting.
+    // A bomb settles while it is built, which blocks the page for a few seconds: say so, let
+    // the message paint, and wait a moment, so arrowing through the list does not build every
+    // bomb on the way.
     bombStatus.textContent = 'Settling the bomb…';
-    requestAnimationFrame(() =>
-      setTimeout(() => {
-        if (change !== changeCount) return;
-        try {
-          callbacks.onPresetChange(chosen);
-        } finally {
-          bombStatus.textContent = '';
-        }
-      }),
-    );
+    setTimeout(() => {
+      if (change !== changeCount) return;
+      try {
+        callbacks.onPresetChange(chosen);
+      } finally {
+        bombStatus.textContent = '';
+      }
+    }, BOMB_BUILD_DELAY_MS);
   });
   bombEdit.addEventListener('click', () => {
-    if (isBombPreset(preset)) callbacks.onEditBomb(preset);
+    if (!isBombPreset(preset)) return;
+    callbacks.onEditBomb(preset);
+    // The button hides with its section once the builder is shown: keep focus nearby.
+    if (bombSection.hidden) presetSelect.focus();
   });
 
   document.addEventListener('keydown', (event) => {

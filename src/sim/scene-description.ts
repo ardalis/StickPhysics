@@ -57,9 +57,9 @@ export interface SceneDescription {
   /**
    * Present and non-empty in a **woven** scene (#14): every pair of sticks that cross in plan
    * view, and which goes over. A woven scene is built as a weave (`weave.ts`): each stick at its
-   * pose's x, z and yaw, bent over and under its neighbours (its height and tilt come from the
-   * weave), and Settle loads it. Whether the listed pairs really cross is checked when it is
-   * built.
+   * pose's x, z and yaw, bent over and under its neighbours, and Settle loads it. Every other
+   * pose field (height, tilt, and any pre-bend #47 adds) is ignored there: the weave sets the
+   * shape. Whether the listed pairs really cross is checked when it is built.
    */
   readonly crossings?: readonly SceneCrossing[];
 }

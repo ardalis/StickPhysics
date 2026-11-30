@@ -72,9 +72,18 @@ export class SceneSettler {
     this.buildHolds = sticks.map((s) => s.held);
     this.playRatios = sticks.map((s) => s.dampingRatio);
     if (weave) {
-      // Once per frame is enough: the ramp spans 120 frames.
+      // Sim time only advances per frame, so the fraction changes once a frame (120 steps over
+      // the ramp); set it only when it changes. The listener lives as long as the world (the
+      // builder builds a new world, and a new settler, for every edit).
+      let applied: number | undefined;
       world.onBeforeSubstep(() => {
-        if (this.state.phase === 'settling') weave.setTension(this.tensionFraction());
+        if (this.state.phase !== 'settling') {
+          applied = undefined;
+          return;
+        }
+        const fraction = this.tensionFraction();
+        if (fraction !== applied) weave.setTension(fraction);
+        applied = fraction;
       });
     }
   }

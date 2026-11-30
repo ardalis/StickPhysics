@@ -75,9 +75,16 @@ body,
   gap: 0.5rem;
 }
 
-.bomb-preset[hidden],
-.bomb-preset .hint:empty {
+.bomb-preset[hidden] {
   display: none;
+}
+
+/*
+ * Always rendered (a live region must exist before its text changes); when empty it takes no
+ * room, including the panel's flex gap.
+ */
+.panel .bomb-status:empty {
+  margin-top: -0.5rem;
 }
 
 .press-points {

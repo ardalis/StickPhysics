@@ -201,9 +201,10 @@ describe('woven scenes (#14)', () => {
       d.scene.crossings = crossings;
       return d;
     };
-    expect(errorsFor(withCrossings(undefined))).toEqual([
-      'The builder scene is missing its list of crossings.',
-    ]);
+    expect(errorsFor(withCrossings({}))).toEqual(['The builder scene’s crossings must be a list.']);
+    // Absent reads as none: a woven scene without them is a plain one.
+    const plain = parseSceneFile(JSON.stringify(withCrossings(undefined)));
+    expect(plain.ok && plain.configuration.description.crossings).toBeUndefined();
     expect(errorsFor(withCrossings([{ a: 'stick-1', b: 3, over: 'stick-1' }]))).toEqual([
       'Crossing 1: a, b and over must be stick ids like stick-1.',
     ]);

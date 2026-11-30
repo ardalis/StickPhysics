@@ -181,6 +181,7 @@ describe.each(Object.keys(BOMB_PRESETS) as BombPreset[])('bomb preset %s', (pres
     // `settleWeave` stops at equilibrium; it would run to the cap if the bomb did not settle.
     expect(hold.loadTime).toBeGreaterThan(STICK_SIM_TUNING.weaveTensionSeconds);
     expect(hold.loadTime).toBeLessThan(WEAVE_MAX_SETTLE_SECONDS);
+    expect(scene.bombSettleSeconds).toBe(hold.loadTime);
     expect(scene.weave!.tensioned).toBe(true);
     expect(BODY_DEFAULTS.allowSleeping).toBe(false);
     for (const { body } of scene.bodies) {

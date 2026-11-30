@@ -187,6 +187,13 @@ export class DemoScene {
    * bomb preset (loaded and settled when the scene is built).
    */
   readonly weave: Weave | undefined;
+  /**
+   * A bomb preset's settling time at load, s of sim time (`settleWeave`): `Infinity` if it had
+   * not come to rest by `WEAVE_MAX_SETTLE_SECONDS` (it then loads from where it got to). Proven
+   * finite at the default surface and gravity (`bomb-presets.test.ts`); other settings may take
+   * longer. Undefined for other scenes.
+   */
+  readonly bombSettleSeconds: number | undefined = undefined;
   private currentSurface: SurfaceId;
   /** The stick's Jolt coefficient (its static μ, as `mapStickToSim` maps it). */
   private readonly stickFriction: number;
@@ -222,6 +229,7 @@ export class DemoScene {
         const built = buildBomb(this.world, this.preset);
         this.sticks = built.sticks;
         this.weave = built.weave;
+        this.bombSettleSeconds = built.settleSeconds;
         this.pressPoints = undefined;
       } else {
         const bend = this.preset === 'three-point-bend';
@@ -333,14 +341,13 @@ function buildDescription(
 function buildBomb(
   world: PhysicsWorld,
   preset: BombPreset,
-): { sticks: SceneStick[]; weave: Weave } {
+): { sticks: SceneStick[]; weave: Weave; settleSeconds: number } {
   const description = setAllHeld(BOMB_PRESETS[preset].description, false);
   const built = buildDescription(world, description, {
     dampingRatio: STICK_SIM_TUNING.settlingDampingRatio,
   });
   const weave = built.weave!;
-  settleWeave(world, weave);
-  return { sticks: built.sticks, weave };
+  return { sticks: built.sticks, weave, settleSeconds: settleWeave(world, weave) };
 }
 
 function validGravity(value: number): number {

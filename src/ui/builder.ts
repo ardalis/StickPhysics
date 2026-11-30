@@ -17,6 +17,7 @@ import {
   EMPTY_SCENE,
   addStick,
   duplicateStick,
+  isWoven,
   removeStick,
   sceneDescriptionErrors,
   updateStick,
@@ -186,6 +187,12 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       run(() => {
         const stick = history.present.sticks.find((s) => s.id === id);
         if (!stick) return;
+        if (isWoven(history.present) && (field === 'lift' || field === 'tilt')) {
+          // A woven scene (#14) takes each stick's height and tilt from the weave.
+          status = 'In a woven bomb the weave sets each stick’s height and tilt.';
+          render();
+          return;
+        }
         const next = updateStick(history.present, id, { pose: posePatch(stick, field, display) });
         // No status message: the field shows the value, and typing would flood a screen reader.
         commit(next, '', `${id}:${field}`);

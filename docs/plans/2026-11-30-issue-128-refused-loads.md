@@ -68,9 +68,39 @@ show what never built:
 
 ### 3. Independent review
 
-- [ ] A separate agent reviews the full diff; significant findings addressed or recorded here.
+- [x] A separate agent reviews the full diff; significant findings addressed or recorded here.
 
 ### 4. Verification
 
-- [ ] `npm run verify` passes.
-- [ ] `npm run test:e2e -- --workers=2` passes.
+- [x] `npm run verify` passes.
+- [x] `npm run test:e2e -- --workers=2` passes.
+
+## Review outcome
+
+An independent review agent read the full diff. Addressed:
+
+- **Panels went back to a value saved when the load was sent**, which may itself never have built
+  (two refused loads in a row; a preset choice while a stick Apply was pending; a preset that
+  built meanwhile). Now, on a refusal of the latest load, the scene select and the stick panel go
+  back to the options the **running** scene was built with (`builtOptions()`; its entry stays in
+  `loads` while it runs), and each origin only takes back what it alone owns (builder history,
+  the press layout, the file's settings) and says why. The preset message names the scene running
+  when the refusal arrives. New e2e test: two stick presets refused in a row.
+- **Apply and press layout edits built the running scene's preset**, not the select's (a pending
+  preset choice was replaced): both use the select again, which refusals now keep right.
+- **A pending builder edit lost its take-back** when an import was refused at once: the import's
+  undo restores `lastRevert`.
+- **Surface and gravity** changed by the user while an import was pending are kept (the import's
+  are only undone if still shown).
+- **Typed stick values** survive an async refusal, as they do a synchronous one.
+- **Doubled full stops** in messages ("….. The standard stick is back.").
+- The press layout test now checks the centre press did not move to the refused position.
+
+Not changed:
+
+- The press layout editor keeps the focused field as typed after a rebuild (existing behaviour,
+  so typing is never overwritten); the refused value can stay in that field until it loses focus.
+- An import refused while the Save and share panel is closed in the phone drawer is announced
+  (assertive live region) but not shown until the panel is opened.
+- No Vitest unit test for `loadFailed`'s dispatch: it is a few lines in `main.ts` over DOM panels;
+  the e2e tests cover each origin.

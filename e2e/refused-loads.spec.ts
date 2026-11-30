@@ -138,10 +138,31 @@ test('a press layout edit the worker refuses keeps the layout that built', async
     'Not applied: StickPhysics test failure',
   );
   expect((await sim(page)).pressX).toEqual(built);
-  // The layout that built is still the one saved and built next (a stick Apply rebuilds it).
+  // The layout that built is still the user's: the next build (a stick preset) does not move
+  // the centre press to the refused 15 mm.
   await page.getByRole('combobox', { name: 'Preset' }).selectOption('jumbo');
   await expect.poll(async () => (await sim(page)).stickWidthMm).toBe(STICK_PRESETS.jumbo.widthMm);
-  expect((await sim(page)).pressX).toHaveLength(built.length);
+  const centre = (await sim(page)).pressX[2]!;
+  expect(Math.abs(centre - 1.5)).toBeGreaterThan(0.1);
+});
+
+test('when two loads in a row are refused, the panels go back to what built', async ({ page }) => {
+  await refuseNextLoad(page);
+  await refuseNextLoad(page);
+  // Two stick presets chosen in one go: the second replaces the first, and both are refused.
+  await page.evaluate(() => {
+    const select = document.querySelector<HTMLSelectElement>('#stick-preset')!;
+    for (const id of ['jumbo', 'mini']) {
+      select.value = id;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  });
+  await expect(page.locator('#stick-status')).toHaveText(
+    /^The stick was not applied: StickPhysics test failure[^.]*\. The standard stick is back\.$/,
+  );
+  // Not jumbo (what the panel showed when "mini" was sent): the standard stick that built.
+  await expect(page.getByRole('combobox', { name: 'Preset' })).toHaveValue('standard');
+  expect((await sim(page)).stickWidthMm).toBe(STICK_PRESETS.standard.widthMm);
 });
 
 test.describe('the builder', () => {

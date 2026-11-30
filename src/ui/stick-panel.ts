@@ -40,11 +40,12 @@ export interface StickPanelHandle {
    */
   setApplied(definition: StickDefinition): void;
   /**
-   * The simulation refused to build the stick last applied (#128: the physics worker could not
-   * build that scene, e.g. a woven bomb it cannot weave): shows `running`, the stick the scene
-   * still has, and why.
+   * Shows `running` as the applied stick (the one the running scene was built with) after a load
+   * was refused (#128). Values typed since stay in the fields to be fixed, as after a refused Apply.
    */
-  refused(running: StickDefinition, message: string): void;
+  showRunning(running: StickDefinition): void;
+  /** The simulation refused to build the stick last applied (#128): says why. */
+  refused(message: string): void;
 }
 
 const CUSTOM = 'custom';
@@ -216,9 +217,20 @@ export function bindStickPanel(options: StickPanelOptions): StickPanelHandle {
       show(definition);
       status.textContent = '';
     },
-    refused(running, message) {
-      show(running);
-      status.textContent = `The stick was not applied: ${message}. The ${running.name.toLowerCase()} stick is back.`;
+    showRunning(running) {
+      if (edited.size === 0) {
+        show(running);
+        return;
+      }
+      // Keep what was typed: only the applied stick, the preset select and "not applied yet".
+      applied = running;
+      const presetId = presetIdOf(running);
+      customOption.hidden = presetId !== undefined;
+      presetSelect.value = presetId ?? CUSTOM;
+      showPending();
+    },
+    refused(message) {
+      status.textContent = `The stick was not applied: ${message}. The ${applied.name.toLowerCase()} stick is back.`;
     },
   };
 }

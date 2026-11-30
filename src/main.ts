@@ -200,9 +200,7 @@ const sceneControls = bindSceneControls({
   shortcutsEnabled: () => simControls.shortcutsEnabled,
 });
 const pressLayout = bindPressLayoutEditor({
-  // The running scene's preset (the select may show one still on its way).
-  rebuild: (onRefused) =>
-    loadScene(scene?.preset ?? sceneControls.preset, stickPanel.applied, { onRefused }),
+  rebuild: (onRefused) => loadScene(sceneControls.preset, stickPanel.applied, { onRefused }),
 });
 // Phones (#111): the panels in a drawer, and the core actions on a bar below the view.
 const drawer = bindPanelDrawer();
@@ -219,14 +217,12 @@ const help = createHelp({
 });
 help.setMode(sceneControls.preset);
 const stickPanel = bindStickPanel({
-  onApply: (definition) => {
-    // If the worker refuses it (a woven bomb it cannot weave, #128), the stick applied before
-    // (the one the scene still runs) comes back.
-    const running = stickPanel.applied;
-    return loadScene(scene?.preset ?? sceneControls.preset, definition, {
-      onRefused: (message) => stickPanel.refused(running, message),
-    });
-  },
+  // If the worker refuses it (a woven bomb it cannot weave, #128), `loadFailed` shows the stick
+  // the running scene was built with again, and the panel says why.
+  onApply: (definition) =>
+    loadScene(sceneControls.preset, definition, {
+      onRefused: (message) => stickPanel.refused(message),
+    }),
 });
 const sceneFile = bindSceneFilePanel({
   current: () => ({
@@ -396,11 +392,37 @@ function loadFailed(message: string, loadId: number): void {
   loads.delete(loadId);
   // A later load replaced this one: what that one builds (or not) is what counts.
   if (loadId !== client.lastLoadId) return;
-  // Whatever asked for it takes it back and says why (#128). A builder edit that passed
+  // The scene, stick and press layout panels go back to what the running scene was built with
+  // (#128): not to what they showed when this load was sent, which may itself never have built
+  // (two loads in a row, both refused).
+  const built = builtOptions();
+  if (built) showBuilt(built);
+  // Whatever asked for it takes back what only it owns and says why. A builder edit that passed
   // validation but did not build (a weave the worker cannot plan, say) is taken back as a refused
   // edit is.
-  if (load?.fromEdit) builder.rebuildFailed(message);
-  else load?.onRefused?.(message);
+  const why = withoutFullStop(message);
+  if (load?.fromEdit) builder.rebuildFailed(why);
+  else load?.onRefused?.(why);
+}
+
+/** The options the running scene was built with (its load stays in `loads` while it runs). */
+function builtOptions(): SceneLoadOptions | undefined {
+  const id = client.scene?.id;
+  return id === undefined ? undefined : loads.get(id)?.options;
+}
+
+/** Puts the scene select and the stick panel back on what built (a refused load, #128). */
+function showBuilt(built: SceneLoadOptions): void {
+  const preset = built.preset ?? DEFAULT_PRESET;
+  sceneControls.setPreset(preset);
+  help.setMode(preset);
+  const stick = built.stick ?? DEFAULT_STICK;
+  if (JSON.stringify(stick) !== JSON.stringify(stickPanel.applied)) stickPanel.showRunning(stick);
+}
+
+/** A message that goes inside a sentence of ours: without its own closing full stop. */
+function withoutFullStop(message: string): string {
+  return message.replace(/\.+$/, '');
 }
 
 /**
@@ -409,17 +431,18 @@ function loadFailed(message: string, loadId: number): void {
  * status line says why.
  */
 function choosePreset(preset: ScenePreset): void {
-  const running = scene?.preset;
   sceneControls.setPreset(preset);
   help.setMode(preset);
   // Before the engine is ready nothing builds yet: the first scene it builds is this preset.
   if (client.status !== 'ready' || failed) return;
+  // The scene that runs when the refusal arrives (another load may have built meanwhile).
   const refused = (message: string) => {
-    if (running === undefined || scene?.preset !== running) return;
+    const running = scene?.preset;
+    if (running === undefined) return;
     sceneControls.setPreset(running);
     help.setMode(running);
     controls.showNotice(
-      `The ${SCENE_PRESETS[preset].label} scene could not be built (${message}). ` +
+      `The ${SCENE_PRESETS[preset].label} scene could not be built (${withoutFullStop(message)}). ` +
         `${SCENE_PRESETS[running].label} is still running.`,
     );
   };
@@ -681,7 +704,15 @@ function applyConfiguration(c: SceneConfiguration): string | undefined {
   };
   const error = loadScene(c.preset, c.stick, {
     onRefused: (message) => {
-      takeBack();
+      unload();
+      unloadLayout();
+      // The surface and gravity change a running scene directly: put back the ones from before
+      // the load only if they are still the file's (the user may have changed them meanwhile).
+      if (controls.surface === c.settings.surface && controls.gravitySI === c.settings.gravitySI) {
+        controls.setSettings(before.settings.surface, before.settings.gravitySI);
+        view?.setGroundColor(GROUND_COLORS[before.settings.surface]);
+      }
+      // The scene select and the stick are back on what built (`loadFailed`).
       sceneFile.loadRefused(message);
     },
   });

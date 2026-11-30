@@ -102,7 +102,7 @@ export type Command =
   /**
    * Test only (#126; the e2e hook's `debug.failPhysics`): `step` makes the next tick throw, as a
    * non-finite body would (the host's `error` event); `worker` throws in the worker outside the
-   * host (the worker's `error` event); `load` makes the next load fail to build (`loadFailed`).
+   * host (the worker's `error` event); `load` makes the next load fail to build (`loadFailed`); sent twice, the next two.
    * It harms nothing but this page's own simulation, which "Restart simulation" recovers.
    */
   | { readonly type: 'testFail'; readonly mode: TestFailMode };

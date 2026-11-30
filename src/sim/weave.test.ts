@@ -352,7 +352,9 @@ describe('basketWeave', () => {
   it('rejects designs whose crossings do not match the geometry', () => {
     const sizes = BASKET_WEAVE.sticks.map(() => ({ length: 11.4, thickness: 0.2, width: 1 }));
     const missing = { ...BASKET_WEAVE, crossings: BASKET_WEAVE.crossings.slice(1) };
-    expect(() => planWeave(missing, sizes)).toThrow(/not listed/);
+    expect(() => planWeave(missing, sizes)).toThrow(
+      /row-1 and column-1 cross, but the weave does not say which is over/,
+    );
     const twice = {
       ...BASKET_WEAVE,
       crossings: [...BASKET_WEAVE.crossings, BASKET_WEAVE.crossings[0]!],
@@ -362,6 +364,8 @@ describe('basketWeave', () => {
       ...BASKET_WEAVE,
       crossings: [...BASKET_WEAVE.crossings, { a: 0, b: 1, over: 0 }],
     };
-    expect(() => planWeave(parallel, sizes)).toThrow(/do not cross/);
+    expect(() => planWeave(parallel, sizes)).toThrow(
+      /row-1 and row-2 are listed as crossing, but they do not cross/,
+    );
   });
 });

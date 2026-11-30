@@ -49,10 +49,27 @@ export interface SceneStickDescription {
   readonly held: boolean;
 }
 
+/** Where two sticks of a woven scene cross (#14): which one goes over. */
+export interface SceneCrossing {
+  /** Stick ids. */
+  readonly a: string;
+  readonly b: string;
+  /** `a` or `b`: the stick on top. */
+  readonly over: string;
+}
+
 export interface SceneDescription {
   /** Schema version, for save/load (#16). */
   readonly version: typeof SCENE_DESCRIPTION_VERSION;
   readonly sticks: readonly SceneStickDescription[];
+  /**
+   * Present and non-empty in a **woven** scene (#14): every pair of sticks that cross in plan
+   * view, and which goes over. A woven scene is built as a weave (`weave.ts`): each stick at its
+   * pose's x, z and yaw, bent over and under its neighbours, and Settle loads it. Every other
+   * pose field (height, tilt, and any pre-bend #47 adds) is ignored there: the weave sets the
+   * shape. Whether the listed pairs really cross is checked when it is built.
+   */
+  readonly crossings?: readonly SceneCrossing[];
 }
 
 export const SCENE_DESCRIPTION_VERSION = 1;
@@ -158,13 +175,23 @@ export function updateStick(
   return withSticks(scene, sticks);
 }
 
-/** Removes the stick `id`. Throws if there is no such stick. */
+/** Removes the stick `id`, and any crossings it was in. Throws if there is no such stick. */
 export function removeStick(scene: SceneDescription, id: string): SceneDescription {
   const index = indexOf(scene, id);
-  return withSticks(
+  const next = withSticks(
     scene,
     scene.sticks.filter((_, i) => i !== index),
   );
+  if (!scene.crossings) return next;
+  return Object.freeze({
+    ...next,
+    crossings: Object.freeze(scene.crossings.filter((c) => c.a !== id && c.b !== id)),
+  });
+}
+
+/** Whether `scene` is woven (#14): it lists crossings. */
+export function isWoven(scene: SceneDescription): boolean {
+  return (scene.crossings?.length ?? 0) > 0;
 }
 
 /**
@@ -205,6 +232,31 @@ export function sceneDescriptionErrors(scene: SceneDescription): string[] {
     ids.add(s.id);
     for (const e of stickDefinitionErrors(s.definition)) errors.push(`${s.id}: ${e}`);
     errors.push(...poseErrors(s).map((e) => `${s.id}: ${e}`));
+  }
+  errors.push(...crossingErrors(scene, ids));
+  return errors;
+}
+
+/** Problems with a scene's crossings, given its stick ids. */
+function crossingErrors(scene: SceneDescription, ids: ReadonlySet<string>): string[] {
+  const errors: string[] = [];
+  const crossings = scene.crossings ?? [];
+  const pairs = new Set<string>();
+  for (const { a, b, over } of crossings) {
+    const known = [a, b].filter((id) => ids.has(id));
+    if (known.length < 2) {
+      errors.push(`a crossing names a stick that is not in the scene (${a} and ${b})`);
+      continue;
+    }
+    if (a === b) {
+      errors.push(`${a} cannot cross itself`);
+      continue;
+    }
+    if (over !== a && over !== b)
+      errors.push(`the crossing of ${a} and ${b} must put one of them over`);
+    const key = a < b ? `${a} ${b}` : `${b} ${a}`;
+    if (pairs.has(key)) errors.push(`the crossing of ${a} and ${b} is listed twice`);
+    pairs.add(key);
   }
   return errors;
 }

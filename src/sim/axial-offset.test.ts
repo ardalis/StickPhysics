@@ -3,8 +3,12 @@
 // at the joints. Shifting the stick slides the joints under the moment triangle, so the stored
 // energy at a fixed press depth peaks when the stick is centred. These tests pin the size of the
 // effect, its cause (a closed form with no contact geometry predicts it), and the friction the
-// model needs to hold an off-centre stick: about a quarter of the largest joint angle, which is
-// far below wood's μ ≈ 0.4. See docs/plans/2026-11-29-issue-070-axial-instability.md.
+// model needs to hold an off-centre stick: about 0.28 × the largest joint angle of the centred
+// bend, far below wood's μ ≈ 0.4. See docs/plans/2026-11-29-issue-070-axial-instability.md.
+//
+// These tests pin the defect as it is. A model change that removes it (more segments, a different
+// bending model) is expected to fail the first two; then update the bound in ADR 001, the
+// stick-physics-domain skill and this file together.
 import { afterEach, describe, expect, it } from 'vitest';
 import { threePointBendFor } from './demo-scene';
 import { vec3 } from './math';
@@ -22,13 +26,24 @@ const HOLD_TIME = DEFAULT_PRESS_RAMP_TIME + 0.6;
 // Sim vs. closed form, in percentage points of E(0): measured ≤ 0.11 (N = 13 at 4.5 mm). A model
 // that missed the mechanism (or a neutral stick) would be off by the whole 2–4%.
 const PREDICTION_TOLERANCE_PP = 0.3;
-// The demand |ΔE/Δu| / ΣN may exceed θ_max/4 (θ_max the largest joint angle) by this factor.
-// Measured 0.0147 against θ_max/4 = 0.0163; the closed form's steepest demand is 0.27·θ_max.
-const AXIAL_DEMAND_MARGIN = 1.25;
+// The documented rule: the friction needed, |dE/du| / ΣN, is at most this × the centred bend's
+// largest joint angle. The closed form gives 0.27–0.28 for every preset and N over a whole
+// segment of load positions (demand = δ·|C′(u)| / (4·C)); measured 0.23 (0.0147 / 0.065).
+const AXIAL_DEMAND_PER_JOINT_ANGLE = 0.3;
+// Wood on wood (stick-physics-domain skill). The demand must stay an order of magnitude below it.
+const WOOD_ON_WOOD_MU = 0.4;
+// μ_eff for the hold checks, above the 0.018 the closed form predicts for the standard bend.
+const HOLD_MU = 0.03;
+// μ_eff below the 0.018 bound: the 6 mm stick slides out (measured: thrown off its supports).
+const SLIP_MU = 0.008;
+// A stick that slides out moves this far or loses a contact, cm (1 mm).
+const SLIP_DISTANCE = 0.1;
+// Solver KE / stored energy for "at rest", as in bend-limits.test.ts. Measured ≤ 1.3e-13.
+const AT_REST = 1e-6;
 // "Stays stable" checks run at least 5 s (physics-testing skill).
 const STABLE_TIME = 5;
-// Drift allowed after the ramp, cm (1 µm). Measured 0 µm at μ_eff ≥ 0.016; below the bound the
-// stick slides millimetres or is thrown off its supports.
+// Drift allowed after the ramp, at any frame, cm (1 µm). Measured 0 µm at μ_eff ≥ 0.016; below
+// the bound the stick slides millimetres or is thrown off its supports.
 const DRIFT_TOLERANCE = 1e-4;
 // How far the ramp may push the stick from where it was placed, cm (0.5 mm). Measured ≤ 0.34 mm.
 const RAMP_SHIFT_TOLERANCE = 0.05;
@@ -53,6 +68,9 @@ interface Hold {
  * centre, ramped in and held.
  */
 function holdOffCentre(def: StickDefinition, u: number, segmentCount?: number): Hold {
+  // The press points' frame is centred on them, not on the stick, so `forceN` fits the moments
+  // with each support u off (≈ 5% per support at 6 mm). Their sum, all these tests use, is
+  // within 0.1%.
   const world = new PhysicsWorld();
   worlds.push(world);
   const stick = createStick(world, def, {
@@ -84,6 +102,12 @@ function predictedEnergyChange(length: number, n: number, halfSpan: number, u: n
 }
 
 const STANDARD = createStickDefinition({});
+
+/** The standard stick, with a μ whose contact with the press points (μ = 0.4) is `muEff`. */
+function withPressFriction(muEff: number): StickDefinition {
+  const mu = muEff ** 2 / 0.4; // Jolt combines √(μ₁·μ₂)
+  return createStickDefinition({ staticFriction: mu, kineticFriction: mu });
+}
 const [, RIGHT_SUPPORT] = threePointBendFor(STANDARD);
 const HALF_SPAN = RIGHT_SUPPORT!.x;
 
@@ -108,7 +132,7 @@ describe('the segmented stick held off centre in the three-point bend (#70)', ()
     }
   });
 
-  it('needs friction of only about a quarter of its largest joint angle', SLOW_TEST, () => {
+  it('needs friction of under 0.3 × its largest joint angle', SLOW_TEST, () => {
     // The steepest stretch of the default stick's curve that keeps both supports well on it.
     const centred = holdOffCentre(STANDARD, 0).stick;
     const thetaMax = Math.max(...centred.jointAngles().map(Math.abs));
@@ -121,26 +145,40 @@ describe('the segmented stick held off centre in the three-point bend (#70)', ()
     const demand = axialForce / ((normal(a) + normal(b)) / 2);
 
     expect(demand).toBeGreaterThan(0); // the stick is pushed away from the centre
-    expect(demand).toBeLessThan((AXIAL_DEMAND_MARGIN * thetaMax) / 4);
-    // So wood on wood (μ ≈ 0.4) holds it with an order of magnitude to spare.
-    expect(demand).toBeLessThan(0.04);
+    expect(demand).toBeLessThan(AXIAL_DEMAND_PER_JOINT_ANGLE * thetaMax);
+    // So wood on wood holds it with an order of magnitude to spare.
+    expect(demand).toBeLessThan(WOOD_ON_WOOD_MU / 10);
   });
 
   it.each([0.45, 0.6])(
-    'holds a stick %s cm off centre at μ = 0.03, just above that bound',
+    `holds a stick %s cm off centre at μ = ${HOLD_MU}, above that bound`,
     { timeout: SLOW_TEST.timeout },
     (u) => {
-      // Jolt combines √(μ₁·μ₂), and the press points have μ = 0.4.
-      const mu = 0.03 ** 2 / 0.4;
-      const def = createStickDefinition({ staticFriction: mu, kineticFriction: mu });
-      const { stick, press, world } = holdOffCentre(def, u);
+      const { stick, press, world } = holdOffCentre(withPressFriction(HOLD_MU), u);
       const afterRamp = stick.centerOfMass().x;
       expect(Math.abs(afterRamp - u)).toBeLessThan(RAMP_SHIFT_TOLERANCE);
 
-      stepFor(world, STABLE_TIME);
+      let drift = 0;
+      let restRatio = 0;
+      const frames = Math.round(STABLE_TIME / world.frameDt);
+      for (let i = 0; i < frames; i++) {
+        world.step();
+        drift = Math.max(drift, Math.abs(stick.centerOfMass().x - afterRamp));
+        restRatio = Math.max(restRatio, stick.kineticEnergy('solver') / stick.elasticEnergy());
+      }
       expect(press.list().every((p) => p.touching)).toBe(true);
-      expect(Math.abs(stick.centerOfMass().x - afterRamp)).toBeLessThan(DRIFT_TOLERANCE);
-      expect(stick.kineticEnergy('solver') / stick.elasticEnergy()).toBeLessThan(1e-6);
+      expect(drift).toBeLessThan(DRIFT_TOLERANCE);
+      expect(restRatio).toBeLessThan(AT_REST);
     },
   );
+
+  it(`slides out 6 mm off centre at μ = ${SLIP_MU}, below that bound`, SLOW_TEST, () => {
+    // The control for the hold checks: the effect is real in the sim, not only in the closed form.
+    const u = 0.6;
+    const { stick, press, world } = holdOffCentre(withPressFriction(SLIP_MU), u);
+    stepFor(world, 1);
+    const moved = Math.abs(stick.centerOfMass().x - u);
+    const touching = press.list().every((p) => p.touching);
+    expect(moved > SLIP_DISTANCE || !touching).toBe(true);
+  });
 });

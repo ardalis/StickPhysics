@@ -71,9 +71,15 @@ export class TensionColorizer {
     private readonly segmentLength: number,
     /** Stress ratio per radian of bend (`stressRatioPerRadian`). */
     private readonly perRadian: number,
-    private readonly stops: TensionStops,
+    private stops: TensionStops,
   ) {
     this.ringColors = new Float32Array(ringS.length * 3);
+  }
+
+  /** Changes the no-stress colour; the next {@link colorize} repaints. */
+  setRelaxedColor(relaxed: Rgb): void {
+    this.stops = { ...this.stops, relaxed };
+    this.written = false;
   }
 
   /** The joint stress ratios from the last {@link colorize}. */

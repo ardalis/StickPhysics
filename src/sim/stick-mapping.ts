@@ -266,6 +266,23 @@ function assertSegmentCount(segmentCount: number): void {
 }
 
 /**
+ * Hinge damping c = ζ·2·√(k·I_eff), sim units (kg·cm²/s per rad), for a stick already mapped
+ * with {@link mapStickToSim}: the same formula, so a stick can switch between the play and
+ * settling ratios at run time (`SegmentedStick.setDampingRatio`, #12).
+ */
+export function jointDampingFor(
+  params: Pick<StickSimParameters, 'jointStiffness' | 'segmentInertia'>,
+  dampingRatio: number,
+): number {
+  if (!Number.isFinite(dampingRatio) || dampingRatio < 0 || dampingRatio > MAX_DAMPING_RATIO) {
+    throw new RangeError(
+      `dampingRatio must be between 0 and ${MAX_DAMPING_RATIO} (got ${dampingRatio})`,
+    );
+  }
+  return dampingRatio * 2 * Math.sqrt((params.jointStiffness * params.segmentInertia.z) / 2);
+}
+
+/**
  * Natural frequency of one hinge, ω = √(k/I_z), rad/s, from the spring stiffness and the
  * **solver** (scaled) bend-axis inertia. This stiff mode limits the substep: Jolt goes unstable
  * abruptly once it rises too far for the step (ADR 001, ADR 002).

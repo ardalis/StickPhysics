@@ -150,6 +150,18 @@ describe('SimController reset', () => {
     expect(world.frameCount).toBe(0);
   });
 
+  it('calls save listeners after each saveState until unsubscribed', () => {
+    const { world, controller } = setup();
+    const saves: number[] = [];
+    const unsubscribe = controller.onSave(() => saves.push(controller.savedTime!));
+    controller.saveState();
+    stepFor(world, 0.1);
+    controller.saveState();
+    unsubscribe();
+    controller.saveState();
+    expect(saves).toEqual([0, world.frameDt * Math.round(0.1 / world.frameDt)]);
+  });
+
   it('drops snapshots that no longer fit after a body is added', () => {
     const { world, controller } = setup();
     stepFor(world, 0.1);

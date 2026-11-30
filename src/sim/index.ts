@@ -131,3 +131,6 @@ export {
   type PressSide,
 } from './press-points';
 export { SCENE_PRESETS, DEFAULT_PRESET, isScenePreset, type ScenePreset } from './scene-presets';
+export * from './scene-description';
+export { History, DEFAULT_HISTORY_DEPTH } from './scene-history';
+export { SceneSettler, SETTLE_SECONDS, type BuildPhase, type SettlerState } from './scene-settler';

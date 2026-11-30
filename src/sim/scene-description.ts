@@ -1,0 +1,241 @@
+/**
+ * A scene description (#12, story #3): the sticks a user builds, as plain data. Each stick has a
+ * definition, a pose and a "held" flag. The builder edits a description; `DemoScene`'s
+ * `'builder'` preset builds the world from it. It is JSON-safe, so save/load (#16) can
+ * serialise it as is.
+ *
+ * Immutable: every edit returns a new description, which makes undo/redo a list of
+ * descriptions (`scene-history.ts`).
+ *
+ * Units are the simulation's (cm, rad; `units.ts`), like the rest of `src/sim`. The UI shows mm
+ * and degrees and converts at its boundary. No Jolt imports, so the UI can use this module
+ * before the physics chunk loads.
+ */
+import { multiplyQuat, quatFromAxisAngle, vec3, type Quat } from './math';
+import { mmToMetres, stickDefinitionErrors, type StickDefinition } from './stick-definition';
+import { lengthToSim } from './units';
+
+/**
+ * Where a stick starts. The stick frame has x along the stick, y through its thickness and z
+ * across its width; a pose of all zeros lies flat along the world x axis, centred on the origin.
+ */
+export interface StickPose {
+  /** Centre, along the ground, cm. */
+  readonly x: number;
+  /** Centre, along the ground, cm. */
+  readonly z: number;
+  /** Height of the stick's centre above the ground's top face, cm. */
+  readonly height: number;
+  /** Turn about the vertical axis, rad (positive turns +x towards −z, right-handed about +y). */
+  readonly yaw: number;
+  /** Tilt about the stick's width axis, rad: positive raises the stick's +x end. */
+  readonly tilt: number;
+}
+
+export interface SceneStickDescription {
+  /** Unique within its description, e.g. `stick-3`; also the stick's name in the world. */
+  readonly id: string;
+  readonly definition: StickDefinition;
+  readonly pose: StickPose;
+  /** Held in place (kinematic) while building; Settle releases it. */
+  readonly held: boolean;
+}
+
+export interface SceneDescription {
+  /** Schema version, for save/load (#16). */
+  readonly version: typeof SCENE_DESCRIPTION_VERSION;
+  readonly sticks: readonly SceneStickDescription[];
+}
+
+export const SCENE_DESCRIPTION_VERSION = 1;
+
+/** Most sticks a description may hold. The builder's world steps every one of them. */
+export const MAX_SCENE_STICKS = 40;
+/** How far a stick's centre may be from the origin along x or z, cm (inside the 200 cm ground). */
+export const MAX_HORIZONTAL_OFFSET = 90;
+/** Highest a stick's centre may start, cm. */
+export const MAX_START_HEIGHT = 100;
+/** Steepest tilt, rad (±90°: standing on end). */
+export const MAX_TILT = Math.PI / 2;
+/** A stick's lowest point may start this far into the ground at most, cm (rounding slack). */
+const GROUND_TOLERANCE = 1e-6;
+
+export const EMPTY_SCENE: SceneDescription = Object.freeze({
+  version: SCENE_DESCRIPTION_VERSION,
+  sticks: Object.freeze([]) as readonly SceneStickDescription[],
+});
+
+/** The stick's orientation: yaw about world y, applied after the tilt about the stick's z. */
+export function stickRotation(pose: Pick<StickPose, 'yaw' | 'tilt'>): Quat {
+  return multiplyQuat(
+    quatFromAxisAngle(vec3(0, 1, 0), pose.yaw),
+    quatFromAxisAngle(vec3(0, 0, 1), pose.tilt),
+  );
+}
+
+/**
+ * Lowest centre height at which a stick with this tilt clears the ground, cm: the box corner
+ * reaches (L/2)·|sin θ| + (t/2)·cos θ below the centre.
+ */
+export function minimumHeight(definition: StickDefinition, tilt: number): number {
+  const halfLength = lengthToSim(mmToMetres(definition.lengthMm)) / 2;
+  const halfThickness = lengthToSim(mmToMetres(definition.thicknessMm)) / 2;
+  return halfLength * Math.abs(Math.sin(tilt)) + halfThickness * Math.abs(Math.cos(tilt));
+}
+
+/** The pose of a stick lying flat on the ground at (x, z). */
+export function restingPose(definition: StickDefinition, x = 0, z = 0, yaw = 0): StickPose {
+  return Object.freeze({ x, z, height: minimumHeight(definition, 0), yaw, tilt: 0 });
+}
+
+/** The first `stick-N` id not used in `scene` (N counts up from 1; ids are never reused). */
+export function nextStickId(scene: SceneDescription): string {
+  let max = 0;
+  for (const s of scene.sticks) {
+    const match = /^stick-(\d+)$/.exec(s.id);
+    if (match) max = Math.max(max, Number(match[1]));
+  }
+  return `stick-${max + 1}`;
+}
+
+/**
+ * Adds a held stick. Without a pose it lies flat on the ground, a little further along +z than
+ * the last stick, so new sticks do not start inside each other.
+ */
+export function addStick(
+  scene: SceneDescription,
+  definition: StickDefinition,
+  pose?: StickPose,
+): { scene: SceneDescription; id: string } {
+  const id = nextStickId(scene);
+  const last = scene.sticks.at(-1);
+  const spacing = lengthToSim(mmToMetres(definition.widthMm)) + 1;
+  const stick: SceneStickDescription = Object.freeze({
+    id,
+    definition,
+    pose: Object.freeze({
+      ...(pose ?? restingPose(definition, 0, last ? last.pose.z + spacing : 0)),
+    }),
+    held: true,
+  });
+  return { scene: withSticks(scene, [...scene.sticks, stick]), id };
+}
+
+export interface StickPatch {
+  readonly pose?: Partial<StickPose>;
+  readonly held?: boolean;
+  readonly definition?: StickDefinition;
+}
+
+/** Applies `patch` to the stick `id`. Throws if there is no such stick. */
+export function updateStick(
+  scene: SceneDescription,
+  id: string,
+  patch: StickPatch,
+): SceneDescription {
+  const index = indexOf(scene, id);
+  const old = scene.sticks[index]!;
+  const stick: SceneStickDescription = Object.freeze({
+    id,
+    definition: patch.definition ?? old.definition,
+    pose: Object.freeze({ ...old.pose, ...patch.pose }),
+    held: patch.held ?? old.held,
+  });
+  const sticks = [...scene.sticks];
+  sticks[index] = stick;
+  return withSticks(scene, sticks);
+}
+
+/** Removes the stick `id`. Throws if there is no such stick. */
+export function removeStick(scene: SceneDescription, id: string): SceneDescription {
+  const index = indexOf(scene, id);
+  return withSticks(
+    scene,
+    scene.sticks.filter((_, i) => i !== index),
+  );
+}
+
+/**
+ * Copies the stick `id` (definition, pose, held), moved one stick width plus 1 cm along +z so
+ * the copy does not start inside the original. The copy goes last.
+ */
+export function duplicateStick(
+  scene: SceneDescription,
+  id: string,
+): { scene: SceneDescription; id: string } {
+  const source = scene.sticks[indexOf(scene, id)]!;
+  const offset = lengthToSim(mmToMetres(source.definition.widthMm)) + 1;
+  const pose = { ...source.pose, z: source.pose.z + offset };
+  const added = addStick(scene, source.definition, pose);
+  return { scene: updateStick(added.scene, added.id, { held: source.held }), id: added.id };
+}
+
+/** Holds or releases every stick. */
+export function setAllHeld(scene: SceneDescription, held: boolean): SceneDescription {
+  return withSticks(
+    scene,
+    scene.sticks.map((s) => (s.held === held ? s : Object.freeze({ ...s, held }))),
+  );
+}
+
+/** Problems with `scene`, each naming the stick; empty when it is valid. */
+export function sceneDescriptionErrors(scene: SceneDescription): string[] {
+  const errors: string[] = [];
+  if (scene.version !== SCENE_DESCRIPTION_VERSION) {
+    errors.push(`unsupported scene version ${String(scene.version)}`);
+  }
+  if (scene.sticks.length > MAX_SCENE_STICKS) {
+    errors.push(`at most ${MAX_SCENE_STICKS} sticks (got ${scene.sticks.length})`);
+  }
+  const ids = new Set<string>();
+  for (const s of scene.sticks) {
+    if (ids.has(s.id)) errors.push(`duplicate stick id ${s.id}`);
+    ids.add(s.id);
+    for (const e of stickDefinitionErrors(s.definition)) errors.push(`${s.id}: ${e}`);
+    errors.push(...poseErrors(s).map((e) => `${s.id}: ${e}`));
+  }
+  return errors;
+}
+
+/** Problems with one stick's pose (unprefixed); empty when it is valid. */
+export function poseErrors(stick: Pick<SceneStickDescription, 'definition' | 'pose'>): string[] {
+  const { pose } = stick;
+  const errors: string[] = [];
+  const finite = (key: keyof StickPose) => {
+    if (!Number.isFinite(pose[key])) errors.push(`${key} must be a finite number`);
+    return Number.isFinite(pose[key]);
+  };
+  if (finite('x') && Math.abs(pose.x) > MAX_HORIZONTAL_OFFSET) {
+    errors.push(`x must be within ±${MAX_HORIZONTAL_OFFSET} cm`);
+  }
+  if (finite('z') && Math.abs(pose.z) > MAX_HORIZONTAL_OFFSET) {
+    errors.push(`z must be within ±${MAX_HORIZONTAL_OFFSET} cm`);
+  }
+  finite('yaw');
+  const tiltOk = finite('tilt') && Math.abs(pose.tilt) <= MAX_TILT;
+  if (Number.isFinite(pose.tilt) && !tiltOk) errors.push('tilt must be within ±90°');
+  if (finite('height')) {
+    if (pose.height > MAX_START_HEIGHT) {
+      errors.push(`height must be at most ${MAX_START_HEIGHT} cm`);
+    } else if (
+      tiltOk &&
+      pose.height < minimumHeight(stick.definition, pose.tilt) - GROUND_TOLERANCE
+    ) {
+      errors.push('the stick would start inside the ground: raise it or reduce the tilt');
+    }
+  }
+  return errors;
+}
+
+function indexOf(scene: SceneDescription, id: string): number {
+  const index = scene.sticks.findIndex((s) => s.id === id);
+  if (index < 0) throw new RangeError(`No stick with id ${id}`);
+  return index;
+}
+
+function withSticks(
+  scene: SceneDescription,
+  sticks: readonly SceneStickDescription[],
+): SceneDescription {
+  return Object.freeze({ ...scene, sticks: Object.freeze(sticks) });
+}

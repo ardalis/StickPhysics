@@ -36,6 +36,8 @@ export interface SimControlsHandle {
   disable(): void;
   /** Whether the user has keyboard shortcuts on; other panels' shortcuts follow it (#10). */
   readonly shortcutsEnabled: boolean;
+  /** Re-reads play state and the saved state after another panel changed them (#12's Settle). */
+  refresh(): void;
 }
 
 /** Remembers whether the user turned keyboard shortcuts off (per browser). */
@@ -216,6 +218,9 @@ export function bindSimControls(options: SimControlsOptions): SimControlsHandle 
     },
     get shortcutsEnabled() {
       return shortcutsToggle.checked;
+    },
+    refresh() {
+      showState();
     },
   };
 }

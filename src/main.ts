@@ -1,7 +1,13 @@
 import { FpsMeter } from './app/fps-meter';
 import { nowSeconds, startFrameDriver } from './app/frame-driver';
 import { loadPhysics, type SimModule } from './physics-loader';
-import { STICK_COLOR, createScene, type SceneHandle } from './render/scene';
+import {
+  SELECTED_STICK_COLOR,
+  STICK_COLOR,
+  createScene,
+  type SceneHandle,
+  type StickViewHandle,
+} from './render/scene';
 import type {
   DemoScene,
   PressPointState,
@@ -10,6 +16,7 @@ import type {
   StickDefinition,
 } from './sim';
 import { installTestHook, type SimTestHook } from './test-hook';
+import { createBuilder } from './ui/builder';
 import { GROUND_COLORS, bindControls } from './ui/controls';
 import { createDebugOverlay } from './ui/debug-overlay';
 import { bindSceneControls } from './ui/scene-controls';
@@ -76,6 +83,15 @@ const simControls = bindSimControls({
   overlay,
   onError: (error) => failPhysics('the simulation stopped after an error', error),
 });
+const builder = createBuilder({
+  rebuild: () => loadScene('builder', stickPanel.applied),
+  shortcutsEnabled: () => simControls.shortcutsEnabled,
+  playbackChanged: () => simControls.refresh(),
+  onError: (error) => failPhysics('the simulation stopped after an error', error),
+  definition: () => stickPanel.applied,
+  colors: { stick: STICK_COLOR, selected: SELECTED_STICK_COLOR },
+});
+hook.builder = builder.hook;
 const sceneControls = bindSceneControls({
   onPresetChange: (preset) => void loadScene(preset, stickPanel.applied),
   onRemovePressPoint: (index) => removePressPoint(index),
@@ -103,6 +119,7 @@ startFrameDriver((dt) => {
   if (sim) {
     try {
       sim.advance(dt);
+      builder.update();
       overlay.update(dt, () => ({ stats: sim?.stats(), fps: fps.fps }));
       sincePanelRefresh += dt;
       if (sincePanelRefresh >= PANEL_REFRESH_SECONDS) refreshPanel();
@@ -141,6 +158,7 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
       stick,
       surface: controls.surface,
       gravitySI: controls.gravitySI,
+      description: builder.description,
     });
     const d = demo;
     controller = new physics.SimController(d.world, {
@@ -180,18 +198,25 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
   sceneControls.enable();
   stickPanel.enable();
   sceneControls.showPressPoints(demo.pressPoints?.list());
+  const isBuilder = preset === 'builder';
+  const stickViews = new Map<string, StickViewHandle>();
   try {
     for (const s of demo.sticks) {
+      const pick = isBuilder ? () => builder.select(s.name) : undefined;
       // Glows while it moves and the scene has not settled, with the overlay shown (#13).
       const highlight = () => s.stick.segments.some((b) => controller.isUnstable(b));
-      view?.addStickView(s.stick, s.stick.params, STICK_COLOR, { highlight });
+      const v = view?.addStickView(s.stick, s.stick.params, STICK_COLOR, pick, { highlight });
+      if (v) stickViews.set(s.name, v);
     }
     addPressPointViews(demo);
   } catch (error) {
     // A rendering failure: the new simulation runs, but drop any half-built views.
     console.error('StickPhysics: the scene could not be drawn', error);
     view?.clearViews();
+    stickViews.clear();
   }
+  builder.setActive(isBuilder);
+  builder.attach(isBuilder ? { scene: demo, controller, views: stickViews } : undefined);
   return undefined;
 }
 
@@ -231,6 +256,7 @@ function failPhysics(what: string, error: unknown): void {
   simControls.disable();
   sceneControls.disable();
   stickPanel.disable();
+  builder.disable();
   hook.physics = 'error';
   controls.showError(`Sorry, ${what}. Reload the page to try again.`);
 }

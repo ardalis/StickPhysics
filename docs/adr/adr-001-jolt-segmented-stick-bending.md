@@ -120,7 +120,10 @@ energy without blowing up, at a cost a browser can afford?
    `mNumVelocitySteps = 20` (default 10), `mNumPositionSteps = 2`,
    `mPenetrationSlop = 0.01` cm, `mSpeculativeContactDistance = 0.1` cm,
    `mLinearCastThreshold = 0.1` cm, `mManifoldTolerance = 0.001` cm,
-   `mMaxPenetrationDistance = 0.2` cm. Per body: `mMaxLinearVelocity` ≥ 10,000 cm/s and
+   `mMaxPenetrationDistance = 0.2` cm, `mMinVelocityForRestitution = 1` cm/s (Jolt's default
+   value, set explicitly: scaling it to Jolt's intended 1 m/s would stop every drop under ~5 cm
+   bouncing; 1 cm/s is above the speed gravity gives a resting contact in one substep, #63).
+   Per body: `mMaxLinearVelocity` ≥ 10,000 cm/s and
    `mMaxAngularVelocity` ≈ 1e4 rad/s (the defaults, 500 units/s and 47 rad/s, clip a released
    stick), and `mLinearDamping = mAngularDamping = 0` (Jolt defaults to 0.05/s). Friction is one
    coefficient per body, combined by Jolt as the geometric mean √(μ₁μ₂); map the stick's

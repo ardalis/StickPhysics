@@ -1,0 +1,138 @@
+import { describe, expect, it } from 'vitest';
+import {
+  EMPTY_SCENE,
+  MAX_START_HEIGHT,
+  addStick,
+  minimumHeight,
+  updateStick,
+  type SceneStickDescription,
+  type StickPose,
+} from '../sim/scene-description';
+import { STICK_PRESETS } from '../sim/stick-definition';
+import { liftOf } from './builder-format';
+import { GIZMO_SNAP, gizmoDragMessage, gizmoPosePatch, snapTo } from './gizmo-drag';
+
+const deg = (d: number) => (d * Math.PI) / 180;
+
+/** A standard stick at `pose` (merged over one resting at the origin). */
+function stickAt(pose: Partial<StickPose> = {}): SceneStickDescription {
+  const { scene, id } = addStick(EMPTY_SCENE, STICK_PRESETS.standard);
+  const s = scene.sticks.find((x) => x.id === id)!;
+  return updateStick(scene, id, { pose: { ...s.pose, x: 0, z: 0, ...pose } }).sticks[0]!;
+}
+
+const applied = (s: SceneStickDescription, patch: Partial<StickPose>) => ({
+  ...s,
+  pose: { ...s.pose, ...patch },
+});
+
+describe('snapTo', () => {
+  it('rounds to the nearest multiple of the step', () => {
+    expect(snapTo(12.3, 10)).toBe(10);
+    expect(snapTo(15, 10)).toBe(20);
+    expect(snapTo(-14.9, 10)).toBe(-10);
+    expect(snapTo(7.4, 15)).toBe(0);
+    expect(snapTo(7.6, 15)).toBe(15);
+  });
+
+  it('never gives −0', () => {
+    expect(Object.is(snapTo(-0.2, 10), 0)).toBe(true);
+  });
+});
+
+describe('gizmoPosePatch: move', () => {
+  it('adds the drag and snaps x and z to the 10 mm grid', () => {
+    const start = stickAt({ x: 0.3, z: -0.2 }); // 3 mm, −2 mm
+    // Drag 2.4 cm along x and 1.6 cm along z: 27 mm and 14 mm, snapped to 30 and 10 mm.
+    const patch = gizmoPosePatch(start, { handle: 'move', dx: 2.4, dz: 1.6 }, true);
+    expect(patch.x).toBeCloseTo(3, 9);
+    expect(patch.z).toBeCloseTo(1, 9);
+    expect(GIZMO_SNAP.positionMm).toBe(10);
+  });
+
+  it('moves freely without snapping', () => {
+    const start = stickAt({ x: 0.3 });
+    const patch = gizmoPosePatch(start, { handle: 'move', dx: 2.4, dz: -1.6 }, false);
+    expect(patch.x).toBeCloseTo(2.7, 9);
+    expect(patch.z).toBeCloseTo(-1.6, 9);
+  });
+
+  it('stays on the ground area (±900 mm)', () => {
+    const patch = gizmoPosePatch(stickAt(), { handle: 'move', dx: 500, dz: -500 }, true);
+    expect(patch.x).toBeCloseTo(90, 9);
+    expect(patch.z).toBeCloseTo(-90, 9);
+  });
+
+  it('leaves the height, turn and tilt alone', () => {
+    const patch = gizmoPosePatch(stickAt(), { handle: 'move', dx: 1, dz: 1 }, true);
+    expect(Object.keys(patch).sort()).toEqual(['x', 'z']);
+  });
+});
+
+describe('gizmoPosePatch: lift', () => {
+  it('snaps the lift (the gap under the stick) to 5 mm', () => {
+    const start = stickAt();
+    const patch = gizmoPosePatch(start, { handle: 'lift', dy: 1.3 }, true); // 13 mm → 15 mm
+    expect(liftOf(applied(start, patch))).toBeCloseTo(1.5, 9);
+  });
+
+  it('never goes into the ground', () => {
+    const start = stickAt();
+    const patch = gizmoPosePatch(start, { handle: 'lift', dy: -5 }, false);
+    expect(patch.height).toBeCloseTo(minimumHeight(start.definition, 0), 9);
+  });
+
+  it('stops at the highest start height', () => {
+    const patch = gizmoPosePatch(stickAt(), { handle: 'lift', dy: 500 }, true);
+    expect(patch.height).toBeCloseTo(MAX_START_HEIGHT, 9);
+  });
+});
+
+describe('gizmoPosePatch: turn', () => {
+  it('snaps the turn to 15°', () => {
+    const start = stickAt({ yaw: deg(10) });
+    const patch = gizmoPosePatch(start, { handle: 'turn', angle: deg(28) }, true); // 38° → 45°
+    expect(patch.yaw).toBeCloseTo(deg(45), 9);
+  });
+
+  it('wraps past half a turn', () => {
+    const start = stickAt({ yaw: deg(170) });
+    const patch = gizmoPosePatch(start, { handle: 'turn', angle: deg(25) }, true); // 195° → −165°
+    expect(patch.yaw).toBeCloseTo(deg(-165), 9);
+  });
+
+  it('turns freely without snapping', () => {
+    const patch = gizmoPosePatch(stickAt(), { handle: 'turn', angle: deg(7) }, false);
+    expect(patch.yaw).toBeCloseTo(deg(7), 9);
+  });
+});
+
+describe('gizmoPosePatch: tilt', () => {
+  it('snaps the tilt to 15° and keeps the lift', () => {
+    const start = applied(stickAt(), { height: minimumHeight(STICK_PRESETS.standard, 0) + 1 });
+    const patch = gizmoPosePatch(start, { handle: 'tilt', angle: deg(20) }, true);
+    expect(patch.tilt).toBeCloseTo(deg(15), 9);
+    expect(liftOf(applied(start, patch))).toBeCloseTo(1, 9);
+  });
+
+  it('stays within ±90°', () => {
+    const patch = gizmoPosePatch(stickAt(), { handle: 'tilt', angle: deg(-200) }, false);
+    expect(patch.tilt).toBeCloseTo(deg(-90), 9);
+  });
+
+  it('keeps the centre at most 100 cm up', () => {
+    const start = applied(stickAt(), { height: MAX_START_HEIGHT });
+    const patch = gizmoPosePatch(start, { handle: 'tilt', angle: deg(45) }, true);
+    expect(patch.height).toBeLessThanOrEqual(MAX_START_HEIGHT);
+  });
+});
+
+describe('gizmoDragMessage', () => {
+  it('says where the drag left the stick, in the panel’s units', () => {
+    const s = stickAt({ x: 3, z: -1, yaw: deg(45), tilt: deg(-15) });
+    expect(gizmoDragMessage('Stick 2', 'move', s)).toBe('Moved Stick 2 to X 30 mm, Z -10 mm.');
+    expect(gizmoDragMessage('Stick 2', 'turn', s)).toBe('Turned Stick 2 to 45°.');
+    expect(gizmoDragMessage('Stick 2', 'tilt', s)).toBe('Tilted Stick 2 to -15°.');
+    expect(gizmoDragMessage('Stick 2', 'lift', stickAt())).toBe('Lifted Stick 2 to 0 mm.');
+  });
+});

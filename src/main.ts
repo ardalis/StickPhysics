@@ -100,6 +100,7 @@ const builder = createBuilder({
   playbackChanged: () => simControls.refresh(),
   onError: (error) => failPhysics('the simulation stopped after an error', error),
   definition: () => stickPanel.applied,
+  setGizmo: (target) => view?.setGizmo(target),
   colors: { stick: STICK_COLOR, selected: SELECTED_STICK_COLOR, overlap: OVERLAP_STICK_COLOR },
 });
 hook.builder = builder.hook;

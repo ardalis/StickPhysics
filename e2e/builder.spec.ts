@@ -292,3 +292,67 @@ test('warn about overlapping sticks, raise one, and Settle anyway (#49)', async 
   await settle.click();
   await expect.poll(async () => (await builder(page)).phase).not.toBe('building');
 });
+
+test('drag a held stick in the view: it snaps to the 10 mm grid, as one undo step (#46)', async ({
+  page,
+}) => {
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await page.getByRole('button', { name: 'Add stick' }).click();
+  await expect.poll(() => stickIds(page)).toEqual(['stick-1']);
+  const start = (await builder(page)).sticks[0]!.pose;
+  const cameraBefore = await page.evaluate(() => window.__stickPhysics!.camera!.position);
+
+  // Grab the stick part-way along its length (the lift arrow stands over its centre) and drag it
+  // 32 mm along x and 21 mm along z, in the plane it lies in: it lands on the 10 mm grid.
+  const along = 3; // cm from the centre, inside the 5.7 cm half length
+  const [from, to] = await page.evaluate(
+    ({ p, along }) => {
+      const c = window.__stickPhysics!.camera!;
+      return [
+        c.project({ x: p.x + along, y: p.height, z: p.z }),
+        c.project({ x: p.x + along + 3.2, y: p.height, z: p.z + 2.1 }),
+      ];
+    },
+    { p: start, along },
+  );
+  await page.mouse.move(from!.x, from!.y);
+  await page.mouse.down();
+  await page.mouse.move(to!.x, to!.y, { steps: 8 });
+  await page.mouse.up();
+
+  const snap = (cm: number) => Math.round(cm); // 10 mm = 1 cm grid
+  await expect
+    .poll(async () => (await builder(page)).sticks[0]!.pose.x)
+    .toBeCloseTo(snap(start.x + 3.2), 6);
+  const moved = (await builder(page)).sticks[0]!.pose;
+  expect(moved.z).toBeCloseTo(snap(start.z + 2.1), 6);
+  expect(moved.height).toBeCloseTo(start.height, 9);
+  expect(moved.yaw).toBe(start.yaw);
+  await expect(page.locator('#builder-status')).toHaveText(/^Moved Stick 1 to X 30 mm, Z /);
+  // The drag moved the stick, not the camera.
+  expect(await page.evaluate(() => window.__stickPhysics!.camera!.position)).toEqual(cameraBefore);
+  // The release rebuilt the world: the stick's segments are centred where it was dragged.
+  const centreX = () =>
+    page.evaluate(() => {
+      const xs = window
+        .__stickPhysics!.sim!.bodies.filter((b) => b.name.startsWith('stick-1/'))
+        .map((b) => b.position.x);
+      return xs.reduce((a, b) => a + b, 0) / xs.length;
+    });
+  await expect.poll(centreX).toBeCloseTo(moved.x, 3);
+
+  // One undo takes the whole drag back.
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(async () => (await builder(page)).sticks[0]!.pose).toEqual(start);
+  expect((await builder(page)).canUndo).toBe(true); // the Add stick step is still there
+
+  // Escape during a drag takes it back: the description is as it was, and still one undo step.
+  await page.mouse.move(from!.x, from!.y);
+  await page.mouse.down();
+  await page.mouse.move(to!.x, to!.y, { steps: 8 });
+  await expect.poll(async () => (await builder(page)).sticks[0]!.pose.x).not.toBe(start.x);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(page.locator('#builder-status')).toHaveText('Drag cancelled.');
+  expect((await builder(page)).sticks[0]!.pose).toEqual(start);
+});

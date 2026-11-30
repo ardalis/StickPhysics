@@ -145,4 +145,4 @@ Findings and what was done:
 
 - [x] `npm run verify` passes (28 files, 374 unit tests, build)
 - [x] `npm run test:e2e` passes (26 tests)
-- [ ] Merge origin/main, re-verify, open PR with `Closes #44`; comment on #13 about the API
+- [x] Merge origin/main, re-verify (417 unit, 29 e2e), open PR with `Closes #44`; comment on #13 about the API

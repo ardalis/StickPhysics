@@ -60,7 +60,8 @@ export interface CascadeMeasurement {
 
 /**
  * Loads the perturbed woven bomb, checks it holds above the threshold, then releases it. Give a
- * `design` (its sticks' `definition`) for another bomb (the Arrowhead, #121).
+ * `design` for another bomb (the Arrowhead, #121); its sticks must be `definition` sticks, whose
+ * μ the friction trigger restores.
  */
 export function measureFrictionCascade(
   perturbation: WeavePerturbation,

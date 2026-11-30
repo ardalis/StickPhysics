@@ -3,6 +3,10 @@
 // `arrowhead-bomb-hold.test.ts`. Headless; sim units (cm).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DemoScene } from './demo-scene';
+import { vec3 } from './math';
+import { pokeStick } from './poke';
+import { decodeSettledState } from './settled-states';
+import { BAKED_SETTLED_STATES } from './settled-states.data';
 import { mapStickToSim } from './stick-mapping';
 import { STICK_PRESETS } from './stick-definition';
 import { measureFrictionCascade, type CascadeMeasurement } from './testing/woven-bomb-cascade';
@@ -11,7 +15,7 @@ import {
   WOVEN_BOMB_MAX_ARM_TIME,
   perturbedDesign,
 } from './testing/woven-bombs';
-import { energyToSim } from './units';
+import { energyToSim, impulseToSim } from './units';
 import { ARROWHEAD_LAYOUT, arrowheadDesign, planWeave, type WeaveCrossing } from './weave';
 
 const STANDARD = STICK_PRESETS.standard;
@@ -165,6 +169,36 @@ describe('the Arrowhead in the app', () => {
     // Measured 0.88 as designed (0.78–0.90 over #14's perturbations); a real stick would snap at 1.
     const stress = Math.max(...scene.sticks.flatMap((s) => s.stick.jointStressRatios()));
     expect(stress).toBeLessThan(1);
+  });
+});
+
+// The poke trigger, on the armed bomb the app loads (its shipped state). Measured on a naturally
+// armed one: a 10 mN·s poke straight down at a segment centre sets it off at every segment of the
+// right stick and at 38 of all 45 segments.
+/** The explosion tests' poke, mN·s. */
+const POKE_MNS = 10;
+/** Released: the sticks keep under this share of what they stored. */
+const POKED_SHARE = 0.05;
+
+describe('a poke on the Arrowhead loaded from its shipped state', () => {
+  it('sets it off', { timeout: 120_000 }, () => {
+    const scene = new DemoScene({ preset: 'arrowhead' });
+    try {
+      const shipped = BAKED_SETTLED_STATES.find((s) => s.key.includes('"preset":"arrowhead"'))!;
+      const { world, settler } = decodeSettledState(shipped);
+      expect(scene.world.restoreSerializedState(world)).toBe(true);
+      scene.weave!.restore(settler);
+      expect(scene.weave!.phase).toBe('armed');
+      const elastic = () => scene.sticks.reduce((e, s) => e + s.stick.elasticEnergy(), 0);
+      const stored = elastic();
+      expect(stored).toBeGreaterThan(MIN_STORED);
+      const right = scene.sticks.find((s) => s.name === 'right')!.stick;
+      pokeStick(right, right.segments[4]!.position(), vec3(0, -impulseToSim(POKE_MNS / 1000), 0));
+      for (let i = 0; i < Math.round(1 / scene.world.frameDt); i++) scene.world.step();
+      expect(elastic()).toBeLessThan(POKED_SHARE * stored);
+    } finally {
+      scene.dispose();
+    }
   });
 });
 

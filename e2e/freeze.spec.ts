@@ -113,7 +113,8 @@ test('the Arrowhead loads armed and frozen from its shipped state, and a poke se
   expect(armed.positions).toHaveLength(5 * 9); // five sticks of nine segments
   expect(armed.elastic).toBeGreaterThan(1500); // ≈ 222 mJ = 2220 sim units
 
-  // The right stick at its middle (a 10 mN·s poke there sets it off at every segment, headless).
+  // The right stick at its middle (a 10 mN·s poke sets it off at every segment of it, headless:
+  // `arrowhead-bomb.test.ts`).
   expect(await page.evaluate(() => window.__stickPhysics!.triggers!.poke('right', 4))).toBe(true);
   await expect
     .poll(async () => (await bomb(page)).elastic, { timeout: RELEASE_TIMEOUT_MS })

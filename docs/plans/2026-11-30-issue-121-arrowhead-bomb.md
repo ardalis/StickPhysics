@@ -48,7 +48,7 @@ Screens (all in the PR):
   by `planWeave`: three fan sticks through one point is a degenerate plan, and 1e-6 jitter splits it
   into three crossings 1e-6 cm apart. Two collapse (−0.05 mm spacing with −1e-9 or +1e-6
   jitter). #14's hold set (as designed, ±0.1 mm, ±1e-9) all hold.
-- Float-level noise (gravity × (1 ± 1e-7 … 3e-5), 12 runs): all arm at 2.98–3.51 s, stored
+- Float-level noise (gravity × (1 ± 1e-7 … 3e-5), 11 runs): all arm at 2.98–3.51 s, stored
   221.3–222.9 mJ (±0.5%), positions within 0.25 mm.
 - Surfaces (table, wood floor, carpet), grounds (1, 2, 10 m), gravity 24.79: arm and hold. Gravity
   7 and 8.5 m/s² arm; 5, 3.71 and 1.62 m/s² fall apart (0 mJ).
@@ -79,36 +79,66 @@ Screens (all in the PR):
 
 ### Phase 2: Simulation
 
-- [ ] `arrowheadDesign(definition)` in `src/sim/weave.ts` (layout above, scaled by stick length)
-- [ ] `arrowhead` preset in `scene-presets.ts`. `DemoScene` builds woven presets through one
+- [x] `arrowheadDesign(definition)` in `src/sim/weave.ts` (layout above, scaled by stick length)
+- [x] `arrowhead` preset in `scene-presets.ts`. `DemoScene` builds woven presets through one
       `buildWovenPreset(preset, …)`. `isWovenPreset(preset)` helper
-- [ ] `settledStateKey` covers every woven preset
-- [ ] Bake: the shipped states list (preset, stick) pairs: basket standard + jumbo, arrowhead
+- [x] `settledStateKey` covers every woven preset
+- [x] Bake: the shipped states list (preset, stick) pairs: basket standard + jumbo, arrowhead
       standard. `npm run bake:settled`
-- [ ] UI: mode hint for the new preset (`first-visit.ts`), comments that say `basket-weave` only
+- [x] UI: mode hint for the new preset (`first-visit.ts`), comments that say `basket-weave` only
 
 ### Phase 3: Tests
 
-- [ ] Vitest: `arrowheadDesign` geometry (the issue's description: centre over both at the apex,
+- [x] Vitest: `arrowheadDesign` geometry (the issue's description: centre over both at the apex,
       outer bottoms one stick length apart, middle bar at the midpoint, every stick alternates)
-- [ ] Vitest: the Arrowhead arms and holds 5 s at play damping over #14's hold perturbations
+- [x] Vitest: the Arrowhead arms and holds 5 s at play damping over #14's hold perturbations
       (generalize `describeArmAndHold` to a design factory)
-- [ ] Vitest: friction cascade: holds above the predicted threshold, releases below it, peak KE ≤
+- [x] Vitest: friction cascade: holds above the predicted threshold, releases below it, peak KE ≤
       stored energy (generalize `measureFrictionCascade`)
-- [ ] Vitest: the shipped Arrowhead state matches a fresh settle (`settled-states.test.ts`)
-- [ ] Playwright: selecting the Arrowhead loads it armed and frozen, and a poke sets it off
+- [x] Vitest: the shipped Arrowhead state matches a fresh settle (`settled-states.test.ts`)
+- [x] Vitest: a poke sets the shipped Arrowhead off
+- [x] Playwright: selecting the Arrowhead loads it armed and frozen, and a poke sets it off
 
 ### Phase 4: Review
 
-- [ ] Independent review of the full diff by a separate agent (fresh context): correctness,
+- [x] Independent review of the full diff by a separate agent (fresh context): correctness,
       requirements, test gaps, regressions, security, performance, accessibility
-- [ ] Address all significant findings (or record why not, below)
+- [x] Address all significant findings (or record why not, below)
 
 ### Phase 5: Verification
 
-- [ ] `npm run verify` passes
-- [ ] `npm run test:e2e -- --workers=2` passes
+- [x] `npm run verify` passes
+- [x] `npm run test:e2e -- --workers=2` passes (92 passed)
 - [ ] PR opened, CI green
+
+## Review findings
+
+An independent review (fresh agent) found nothing blocking. Addressed:
+
+- **The bottom bar is not at the very bottom.** The issue asks for it "at the bottom of the
+  original 3 sticks"; it sits 3.2 cm below the fan sticks' midpoints, 1.6 cm above the outer
+  sticks' bottom ends and 3.9 cm above the centre stick's. Lower bars were measured over #14's
+  hold set (as designed, ±0.1 mm, ±1e-9), with the middle bar through the centre stick's midpoint:
+
+  | Bottom bar below the midpoints | Arms   | Held 5 s below the 0.05 cm/s rest speed        |
+  | ------------------------------ | ------ | ---------------------------------------------- |
+  | 3.2 cm (shipped)               | 5 of 5 | 5 of 5, ≤ 0.0094 cm/s                          |
+  | 3.8 cm                         | 3 of 5 | 3 of 3                                         |
+  | 4.1 cm                         | 5 of 5 | 4 of 5 (one peaks at 0.050 cm/s, on the limit) |
+  | 4.4 cm                         | 5 of 5 | 4 of 5 (one peaks at 0.35 cm/s)                |
+
+  The shipped 3.2 cm is the one that holds cleanly; the PR says so. A middle bar between the
+  centre and outer sticks' midpoints did no better (one perturbation slips or fails to arm at
+  each bottom-bar height).
+
+- The guard's claim that the hold check catches a physics change for the Arrowhead was not
+  measured: now it is (restored peak speed 0.0091 cm/s as shipped, 1.75–1.81 with E ±1%, 4.9
+  with E +5%, 0.016 with density +1%), in `settled-states.test.ts`.
+- The friction-cone cap in `describeArmAndHold` allows 1e-3 of round-off, not 1e-6.
+- A headless poke test on the shipped state (it was only in e2e).
+- The mode hint says to turn on the Poke tool, as the woven bomb's does.
+- ADR 004's table no longer says gravity 7 m/s² was held for 5 s (it was only armed).
+- Stale comments (`woven-scenes.ts`, the hold and cascade helpers' headers).
 
 ## Follow-ups (new issues)
 

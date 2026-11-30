@@ -208,7 +208,9 @@ describe('PhysicsWorld.serializeState', () => {
 //
 // The Arrowhead (#121), the same way over ±1e-7 to ±3e-5 (11 runs): furthest segment ≤ 0.25 mm,
 // stored energy ≤ 0.48 %, arming time 2.98–3.51 s (3.21 s unperturbed). Its stored energy alone
-// cannot tell a 1% change in E from noise, so for it the hold check below carries the guard.
+// cannot tell a 1% change in E from noise, so for it the hold check below carries the guard:
+// restored, its peak speed is 0.0091 cm/s as shipped, 1.75–1.81 cm/s with E ±1%, 4.9 with
+// E +5%, and 0.016 with density +1%.
 //
 // Position and arming time overlap: a weave rests anywhere inside its friction cones (the standard
 // bomb has two rest poses 1.2 mm apart) and they cannot tell a small physics change from noise.

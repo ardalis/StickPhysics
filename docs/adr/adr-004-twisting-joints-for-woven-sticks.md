@@ -384,7 +384,8 @@ has the screens):
 | #14's hold set (as designed, ±0.1 mm, ±1e-9)                                 | 5 of 5 arm and hold 5 s at play damping (≤ 0.01 cm/s)         |
 | #84's 20 layouts                                                             | 14 hold; 4 (1e-6 jitter) refused by `planWeave`; 2 come apart |
 | Float-level noise (gravity × 1 ± 1e-7…3e-5, 11 runs)                         | all arm, energy ±0.48 %, positions ±0.25 mm                   |
-| Table, wood floor, carpet; 1, 2, 10 m grounds; gravity 7–24.79 m/s²          | arm and hold                                                  |
+| Table, wood floor, carpet; 1, 2, 10 m grounds; gravity 24.79 m/s²            | arm and hold                                                  |
+| Gravity 7 and 8.5 m/s²                                                       | arm (hold not measured)                                       |
 | Gravity 5, 3.71, 1.62 m/s²                                                   | comes apart (0 mJ)                                            |
 | Friction trigger at 0.3× the predicted threshold                             | releases fully; peak KE 9–24 % of what it stores              |
 

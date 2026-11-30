@@ -80,7 +80,7 @@ const MODE_HINTS: Readonly<Record<ScenePreset, string>> = Object.freeze({
   'basket-weave':
     'Friction holds the woven sticks bent. Turn on the Poke tool and click where sticks cross, or lower the friction, to set it off.',
   arrowhead:
-    'Three sticks fan out from the tip, with two sticks woven across them. Poke where sticks cross, or lower the friction, to set it off.',
+    'Three sticks fan out from the tip, with two sticks woven across them. Turn on the Poke tool and click where sticks cross, or lower the friction, to set it off.',
   builder:
     'Add sticks and drag them into place, weave crossings over and under, then Settle. Trigger it like a woven bomb.',
 });

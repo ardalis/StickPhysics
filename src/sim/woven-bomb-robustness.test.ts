@@ -11,8 +11,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { readContacts } from './contact-forces';
 import { DEFAULT_REST_SPEED, EquilibriumDetector } from './equilibrium';
-import { GROUND_HALF_EXTENTS, SURFACES, groundFrictionFor } from './ground';
-import { vec3 } from './math';
+import { addGround, SURFACES, groundFrictionFor } from './ground';
 import type { SegmentPose } from './stick-body';
 import { DEFAULT_STICK, stickDefinitionToSI } from './stick-definition';
 import { STICK_SIM_TUNING, mapStickToSim } from './stick-mapping';
@@ -104,11 +103,7 @@ function movement(a: readonly SegmentPose[][], b: readonly SegmentPose[][]) {
 function armAndHold(design: WeaveDesign): Run {
   const world = new PhysicsWorld();
   try {
-    const ground = world.addBox({
-      halfExtents: GROUND_HALF_EXTENTS,
-      position: vec3(0, -GROUND_HALF_EXTENTS.y, 0),
-      motion: 'static',
-    });
+    const ground = addGround(world);
     ground.friction = groundFrictionFor(
       SURFACES.table.stickPairFriction,
       stickDefinitionToSI(DEFAULT_STICK).staticFriction,

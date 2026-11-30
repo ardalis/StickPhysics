@@ -15,6 +15,7 @@ import { readContacts, summarizeFriction, type FrictionSummary } from './contact
 import { ContactCounter } from './contacts';
 import { EquilibriumDetector, type EquilibriumOptions } from './equilibrium';
 import { totalKineticEnergy, type ElasticEnergySource } from './energy';
+import { isInWorld } from './ground';
 import { FixedStepLoop, type FixedStepLoopOptions } from './loop';
 import type { PhysicsWorld, SimBody, WorldSnapshot } from './world';
 
@@ -75,6 +76,7 @@ export interface SimStats {
   readonly bodyCount: number;
   /** Contact pairs; undefined when contact counting is off or right after a reset. */
   readonly contactCount: number | undefined;
+  /** Of the bodies still in the world: one that fell off the ground (#83) is left out. */
   readonly kineticEnergy: number;
   /** Undefined until an {@link ElasticEnergySource} is set (#9). */
   readonly elasticEnergy: number | undefined;
@@ -324,7 +326,7 @@ export class SimController {
       isBehind: this.running && this.loop.isBehind,
       bodyCount: world.bodyCount,
       contactCount: this.contacts?.count,
-      kineticEnergy: totalKineticEnergy(world.allBodies()),
+      kineticEnergy: totalKineticEnergy(world.allBodies().filter(isInWorld)),
       elasticEnergy: this.elasticEnergySource?.(),
       stability: this.stability(),
     };

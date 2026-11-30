@@ -12,10 +12,14 @@
  * stick lying on the ground at the settling damping ratio (ζ = 0.5) keeps a bounded jitter of
  * about 4 µm at ~6e-4 cm/s, and that must still count as settled.
  *
+ * Bodies that fell off the ground and **left the world** (below `OUT_OF_WORLD_HEIGHT`, #83) are
+ * ignored, like static ones: they fall forever and would otherwise keep a scene from settling.
+ *
  * Headless; sim units (cm, s). Call {@link EquilibriumDetector.update} once per fixed frame (or
  * at any steady rate: settling is judged on the samples it sees).
  */
 import { totalKineticEnergy } from './energy';
+import { isInWorld } from './ground';
 import { readVec3 } from './jolt-memory';
 import type { SimBody } from './world';
 
@@ -64,7 +68,7 @@ export class EquilibriumDetector {
 
   /**
    * Watches `bodies` (a list, or a function returning the current list); static and kinematic
-   * bodies are ignored.
+   * bodies, and bodies that left the world (`isInWorld`), are ignored.
    */
   constructor(
     private readonly bodies: readonly SimBody[] | (() => readonly SimBody[]),
@@ -92,7 +96,7 @@ export class EquilibriumDetector {
   /** Samples the bodies at sim time `time` (s) and returns the new state. */
   update(time: number): EquilibriumState {
     const bodies = (typeof this.bodies === 'function' ? this.bodies() : this.bodies).filter(
-      (b) => !b.isRemoved && b.jolt.IsDynamic(),
+      (b) => !b.isRemoved && b.jolt.IsDynamic() && isInWorld(b),
     );
     let maxSpeed = 0;
     let fastest: SimBody | undefined;

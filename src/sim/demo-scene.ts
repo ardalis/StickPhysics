@@ -9,13 +9,7 @@
  * (m/s²) and are converted here with `units.ts`.
  */
 import { bendProfileFor, isStraight } from './bend-profile';
-import {
-  DEFAULT_SURFACE,
-  GROUND_HALF_EXTENTS,
-  SURFACES,
-  groundFrictionFor,
-  type SurfaceId,
-} from './ground';
+import { DEFAULT_SURFACE, SURFACES, addGround, groundFrictionFor, type SurfaceId } from './ground';
 import { vec3, type Quat, type Vec3 } from './math';
 import { PressPoints, type PressPointSpec } from './press-points';
 import {
@@ -216,11 +210,7 @@ export class DemoScene {
       gravity: vec3(0, -accelerationToSim(validGravity(gravitySI)), 0),
     });
     try {
-      this.ground = this.world.addBox({
-        halfExtents: GROUND_HALF_EXTENTS,
-        position: vec3(0, -GROUND_HALF_EXTENTS.y, 0),
-        motion: 'static',
-      });
+      this.ground = addGround(this.world);
       this.currentSurface = options.surface ?? DEFAULT_SURFACE;
       this.applySurface();
 

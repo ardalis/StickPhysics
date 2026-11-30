@@ -3,7 +3,7 @@
 // counts as settled.
 import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_REST_SPEED, EquilibriumDetector, peakPointSpeed } from './equilibrium';
-import { GROUND_HALF_EXTENTS } from './ground';
+import { addGround } from './ground';
 import { quatFromAxisAngle, vec3 } from './math';
 import { createStick } from './stick-body';
 import { DEFAULT_STICK } from './stick-definition';
@@ -21,12 +21,7 @@ afterEach(() => {
 function droppedStick(dampingRatio: number) {
   const world = new PhysicsWorld();
   worlds.push(world);
-  const ground = world.addBox({
-    halfExtents: GROUND_HALF_EXTENTS,
-    position: vec3(0, -GROUND_HALF_EXTENTS.y, 0),
-    motion: 'static',
-    friction: 0.35,
-  });
+  const ground = addGround(world, { friction: 0.35 });
   const stick = createStick(world, DEFAULT_STICK, {
     position: vec3(0, 3, 0),
     rotation: quatFromAxisAngle(vec3(0, 0, 1), 0.1),

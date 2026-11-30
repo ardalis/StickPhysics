@@ -13,6 +13,12 @@ const frames = (page: Page) => page.evaluate(() => window.__stickPhysics!.render
 const IDLE_WINDOW_MS = 600;
 
 /**
+ * The slow-motion test counts frames only while every body of the falling stick is above this
+ * height, cm: well clear of the ground (the stick starts at about 9.5 cm), so it is still falling.
+ */
+const AIRBORNE_CM = 2;
+
+/**
  * Waits until the page stops drawing (camera damping and the last sim frame take a moment).
  * OrbitControls damping decays per drawn frame, not per second: a pan needs roughly 70 frames to
  * fall under the redraw tolerance, which is about 1 s on a desktop but well over 10 s on CI's
@@ -78,36 +84,51 @@ test('slow motion draws every display frame, between physics frames (#30)', asyn
   await expect
     .poll(() => page.evaluate(() => window.__stickPhysics!.sim!.timeScale))
     .toBeCloseTo(0.05, 9);
-  // Back to the stick in the air, so it is falling (a stick at rest draws nothing, #58).
-  await page.getByRole('button', { name: 'Reset simulation' }).click();
-  // Over 30 display frames, count draws and new physics frames. At 0.05× a 60 Hz display gets a
-  // new physics frame only every 5 display frames; the interpolated pose changes on all of them.
-  // The stick falls for about 2.8 s of wall time at 0.05×: 30 frames end in the air even at
-  // 15 fps (a stick at rest would stop drawing, #58).
-  const counts = await page.evaluate(
-    () =>
+  // Reset puts the stick back in the air, so it is falling (a stick at rest draws nothing, #58).
+  // Then count draws and new physics frames over up to 30 display frames of the fall. At 0.05× a
+  // 60 Hz display gets a new physics frame only every 5 display frames, and the interpolated pose
+  // changes on all of them. The fall takes about 0.14 s of sim time, about 2.8 s of wall time at
+  // 0.05×, so below about 11 fps (CI's software WebGL under load) 30 frames outlast it. The count
+  // therefore stops while the stick is still well clear of the ground (#108). The click is in the
+  // same task as the count, so no part of the fall is spent on a round trip to the test.
+  const reset = page.getByRole('button', { name: 'Reset simulation' });
+  await expect(reset).toBeEnabled();
+  const counts = await reset.evaluate(
+    (button, airborneCm) =>
       new Promise<{ display: number; drawn: number; simFrames: number }>((resolve) => {
         const hook = window.__stickPhysics!;
+        (button as HTMLButtonElement).click();
+        const lowest = () => Math.min(...hook.sim!.bodies.map((b) => b.position.y));
         const drawn0 = hook.render!.frames;
         const sim0 = hook.sim!.frameCount;
         let display = 0;
-        const tick = () => {
-          if (++display < 30) {
-            requestAnimationFrame(tick);
-            return;
-          }
+        const done = () =>
           resolve({
             display,
             drawn: hook.render!.frames - drawn0,
             simFrames: hook.sim!.frameCount - sim0,
           });
+        const tick = () => {
+          // The app's frame callback ran first (it was registered first): a frame whose step
+          // brought the stick near the ground is left out of `display` (it may be the landing).
+          if (lowest() < airborneCm) return done();
+          if (++display < 30) requestAnimationFrame(tick);
+          else done();
         };
         requestAnimationFrame(tick);
       }),
+    AIRBORNE_CM,
   );
   test.info().annotations.push({ type: 'slow-motion frames', description: JSON.stringify(counts) });
-  // A display frame or two may fall between the two counters' reads.
-  expect(counts.drawn).toBeGreaterThanOrEqual(counts.display - 2);
+  // Enough frames to mean something: the fall to AIRBORNE_CM takes about 0.12 s of sim time,
+  // 2.5 s of wall time: 14 frames at 6–7 fps. The loop caps a display frame at 0.25 s of wall
+  // time (`sim/loop.ts`), so even slower pages count about 10.
+  expect(counts.display).toBeGreaterThanOrEqual(6);
+  // Every counted frame drew. The click and the counters are in one task, and the app's frame
+  // callback runs before `tick`, so `drawn` even includes the frame the count stopped on. Below
+  // 12 fps (0.05× of 240 Hz) every display frame also gets a new physics frame, so the draws
+  // between physics frames (#30) are only exercised on faster pages, such as a local run.
+  expect(counts.drawn).toBeGreaterThanOrEqual(counts.display);
 
   // Paused in slow motion: nothing interpolates, so the page goes idle.
   await page.getByRole('button', { name: 'Pause' }).click();

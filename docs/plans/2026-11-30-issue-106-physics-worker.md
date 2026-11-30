@@ -103,8 +103,8 @@ Decision record: [ADR 006](../adr/adr-006-physics-in-a-web-worker.md).
 ### 6. Verification
 
 - [x] `npm run verify`
-- [x] `npm run test:e2e` (47 passed; three full runs in a row green after the last fixes,
-      earlier runs showed the load-sensitive tests fixed above)
+- [x] `npm run test:e2e` (47 passed in each of the last two full runs, before and after the review
+      fixes; earlier runs showed the load-sensitive failures fixed above)
 - [ ] Merge `origin/main`, push, open PR with `Closes #106`
 
 ## Automated tests

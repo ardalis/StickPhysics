@@ -256,7 +256,8 @@ describe('SegmentedStick hold and damping (#12)', () => {
     }).jointDamping;
     expect(stick.dampingRatio).toBe(STICK_SIM_TUNING.settlingDampingRatio);
     // Jolt stores floats: compare relative to float32 precision.
-    for (const c of stick.jointDampings()) expect(Math.abs(c - settling) / settling).toBeLessThan(1e-6);
+    for (const c of stick.jointDampings())
+      expect(Math.abs(c - settling) / settling).toBeLessThan(1e-6);
   });
 
   it('a settling damping ratio drains a bent stick faster than the play ratio', () => {

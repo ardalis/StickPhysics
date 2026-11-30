@@ -1,9 +1,16 @@
 import { FpsMeter } from './app/fps-meter';
 import { nowSeconds, startFrameDriver } from './app/frame-driver';
 import { loadPhysics, type SimModule } from './physics-loader';
-import { STICK_COLOR, createScene, type SceneHandle } from './render/scene';
+import {
+  SELECTED_STICK_COLOR,
+  STICK_COLOR,
+  createScene,
+  type SceneHandle,
+  type StickViewHandle,
+} from './render/scene';
 import type { DemoScene, PressPointState, ScenePreset, SimController } from './sim';
 import { installTestHook, type SimTestHook } from './test-hook';
+import { createBuilder } from './ui/builder';
 import { GROUND_COLORS, bindControls } from './ui/controls';
 import { createDebugOverlay } from './ui/debug-overlay';
 import { bindSceneControls } from './ui/scene-controls';
@@ -69,6 +76,13 @@ const simControls = bindSimControls({
   overlay,
   onError: (error) => failPhysics('the simulation stopped after an error', error),
 });
+const builder = createBuilder({
+  rebuild: () => loadScene('builder'),
+  playbackChanged: () => simControls.refresh(),
+  onError: (error) => failPhysics('the simulation stopped after an error', error),
+  colors: { stick: STICK_COLOR, selected: SELECTED_STICK_COLOR },
+});
+hook.builder = builder.hook;
 const sceneControls = bindSceneControls({
   onPresetChange: (preset) => loadScene(preset),
   onRemovePressPoint: (index) => removePressPoint(index),
@@ -93,6 +107,7 @@ startFrameDriver((dt) => {
   if (sim) {
     try {
       sim.advance(dt);
+      builder.update();
       overlay.update(dt, () => ({ stats: sim?.stats(), fps: fps.fps }));
       sincePanelRefresh += dt;
       if (sincePanelRefresh >= PANEL_REFRESH_SECONDS) refreshPanel();
@@ -128,6 +143,7 @@ function loadScene(preset: ScenePreset): void {
       preset,
       surface: controls.surface,
       gravitySI: controls.gravitySI,
+      description: builder.description,
     });
     const d = demo;
     controller = new physics.SimController(d.world, {
@@ -161,7 +177,15 @@ function loadScene(preset: ScenePreset): void {
   view?.clearViews();
   scene = demo;
   sim = controller;
-  for (const s of demo.sticks) view?.addStickView(s.stick, s.stick.params, STICK_COLOR);
+  const isBuilder = preset === 'builder';
+  const stickViews = new Map<string, StickViewHandle>();
+  for (const s of demo.sticks) {
+    const pick = isBuilder ? () => builder.select(s.name) : undefined;
+    const v = view?.addStickView(s.stick, s.stick.params, STICK_COLOR, pick);
+    if (v) stickViews.set(s.name, v);
+  }
+  builder.setActive(isBuilder);
+  builder.attach(isBuilder ? { scene: demo, controller, views: stickViews } : undefined);
   addPressPointViews(demo);
   hook.sim = simHook(demo, controller);
   simControls.attach(controller);
@@ -204,6 +228,7 @@ function failPhysics(what: string, error: unknown): void {
   sim = undefined;
   simControls.disable();
   sceneControls.disable();
+  builder.disable();
   hook.physics = 'error';
   controls.showError(`Sorry, ${what}. Reload the page to try again.`);
 }

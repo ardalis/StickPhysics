@@ -291,7 +291,10 @@ describe('jointDampingFor', () => {
   it('matches mapStickToSim at the play and settling ratios, for every preset', () => {
     for (const def of Object.values(STICK_PRESETS)) {
       const play = mapStickToSim(def);
-      for (const zeta of [STICK_SIM_TUNING.playDampingRatio, STICK_SIM_TUNING.settlingDampingRatio]) {
+      for (const zeta of [
+        STICK_SIM_TUNING.playDampingRatio,
+        STICK_SIM_TUNING.settlingDampingRatio,
+      ]) {
         const expected = mapStickToSim(def, { dampingRatio: zeta }).jointDamping;
         // Same formula, computed in sim units instead of SI: equal up to float rounding.
         expect(relativeError(jointDampingFor(play, zeta), expected)).toBeLessThan(1e-12);

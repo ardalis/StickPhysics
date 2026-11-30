@@ -30,9 +30,23 @@ Not here (other issues):
 ### Scene description (`src/sim/scene-description.ts`, headless, no Jolt)
 
 ```ts
-interface StickPose { x; z; height; /* cm, stick centre */ yaw; tilt; /* rad */ }
-interface SceneStickDescription { id; definition: StickDefinition; pose: StickPose; held }
-interface SceneDescription { version: 1; sticks: readonly SceneStickDescription[] }
+interface StickPose {
+  x;
+  z;
+  height;
+  /* cm, stick centre */ yaw;
+  tilt; /* rad */
+}
+interface SceneStickDescription {
+  id;
+  definition: StickDefinition;
+  pose: StickPose;
+  held;
+}
+interface SceneDescription {
+  version: 1;
+  sticks: readonly SceneStickDescription[];
+}
 ```
 
 - Sim units (cm, rad), like the rest of `src/sim`; the UI shows mm and degrees.

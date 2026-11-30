@@ -113,7 +113,9 @@ export function addStick(
   const stick: SceneStickDescription = Object.freeze({
     id,
     definition,
-    pose: Object.freeze({ ...(pose ?? restingPose(definition, 0, last ? last.pose.z + spacing : 0)) }),
+    pose: Object.freeze({
+      ...(pose ?? restingPose(definition, 0, last ? last.pose.z + spacing : 0)),
+    }),
     held: true,
   });
   return { scene: withSticks(scene, [...scene.sticks, stick]), id };
@@ -215,7 +217,10 @@ export function poseErrors(stick: Pick<SceneStickDescription, 'definition' | 'po
   if (finite('height')) {
     if (pose.height > MAX_START_HEIGHT) {
       errors.push(`height must be at most ${MAX_START_HEIGHT} cm`);
-    } else if (tiltOk && pose.height < minimumHeight(stick.definition, pose.tilt) - GROUND_TOLERANCE) {
+    } else if (
+      tiltOk &&
+      pose.height < minimumHeight(stick.definition, pose.tilt) - GROUND_TOLERANCE
+    ) {
       errors.push('the stick would start inside the ground: raise it or reduce the tilt');
     }
   }

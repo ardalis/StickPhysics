@@ -1,0 +1,349 @@
+/**
+ * The "Build" section of the settings panel (#12): add sticks, pick one, edit its pose with
+ * number fields and keyboard nudges, hold or release it, duplicate, delete, undo/redo, and
+ * Settle. A to-scale top view shows the layout, with higher sticks drawn over lower ones.
+ *
+ * DOM only: it renders a {@link BuilderPanelView} and reports what the user did. `builder.ts`
+ * owns the scene description and the simulation.
+ */
+import type { SceneStickDescription } from '../sim/scene-description';
+import type { BuildPhase } from '../sim/scene-settler';
+import { STICK_PRESETS, type StickPresetId } from '../sim/stick-definition';
+import {
+  POSE_FIELDS,
+  displayValue,
+  formatDisplay,
+  nudgedValue,
+  parseDisplay,
+  type PoseField,
+  type PoseFieldSpec,
+} from './builder-format';
+
+export interface BuilderPanelView {
+  readonly sticks: readonly SceneStickDescription[];
+  readonly selectedId: string | undefined;
+  readonly phase: BuildPhase;
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  /** What happened last, for the status line (announced). */
+  readonly status: string;
+  /** False until a builder scene runs (and after a physics failure). */
+  readonly enabled: boolean;
+}
+
+export interface BuilderPanelCallbacks {
+  onAdd(size: StickPresetId): void;
+  onSelect(id: string): void;
+  /** `display` is in the field's display unit (mm or °) and within its range. */
+  onEdit(id: string, field: PoseField, display: number): void;
+  onHeld(id: string, held: boolean): void;
+  onDuplicate(id: string): void;
+  onDelete(id: string): void;
+  onUndo(): void;
+  onRedo(): void;
+  onSettle(): void;
+  onBackToBuilding(): void;
+}
+
+export interface BuilderPanelHandle {
+  show(visible: boolean): void;
+  render(view: BuilderPanelView): void;
+  /** Cheap: only the progress bar. Call every frame while settling. */
+  showProgress(progress: number): void;
+}
+
+/** "Stick 3" for `stick-3`. */
+export function stickLabel(id: string): string {
+  const match = /^stick-(\d+)$/.exec(id);
+  return match ? `Stick ${match[1]}` : id;
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+/** Top view margin around the sticks, cm; and the smallest area it shows, cm. */
+const PLAN_MARGIN = 2;
+const PLAN_MIN_SIZE = 16;
+/** Grid spacing, cm: the 3D view's 5 cm squares. */
+const PLAN_GRID = 5;
+
+export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanelHandle {
+  const section = requireElement('#builder', HTMLElement);
+  const sizeSelect = requireElement('#builder-stick-size', HTMLSelectElement);
+  const addButton = requireElement('#builder-add', HTMLButtonElement);
+  const plan = requireElement('#builder-plan', SVGSVGElement);
+  const empty = requireElement('#builder-empty', HTMLParagraphElement);
+  const sticksFieldset = requireElement('#builder-sticks', HTMLFieldSetElement);
+  const list = requireElement('#builder-list', HTMLDivElement);
+  const editor = requireElement('#builder-editor', HTMLFieldSetElement);
+  const legend = requireElement('#builder-editor-legend', HTMLLegendElement);
+  const fieldsBox = requireElement('#builder-fields', HTMLDivElement);
+  const fieldError = requireElement('#builder-field-error', HTMLParagraphElement);
+  const heldBox = requireElement('#builder-held', HTMLInputElement);
+  const duplicateButton = requireElement('#builder-duplicate', HTMLButtonElement);
+  const deleteButton = requireElement('#builder-delete', HTMLButtonElement);
+  const undoButton = requireElement('#builder-undo', HTMLButtonElement);
+  const redoButton = requireElement('#builder-redo', HTMLButtonElement);
+  const settleButton = requireElement('#builder-settle', HTMLButtonElement);
+  const progress = requireElement('#builder-progress', HTMLProgressElement);
+  const status = requireElement('#builder-status', HTMLParagraphElement);
+
+  sizeSelect.replaceChildren(
+    ...Object.entries(STICK_PRESETS).map(
+      ([id, def]) => new Option(`${def.name} (${def.lengthMm} mm)`, id, id === 'standard'),
+    ),
+  );
+
+  let view: BuilderPanelView | undefined;
+  const selected = () => view?.sticks.find((s) => s.id === view?.selectedId);
+
+  // The pose fields, built once.
+  const inputs = new Map<PoseField, HTMLInputElement>();
+  for (const spec of POSE_FIELDS) {
+    const id = `builder-field-${spec.key}`;
+    const label = document.createElement('label');
+    label.htmlFor = id;
+    label.textContent = spec.label;
+    label.title = spec.hint;
+    const input = document.createElement('input');
+    input.id = id;
+    input.type = 'number';
+    input.inputMode = 'decimal';
+    input.step = 'any';
+    input.min = String(spec.min);
+    input.max = String(spec.max);
+    input.setAttribute('aria-label', `${spec.label} (${spec.unit === '°' ? 'degrees' : 'mm'})`);
+    input.setAttribute('aria-describedby', 'builder-field-error');
+    const unit = document.createElement('span');
+    unit.className = 'unit';
+    unit.textContent = spec.unit;
+    unit.setAttribute('aria-hidden', 'true');
+    fieldsBox.append(label, input, unit);
+    inputs.set(spec.key, input);
+
+    input.addEventListener('input', () => submit(spec, input, parseDisplay(input.value)));
+    input.addEventListener('change', () => {
+      // Leaving the field: show the applied value again (rounded, or undoing invalid text).
+      const stick = selected();
+      if (stick && input.getAttribute('aria-invalid') !== 'true') {
+        input.value = formatDisplay(displayValue(stick, spec.key));
+      }
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const stick = selected();
+      if (!stick) return;
+      event.preventDefault();
+      const current = parseDisplay(input.value) ?? displayValue(stick, spec.key);
+      const next = nudgedValue(spec, current, event.key === 'ArrowUp' ? 1 : -1, event.shiftKey);
+      input.value = formatDisplay(next);
+      submit(spec, input, next);
+    });
+  }
+
+  function submit(spec: PoseFieldSpec, input: HTMLInputElement, value: number | undefined): void {
+    const stick = selected();
+    if (!stick) return;
+    const valid = value !== undefined && value >= spec.min && value <= spec.max;
+    input.setAttribute('aria-invalid', String(!valid));
+    if (!valid) {
+      fieldError.textContent = `Enter a ${spec.label.toLowerCase()} from ${spec.min} to ${spec.max} ${spec.unit}.`;
+      fieldError.hidden = false;
+      return;
+    }
+    fieldError.hidden = true;
+    callbacks.onEdit(stick.id, spec.key, value);
+  }
+
+  addButton.addEventListener('click', () => {
+    if (sizeSelect.value in STICK_PRESETS) callbacks.onAdd(sizeSelect.value as StickPresetId);
+  });
+  heldBox.addEventListener('change', () => {
+    const stick = selected();
+    if (stick) callbacks.onHeld(stick.id, heldBox.checked);
+  });
+  duplicateButton.addEventListener('click', () => {
+    const stick = selected();
+    if (stick) callbacks.onDuplicate(stick.id);
+  });
+  deleteButton.addEventListener('click', () => {
+    const stick = selected();
+    if (stick) callbacks.onDelete(stick.id);
+  });
+  undoButton.addEventListener('click', () => {
+    if (undoButton.getAttribute('aria-disabled') !== 'true') callbacks.onUndo();
+  });
+  redoButton.addEventListener('click', () => {
+    if (redoButton.getAttribute('aria-disabled') !== 'true') callbacks.onRedo();
+  });
+  settleButton.addEventListener('click', () => {
+    if (settleButton.getAttribute('aria-disabled') === 'true' || !view) return;
+    if (view.phase === 'building') callbacks.onSettle();
+    else callbacks.onBackToBuilding();
+  });
+  list.addEventListener('change', (event) => {
+    const target = event.target;
+    if (target instanceof HTMLInputElement && target.checked) callbacks.onSelect(target.value);
+  });
+  plan.addEventListener('click', (event) => {
+    const id = (event.target as Element | null)
+      ?.closest('[data-stick]')
+      ?.getAttribute('data-stick');
+    if (id) callbacks.onSelect(id);
+  });
+
+  function renderList(v: BuilderPanelView): void {
+    const focusedId =
+      document.activeElement instanceof HTMLInputElement && list.contains(document.activeElement)
+        ? document.activeElement.value
+        : undefined;
+    list.replaceChildren(
+      ...v.sticks.map((s) => {
+        const label = document.createElement('label');
+        label.className = 'builder-item';
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = 'builder-stick';
+        radio.value = s.id;
+        radio.checked = s.id === v.selectedId;
+        radio.disabled = !v.enabled;
+        const name = document.createElement('span');
+        name.className = 'builder-item-name';
+        name.textContent = stickLabel(s.id);
+        const meta = document.createElement('span');
+        meta.className = 'builder-item-meta';
+        meta.textContent = s.held ? `${s.definition.name}, held` : s.definition.name;
+        label.append(radio, name, meta);
+        return label;
+      }),
+    );
+    if (focusedId) {
+      list.querySelector<HTMLInputElement>(`input[value="${CSS.escape(focusedId)}"]`)?.focus();
+    }
+  }
+
+  function renderPlan(v: BuilderPanelView): void {
+    const segments = v.sticks.map((s) => {
+      const lengthCm = s.definition.lengthMm / 10;
+      const half = (lengthCm / 2) * Math.cos(s.pose.tilt);
+      // World +x right, +z down (the camera looks from +z); yaw turns +x towards −z.
+      const dx = half * Math.cos(s.pose.yaw);
+      const dz = -half * Math.sin(s.pose.yaw);
+      return {
+        stick: s,
+        x1: s.pose.x - dx,
+        z1: s.pose.z - dz,
+        x2: s.pose.x + dx,
+        z2: s.pose.z + dz,
+        width: s.definition.widthMm / 10,
+      };
+    });
+    let minX = -PLAN_MIN_SIZE / 2;
+    let maxX = PLAN_MIN_SIZE / 2;
+    let minZ = -PLAN_MIN_SIZE / 4;
+    let maxZ = PLAN_MIN_SIZE / 4;
+    for (const s of segments) {
+      const r = s.width / 2 + PLAN_MARGIN;
+      minX = Math.min(minX, s.x1 - r, s.x2 - r);
+      maxX = Math.max(maxX, s.x1 + r, s.x2 + r);
+      minZ = Math.min(minZ, s.z1 - r, s.z2 - r);
+      maxZ = Math.max(maxZ, s.z1 + r, s.z2 + r);
+    }
+    plan.setAttribute('viewBox', `${minX} ${minZ} ${maxX - minX} ${maxZ - minZ}`);
+    const children: SVGElement[] = [];
+    const grid = document.createElementNS(SVG_NS, 'path');
+    let d = '';
+    for (let x = Math.ceil(minX / PLAN_GRID) * PLAN_GRID; x <= maxX; x += PLAN_GRID) {
+      d += `M${x} ${minZ}V${maxZ}`;
+    }
+    for (let z = Math.ceil(minZ / PLAN_GRID) * PLAN_GRID; z <= maxZ; z += PLAN_GRID) {
+      d += `M${minX} ${z}H${maxX}`;
+    }
+    grid.setAttribute('d', d);
+    grid.setAttribute('class', 'plan-grid');
+    children.push(grid);
+    // Lowest first, so a stick drawn later lies over the ones it crosses above.
+    const byHeight = [...segments].sort((a, b) => a.stick.pose.height - b.stick.pose.height);
+    for (const s of byHeight) {
+      const group = document.createElementNS(SVG_NS, 'g');
+      group.setAttribute('data-stick', s.stick.id);
+      const classes = ['plan-stick'];
+      if (s.stick.id === v.selectedId) classes.push('selected');
+      if (!s.stick.held) classes.push('released');
+      group.setAttribute('class', classes.join(' '));
+      for (const part of ['plan-stick-edge', 'plan-stick-body']) {
+        const line = document.createElementNS(SVG_NS, 'line');
+        line.setAttribute('x1', String(s.x1));
+        line.setAttribute('y1', String(s.z1));
+        line.setAttribute('x2', String(s.x2));
+        line.setAttribute('y2', String(s.z2));
+        line.setAttribute('class', part);
+        line.style.strokeWidth = String(part === 'plan-stick-edge' ? s.width + 0.15 : s.width);
+        group.append(line);
+      }
+      const label = document.createElementNS(SVG_NS, 'text');
+      label.setAttribute('x', String(s.stick.pose.x));
+      label.setAttribute('y', String(s.stick.pose.z));
+      label.setAttribute('class', 'plan-label');
+      label.textContent = stickLabel(s.stick.id).replace('Stick ', '');
+      group.append(label);
+      children.push(group);
+    }
+    plan.replaceChildren(...children);
+  }
+
+  const setApplicable = (button: HTMLButtonElement, applicable: boolean) =>
+    button.setAttribute('aria-disabled', String(!applicable));
+
+  return {
+    show(visible) {
+      section.hidden = !visible;
+    },
+    render(v) {
+      view = v;
+      const stick = selected();
+      const hasSticks = v.sticks.length > 0;
+      empty.hidden = hasSticks;
+      sticksFieldset.hidden = !hasSticks;
+      plan.classList.toggle('empty', !hasSticks);
+      renderList(v);
+      renderPlan(v);
+
+      editor.hidden = !stick;
+      editor.disabled = !v.enabled;
+      if (stick) {
+        legend.textContent = stickLabel(stick.id);
+        for (const [key, input] of inputs) {
+          // Never overwrite what the user is typing.
+          if (document.activeElement === input) continue;
+          input.value = formatDisplay(displayValue(stick, key));
+          input.removeAttribute('aria-invalid');
+        }
+        if (!editor.contains(document.activeElement)) fieldError.hidden = true;
+        heldBox.checked = stick.held;
+        duplicateButton.setAttribute('aria-label', `Duplicate ${stickLabel(stick.id)}`);
+        deleteButton.setAttribute('aria-label', `Delete ${stickLabel(stick.id)}`);
+      }
+
+      addButton.disabled = !v.enabled;
+      sizeSelect.disabled = !v.enabled;
+      for (const b of [undoButton, redoButton, settleButton]) b.disabled = !v.enabled;
+      setApplicable(undoButton, v.canUndo);
+      setApplicable(redoButton, v.canRedo);
+      settleButton.textContent = v.phase === 'building' ? 'Settle' : 'Back to building';
+      setApplicable(settleButton, v.phase !== 'building' || hasSticks);
+      progress.hidden = v.phase !== 'settling';
+      if (status.textContent !== v.status) status.textContent = v.status;
+    },
+    showProgress(value) {
+      progress.value = value;
+    },
+  };
+}
+
+function requireElement<T extends Element>(selector: string, type: abstract new () => T): T {
+  const element = document.querySelector(selector);
+  if (!(element instanceof type)) {
+    throw new Error(`StickPhysics: ${selector} not found`);
+  }
+  return element;
+}

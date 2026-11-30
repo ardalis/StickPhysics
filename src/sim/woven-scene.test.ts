@@ -20,7 +20,9 @@ import { SimController } from './sim-controller';
 import { STICK_PRESETS } from './stick-definition';
 import { STICK_SIM_TUNING } from './stick-mapping';
 import { energyToSim } from './units';
+import { WEAVE_PHYSICS_SETTINGS } from './weave';
 import { WEAVE_TENSION_SECONDS } from './weave-loader';
+import { DEFAULT_PHYSICS_SETTINGS } from './world';
 
 const BASKET = basketWeaveDescription(STICK_PRESETS.standard);
 /** The tensioned basket weave stores ≈ 118 mJ (`weave.test.ts`). */
@@ -70,6 +72,24 @@ afterEach(() => {
 });
 
 const energy = (scene: DemoScene) => scene.builderWeave!.elasticEnergy();
+
+describe("a woven scene's Jolt settings (#84)", () => {
+  it('a world with a weave runs at the weave settings; every other scene keeps the defaults', () => {
+    const woven = (scene: DemoScene) => scene.world.physicsSettings.baumgarte;
+    expect(woven(build(BASKET))).toBe(WEAVE_PHYSICS_SETTINGS.baumgarte);
+    const bomb = new DemoScene({ preset: 'basket-weave' });
+    scenes.push(bomb);
+    expect(woven(bomb)).toBe(WEAVE_PHYSICS_SETTINGS.baumgarte);
+    // The same sticks without crossings are not a weave.
+    expect(woven(build({ ...BASKET, crossings: [] }))).toBe(DEFAULT_PHYSICS_SETTINGS.baumgarte);
+    for (const preset of ['drop', 'three-point-bend'] as const) {
+      const scene = new DemoScene({ preset });
+      scenes.push(scene);
+      expect(woven(scene)).toBe(DEFAULT_PHYSICS_SETTINGS.baumgarte);
+    }
+    expect(DEFAULT_PHYSICS_SETTINGS.baumgarte).toBe(0.2);
+  });
+});
 
 describe('woven scene descriptions', () => {
   it('validates crossings by stick id', () => {
@@ -132,8 +152,8 @@ describe("DemoScene 'builder' preset with a woven description", () => {
 describe('SceneSettler with a weave', () => {
   // As #15's `WeaveLoader`, Settle switches a weave to play damping only once it is at rest, and
   // a woven bomb at rest holds there (`woven-bomb-robustness.test.ts`). It is checked on the same
-  // perturbations as that test (±0.1 mm spacing, ±1e-9 jitter): how long coming to rest takes is
-  // chaotic, and on some other perturbations it never does (#84).
+  // perturbations as that test (±0.1 mm spacing, ±1e-9 jitter); the woven bomb's loader, which
+  // runs on this settler, is armed on #84's whole 20-layout set (`woven-bomb-arming-*.test.ts`).
   it.each([
     ['as designed', 0, 0],
     ['+0.1 mm spacing', 0.01, 0],

@@ -36,11 +36,11 @@ export const DEFAULT_SURFACE: SurfaceId = 'table';
  * pair friction (0.35). A stick that left
  * the slab fell forever, so the scene never settled. 5 m from the centre to each edge covers both.
  *
- * Why not larger, or a Jolt plane: the woven bomb's settling is sensitive to bit-level
- * differences in its contacts with the ground, and the box's size alone changes them. Measured on
- * the weave, explosion and loader tests: 2, 6, 8 and 10 m boxes pass, 4 and 20 m boxes and a
- * `PlaneShape` leave the bomb creeping so it never arms (#84). Changing this size means re-running
- * them.
+ * Before #84's fix the woven bomb's settling was sensitive to bit-level differences in its
+ * contacts with the ground, and the box's size alone changed them: 2, 6, 8 and 10 m boxes passed
+ * the weave, explosion and loader tests, while 4 and 20 m boxes and a `PlaneShape` left the bomb
+ * rocking so it never armed. With ADR 001's Baumgarte amendment it arms within 4.1 s on 2, 4, 10
+ * and 20 m boxes under every layout perturbation measured (`woven-bomb-arming-grounds.test.ts`).
  */
 export const GROUND_HALF_SIZE = 500;
 /** Half the ground slab's thickness, cm. */
@@ -61,15 +61,19 @@ export function isInWorld(body: SimBody): boolean {
 
 /**
  * Adds the ground to `world`: a static slab with its top face at y = 0, {@link GROUND_HALF_SIZE}
- * from the origin to each edge. Set its friction with {@link groundFrictionFor} for the surface
- * and stick.
+ * (or `options.halfSize`, cm, for tests) from the origin to each edge. Set its friction with
+ * {@link groundFrictionFor} for the surface and stick.
  */
-export function addGround(world: PhysicsWorld, options: { friction?: number } = {}): SimBody {
+export function addGround(
+  world: PhysicsWorld,
+  options: { friction?: number; halfSize?: number } = {},
+): SimBody {
+  const { halfSize = GROUND_HALF_SIZE, ...rest } = options;
   return world.addBox({
-    halfExtents: { x: GROUND_HALF_SIZE, y: GROUND_HALF_THICKNESS, z: GROUND_HALF_SIZE },
+    halfExtents: { x: halfSize, y: GROUND_HALF_THICKNESS, z: halfSize },
     position: { x: 0, y: -GROUND_HALF_THICKNESS, z: 0 },
     motion: 'static',
-    ...options,
+    ...rest,
   });
 }
 

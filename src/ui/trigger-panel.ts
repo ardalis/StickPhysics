@@ -23,6 +23,7 @@ import type { SimController } from '../sim/sim-controller';
 import type { SegmentedStick } from '../sim/stick-body';
 import { impulseToSim } from '../sim/units';
 import type { TriggersTestHook } from '../test-hook';
+import { WOVEN_BOMB_RELOADING, wovenBombOutcomeMessage } from './settle-format';
 
 /** The time scale slow motion switches to when an explosion is detected. */
 export const EXPLOSION_TIME_SCALE = 0.1;
@@ -81,8 +82,11 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
   let scaleBeforeSlow: number | undefined;
   let shownNames: string | undefined;
 
-  /** A woven bomb still loading tensions at its own μ; the user's settings apply once armed. */
-  const loading = (scene: DemoScene) => scene.weave !== undefined && !scene.weave.armed;
+  /**
+   * A woven bomb still loading tensions at its own μ; the user's settings apply once loading has
+   * ended (armed, or given up as unsettled, #84).
+   */
+  const loading = (scene: DemoScene) => scene.weave?.phase === 'loading';
   const applySettings = (scene: DemoScene) => {
     const hold = loading(scene);
     scene.friction.copyFrom({
@@ -213,10 +217,14 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
   const handle: TriggerPanelHandle = {
     attach(scene, controller) {
       attached?.offReset();
+      // Whether the status line says the bomb did not come to rest (#84), until a Reset reloads it.
+      let unsettledShown = false;
       const offResetListener = controller.onReset(() => {
         forget();
         // The weave loader (bound before this) has re-applied its phase: loading means own μ.
         applySettings(scene);
+        if (unsettledShown && loading(scene)) status.textContent = WOVEN_BOMB_RELOADING;
+        unsettledShown = false;
         if (scaleBeforeSlow !== undefined) {
           controller.timeScale = scaleBeforeSlow;
           scaleBeforeSlow = undefined;
@@ -224,7 +232,15 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
           status.textContent = 'Reset: back to normal speed.';
         }
       });
-      const offArmed = scene.weave?.onArmed(() => applySettings(scene));
+      const offArmed = scene.weave?.onFinish((outcome) => {
+        applySettings(scene);
+        if (!outcome.settled) {
+          const fastest =
+            outcome.fastestStick === undefined ? undefined : scene.sticks[outcome.fastestStick];
+          status.textContent = wovenBombOutcomeMessage(outcome, fastest?.name);
+          unsettledShown = true;
+        }
+      });
       const offReset = () => {
         offResetListener();
         offArmed?.();

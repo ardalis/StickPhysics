@@ -272,7 +272,7 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
     if (press) controller.onReset(() => press.syncFromWorld());
     // The woven bomb (#15) saves itself once armed, so Reset returns to the armed bomb.
     d.weave?.bind(controller);
-    d.weave?.onArmed(() => simControls.refresh());
+    d.weave?.onFinish(() => simControls.refresh());
     // A restore can return to the frame number already drawn, with different poses; and the
     // views must jump to the restored poses, not glide there from the old ones (#30).
     controller.onReset(() => view?.snapPoses());

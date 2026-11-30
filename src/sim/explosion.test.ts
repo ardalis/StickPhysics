@@ -29,8 +29,8 @@ import { energyToSim, impulseToSim } from './units';
 import { DEFAULT_PHYSICS_SETTINGS, SUBSTEPS, type WorldSnapshot } from './world';
 import { totalKineticEnergy } from './energy';
 
-/** The bomb must arm within this long, s of sim time (measured ≈ 1.9 s). */
-const MAX_ARM_TIME = 4;
+/** The bomb must arm within this long, s of sim time (measured 3.3 s, #84). */
+const MAX_ARM_TIME = 6;
 /** How long a "does it hold?" trial runs, s. */
 const HOLD_TRIAL = 1;
 /** After a trigger, the sticks must be back at rest within this long, s (measured 1.6–4.0 s). */
@@ -217,9 +217,8 @@ beforeAll(() => {
     scene.world.step();
     if (detector.update(kinetic(), elastic())) falseAlarms++;
   }
+  // The loader arms on the frame the weave is at rest (#67's settler, after that frame's step).
   armTime = loader.armed ? scene.world.time : Number.POSITIVE_INFINITY;
-  // One more frame: the loader arms at the start of a frame, before that frame's step.
-  scene.world.step();
   expect(falseAlarms).toBe(0);
   armed = scene.world.saveState();
 }, 120_000);

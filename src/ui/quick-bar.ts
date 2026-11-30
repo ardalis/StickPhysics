@@ -39,6 +39,7 @@ export function bindQuickBar(): QuickBarHandle {
   const reset = requireElement('#quick-reset', HTMLButtonElement);
   const release = requireElement('#quick-release', HTMLButtonElement);
   const quickStatus = requireElement('#quick-status', HTMLParagraphElement);
+  const quickAnnouncer = requireElement('#quick-announcer', HTMLParagraphElement);
 
   const playSource = requireElement('#play-pause', HTMLButtonElement);
   const resetSource = requireElement('#reset-sim', HTMLButtonElement);
@@ -118,8 +119,26 @@ export function bindQuickBar(): QuickBarHandle {
     refresh();
   });
 
-  // The panel controls change without events too (a new scene, a keyboard shortcut, a replay):
-  // watch what the quick bar shows of them.
+  // The panels' live regions are not rendered while their panel is shut away (the drawer is closed,
+  // or shows another panel), so screen readers would not hear them. Repeat what they say here then.
+  const liveRegions = ['#status', '#sim-announcer', '#trigger-status', '#stick-status'].flatMap(
+    (id) => document.querySelector<HTMLElement>(id) ?? [],
+  );
+  const relay = new MutationObserver((records) => {
+    for (const record of records) {
+      const region = liveRegions.find((r) => r === record.target || r.contains(record.target));
+      if (!region || isRendered(region)) continue;
+      const text = region.textContent?.trim() ?? '';
+      if (text) quickAnnouncer.textContent = text;
+    }
+  });
+  for (const region of liveRegions) {
+    relay.observe(region, { childList: true, characterData: true, subtree: true });
+  }
+
+  // The panel controls also change without events (a new scene, a keyboard shortcut, a replay):
+  // watch the attributes and text the quick bar shows. A few changes touch only DOM properties
+  // (a slider's value, a checkbox's `checked`); `main.ts` calls `refresh` with each panel refresh.
   const observer = new MutationObserver(refresh);
   for (const element of [playSource, resetSource, timeScale, pokeTool, frictionInput]) {
     observer.observe(element, { attributes: true, attributeFilter: ['disabled'] });
@@ -147,6 +166,13 @@ export function bindQuickBar(): QuickBarHandle {
 
   refresh();
   return { refresh };
+}
+
+/** Whether `element` is rendered (no `display: none` on it or an ancestor). */
+function isRendered(element: HTMLElement): boolean {
+  return typeof element.checkVisibility === 'function'
+    ? element.checkVisibility()
+    : element.getClientRects().length > 0;
 }
 
 function requireElement<T extends Element>(selector: string, type: new () => T): T {

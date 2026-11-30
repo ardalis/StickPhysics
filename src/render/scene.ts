@@ -477,7 +477,9 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     return stick?.onPick ? { onPick: stick.onPick } : undefined;
   };
   // Touch (#111): fingers on the canvas now. A second finger makes a pinch or a two-finger pan,
-  // never a tap, so it cancels a pending pick and a pending poke.
+  // never a tap, so it cancels a pending pick, a pending poke and a gizmo drag (committing what
+  // the drag did so far, as a cancelled pointer does). A finger is forgotten when it lifts or is
+  // cancelled anywhere in the window: an ended poke releases its capture, so it may lift elsewhere.
   const fingers = new Set<number>();
   const onFingerDown = (event: PointerEvent) => {
     if (event.pointerType !== 'touch') return;
@@ -485,6 +487,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     if (fingers.size < 2) return;
     downAt = undefined;
     if (poke) endPoke();
+    gizmo.endDrag();
   };
   const onFingerUp = (event: PointerEvent) => {
     fingers.delete(event.pointerId);
@@ -653,8 +656,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   };
   // Before the poke and gizmo presses, so they see how many fingers are down.
   canvas.addEventListener('pointerdown', onFingerDown, { capture: true });
-  canvas.addEventListener('pointerup', onFingerUp, { capture: true });
-  canvas.addEventListener('pointercancel', onFingerUp, { capture: true });
+  window.addEventListener('pointerup', onFingerUp, { capture: true });
+  window.addEventListener('pointercancel', onFingerUp, { capture: true });
   canvas.addEventListener('pointerdown', onPokeDown, { capture: true });
   canvas.addEventListener('pointerup', onPokeUp, { capture: true });
   canvas.addEventListener('pointercancel', endPoke);
@@ -678,7 +681,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       return view && stickViews.includes(view) ? view.mesh : undefined;
     },
     stickMeshes: () => stickViews.map((v) => v.mesh),
-    blocked: () => pokeHandler !== undefined,
+    blocked: () => pokeHandler !== undefined || fingers.size > 1,
     cancelClick: () => {
       downAt = undefined;
     },
@@ -941,8 +944,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerdown', onFingerDown, { capture: true });
-      canvas.removeEventListener('pointerup', onFingerUp, { capture: true });
-      canvas.removeEventListener('pointercancel', onFingerUp, { capture: true });
+      window.removeEventListener('pointerup', onFingerUp, { capture: true });
+      window.removeEventListener('pointercancel', onFingerUp, { capture: true });
       canvas.removeEventListener('pointerdown', onPokeDown, { capture: true });
       canvas.removeEventListener('pointerup', onPokeUp, { capture: true });
       canvas.removeEventListener('pointercancel', endPoke);

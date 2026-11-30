@@ -42,7 +42,8 @@ export interface GizmoContext {
   meshOf(view: object): THREE.Mesh | undefined;
   /** Every stick mesh, to tell which stick is in front. */
   stickMeshes(): THREE.Object3D[];
-  /** Whether another tool owns presses on the sticks now (the poke tool). */
+  /** Whether presses on the sticks are not the gizmo's now (the poke tool owns them, or two
+   *  fingers are down: a pinch). */
   blocked(): boolean;
   /** Keeps the press from also counting as a click (which would pick a stick). */
   cancelClick(): void;
@@ -54,6 +55,8 @@ export interface Gizmo {
   /** Shows the gizmo on `target`, or hides it. Abandons a drag in progress (no `end`). */
   set(target: GizmoTarget | undefined): void;
   readonly dragging: boolean;
+  /** Ends a drag in progress, keeping what it did (a second finger landed: a pinch, #111). */
+  endDrag(): void;
   dispose(): void;
 }
 
@@ -561,6 +564,9 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
     },
     get dragging() {
       return drag !== undefined;
+    },
+    endDrag() {
+      if (drag) finish(true);
     },
     dispose() {
       clear();

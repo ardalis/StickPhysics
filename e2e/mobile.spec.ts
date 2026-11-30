@@ -113,6 +113,12 @@ test('@mobile the drawer opens, switches panels and closes with a 44 px control'
   await expect(page.getByRole('region', { name: 'Scene settings' })).toBeHidden();
   await openPanel(page, 'Stick');
   await expect(page.getByRole('region', { name: 'Stick', exact: true })).toBeVisible();
+  // The panel lines up under the drawer's header.
+  const header = (await page.locator('#panel-drawer').boundingBox())!;
+  const panel = (await page.locator('#stick-panel').boundingBox())!;
+  expect(panel.x).toBeCloseTo(header.x, 0);
+  expect(panel.width).toBeCloseTo(header.width, 0);
+  expect(panel.y).toBeCloseTo(header.y + header.height, 0);
 
   await close.tap();
   await expect(panelsButton(page)).toHaveAttribute('aria-expanded', 'false');
@@ -205,8 +211,60 @@ test('@mobile with Poke on, a tap on a stick pokes it', async ({ page }) => {
   const viewport = page.viewportSize()!;
   expect(target!.x).toBeGreaterThan(0);
   expect(target!.x).toBeLessThan(viewport.width);
+  // On the view, above the quick bar (a tap there would press a button instead).
+  const barTop = (await page.locator('#quick-bar').boundingBox())!.y;
+  expect(target!.y).toBeGreaterThan(0);
+  expect(target!.y).toBeLessThan(barTop);
   await page.touchscreen.tap(target!.x, target!.y);
   await expect
     .poll(() => page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke?.stick))
     .toBe(target!.name);
+});
+
+test('@mobile Escape closes the drawer and Lower μ halves the friction', async ({ page }) => {
+  await openPanel(page, 'Scene');
+  await page.getByRole('combobox', { name: 'Scene' }).focus();
+  await page.keyboard.press('Escape');
+  await expect(panelsButton(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(panelsButton(page)).toBeFocused();
+
+  const friction = page.getByRole('button', { name: 'Lower μ' });
+  await expect(friction).toBeEnabled();
+  await friction.tap();
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.triggers!.globalFriction))
+    .toBeCloseTo(0.2, 6);
+});
+
+test('@mobile a pinch that starts on a stick never pokes it, and a later tap still does', async ({
+  page,
+}) => {
+  await page.getByRole('button', { name: 'Poke', exact: true }).tap();
+  const target = await page.evaluate(() => {
+    const h = window.__stickPhysics!;
+    const name = h.sim!.bodies[0]!.name.split('/')[0]!;
+    return { name, ...h.camera!.project(h.triggers!.segmentPosition(name, 4)!) };
+  });
+  // Two fingers, the first on the stick: Playwright's touchscreen only taps, so drive CDP.
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (
+    type: 'touchStart' | 'touchMove' | 'touchEnd',
+    points: { x: number; y: number; id: number }[],
+  ) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+  const first = { x: target.x, y: target.y, id: 1 };
+  const second = { x: target.x + 60, y: target.y - 60, id: 2 };
+  await touch('touchStart', [first]);
+  await touch('touchStart', [first, second]);
+  await touch('touchMove', [first, { ...second, x: second.x + 30, y: second.y - 30 }]);
+  await touch('touchEnd', [first]);
+  await touch('touchEnd', []);
+  // Let any poke reach the worker and come back before checking that none happened.
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke)).toBeUndefined();
+
+  // Every finger was forgotten: a one-finger tap pokes as usual.
+  await page.touchscreen.tap(target.x, target.y);
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke?.stick))
+    .toBe(target.name);
 });

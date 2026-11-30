@@ -4,8 +4,10 @@
  * Panels button opens and closes it; its header has a tab per panel and a Close button. On wide
  * screens the drawer takes no box (mobile.css) and none of this shows.
  *
- * The open state is a class on `#app` (`drawer-open`), so the stylesheet decides what it means at
- * each width; this module only keeps the state, the ARIA attributes and focus in step.
+ * The panels stay where they are in the page; the drawer is its header (`#panel-drawer`) plus
+ * whichever panel its tab selects. The state is on `#app` (class `drawer-open`, attribute
+ * `data-drawer-tab`), so the stylesheet decides what it means at each width; this module only
+ * keeps the state, the ARIA attributes and focus in step.
  */
 
 /**
@@ -38,6 +40,9 @@ export interface PanelDrawerHandle {
 export function bindPanelDrawer(): PanelDrawerHandle {
   const app = requireElement('#app', HTMLElement);
   const drawer = requireElement('#panel-drawer', HTMLElement);
+  const panels = ['#settings-panel', '#stick-panel', '#sim-panel'].map((id) =>
+    requireElement(id, HTMLElement),
+  );
   const toggleButton = requireElement('#quick-drawer', HTMLButtonElement);
   const closeButton = requireElement('#drawer-close', HTMLButtonElement);
   const quickBar = requireElement('#quick-bar', HTMLElement);
@@ -45,12 +50,15 @@ export function bindPanelDrawer(): PanelDrawerHandle {
   const media = window.matchMedia(COMPACT_QUERY);
 
   let open = false;
-  let tab: DrawerTab = isDrawerTab(drawer.dataset.tab) ? drawer.dataset.tab : 'scene';
+  let tab: DrawerTab = 'scene';
+  /** Whether focus is in the drawer: its header or one of its panels. */
+  const hasFocus = () =>
+    [drawer, ...panels].some((element) => element.contains(document.activeElement));
 
   const showState = () => {
     app.classList.toggle('drawer-open', open);
     toggleButton.setAttribute('aria-expanded', String(open));
-    drawer.dataset.tab = tab;
+    app.dataset.drawerTab = tab;
     for (const button of tabButtons) {
       button.setAttribute('aria-pressed', String(button.dataset.tab === tab));
     }
@@ -76,7 +84,7 @@ export function bindPanelDrawer(): PanelDrawerHandle {
       if (media.matches) focusTarget().focus();
     },
     hide() {
-      const hadFocus = drawer.contains(document.activeElement);
+      const hadFocus = hasFocus();
       open = false;
       showState();
       if (hadFocus && media.matches) toggleButton.focus();
@@ -97,10 +105,11 @@ export function bindPanelDrawer(): PanelDrawerHandle {
       showState();
     });
   }
-  // Escape closes the drawer from inside it (as long as nothing in it used the key first, such as
-  // a select's list or the replay's own Escape).
-  drawer.addEventListener('keydown', (event) => {
+  // Escape closes the drawer from inside it, unless something used the key first: a select's list,
+  // or the replay, whose Escape exits it (its document listener was added before this one).
+  document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || event.defaultPrevented || !open || !media.matches) return;
+    if (!hasFocus()) return;
     event.preventDefault();
     handle.hide();
   });

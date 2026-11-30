@@ -8,13 +8,9 @@
  * landscape (a coarse pointer and under 500 px tall). It must match `COMPACT_QUERY` in
  * src/ui/panel-drawer.ts; CSS cannot import it.
  *
- * Stacking on compact screens: the drawer is z-index 10 and the quick bar 11. A dialog that should
+ * Stacking on compact screens: the drawer (its header and panels) is z-index 10 and the quick bar 11. A dialog that should
  * cover both (the first-time help, #112) needs a z-index above 20.
  */
-
-.panel-drawer {
-  display: contents;
-}
 
 .drawer-header,
 .quick-bar {
@@ -95,37 +91,50 @@
     color: #fff;
   }
 
-  /* The drawer: a sheet over the lower part of the view, above the quick bar. */
-  .panel-drawer {
-    position: absolute;
-    right: 0;
-    bottom: var(--quick-bar-height);
-    left: 0;
-    z-index: 10;
-    display: flex;
-    flex-direction: column;
-    height: 50%;
-    max-height: calc(100% - var(--quick-bar-height) - 3rem);
-    border-radius: 0.75rem 0.75rem 0 0;
-    background: color-mix(in srgb, Canvas 96%, transparent);
-    color: CanvasText;
-    box-shadow: 0 -2px 8px rgb(0 0 0 / 25%);
-    overflow: hidden;
+  /*
+   * The drawer: a sheet over the lower part of the view (landscape: down the left side), above the
+   * quick bar. Its header (#panel-drawer) holds the tabs and Close; below it, the panel of the
+   * selected tab fills the rest of the sheet and scrolls. The panels keep their places in the page
+   * (no wrapper), so they are positioned here, each into the same box.
+   */
+  #app {
+    --sheet-top: 45%;
+    --sheet-left: 0px;
+    --sheet-right: 0px;
+    --drawer-header-height: 3.5rem;
   }
 
-  #app:not(.drawer-open) .panel-drawer {
+  .drawer-header,
+  #app .panel:is(.settings-panel, .stick-panel, .sim-panel) {
+    position: absolute;
+    right: var(--sheet-right);
+    left: var(--sheet-left);
+    z-index: 10;
+    box-sizing: border-box;
+    width: auto;
+    background: color-mix(in srgb, Canvas 96%, transparent);
+    color: CanvasText;
+  }
+
+  #app:not(.drawer-open) :is(.drawer-header, .settings-panel, .stick-panel, .sim-panel),
+  #app[data-drawer-tab='scene'] :is(.stick-panel, .sim-panel),
+  #app[data-drawer-tab='stick'] :is(.settings-panel, .sim-panel),
+  #app[data-drawer-tab='playback'] :is(.settings-panel, .stick-panel) {
     display: none;
   }
 
   .drawer-header {
+    top: var(--sheet-top);
     display: flex;
-    flex: none;
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
+    height: var(--drawer-header-height);
     padding: 0.25rem max(0.5rem, env(safe-area-inset-right)) 0.25rem
       max(0.5rem, env(safe-area-inset-left));
     border-bottom: 1px solid color-mix(in srgb, CanvasText 20%, transparent);
+    border-radius: 0.75rem 0.75rem 0 0;
+    box-shadow: 0 -2px 8px rgb(0 0 0 / 25%);
   }
 
   .drawer-tabs {
@@ -156,65 +165,63 @@
     font-size: 1.25rem;
   }
 
-  /* One panel at a time fills the rest of the drawer and scrolls. */
-  .panel-drawer .panel-stack {
-    display: contents;
-  }
-
-  .panel-drawer .panel {
-    position: static;
-    flex: 1 1 auto;
-    width: auto;
+  /* The selected panel: everything between the header and the quick bar. The :has() selector
+     outranks style.css's room for the debug overlay, which does not apply here. */
+  #app .panel:is(.settings-panel, .stick-panel, .sim-panel),
+  #app:has(.debug-overlay:not([hidden])) .panel:is(.settings-panel, .stick-panel, .sim-panel) {
+    top: calc(var(--sheet-top) + var(--drawer-header-height));
+    bottom: var(--quick-bar-height);
     max-width: none;
-    min-height: 0;
     max-height: none;
     padding: 0.75rem max(0.75rem, env(safe-area-inset-right)) 0.75rem
       max(0.75rem, env(safe-area-inset-left));
     border-radius: 0;
-    background: none;
     box-shadow: none;
     font-size: 0.9375rem;
     overflow-y: auto;
     overscroll-behavior: contain;
   }
 
-  .panel-drawer[data-tab='scene'] :is(.stick-panel, .sim-panel),
-  .panel-drawer[data-tab='stick'] :is(.settings-panel, .sim-panel),
-  .panel-drawer[data-tab='playback'] :is(.settings-panel, .stick-panel) {
-    display: none;
+  /* The scene settings and stick panels' wrapper takes no box here either. */
+  .panel-stack {
+    display: contents;
   }
 
   /* Touch-sized controls, and 16 px text in fields so focusing one does not zoom the page. */
-  .panel-drawer :is(input, select, textarea, button) {
+  #app .panel:not(.debug-overlay) :is(input, select, textarea, button) {
     font-size: 1rem;
   }
 
-  .panel-drawer button,
-  .panel-drawer select {
+  #app .panel:not(.debug-overlay) :is(button, select) {
     min-height: 2.75rem;
   }
 
-  .panel-drawer input[type='range'] {
+  #app .panel input[type='range'] {
     height: 2.75rem;
   }
 
-  .panel-drawer label.checkbox {
+  #app .panel label.checkbox {
     min-height: 2.75rem;
   }
 
-  .panel-drawer label.checkbox input {
+  #app .panel label.checkbox input {
     width: 1.25rem;
     height: 1.25rem;
   }
 
   /* Landscape: a sheet down the left side, so the bomb stays in view beside it. */
   @media (orientation: landscape) {
-    .panel-drawer {
-      top: 0;
-      right: auto;
+    #app {
+      --sheet-top: 0px; /* a length: it goes into calc() */
+      --sheet-right: auto;
+    }
+
+    .drawer-header,
+    #app .panel:is(.settings-panel, .stick-panel, .sim-panel) {
       width: min(24rem, 60%);
-      height: auto;
-      max-height: none;
+    }
+
+    .drawer-header {
       border-radius: 0 0.75rem 0 0;
     }
   }

@@ -124,6 +124,6 @@ default press is at the cap, so moving it off centre at once asks for less depth
 
 ## Phase 6: Verification
 
-- [ ] `npm run verify` clean
-- [ ] `npm run test:e2e` clean
-- [ ] Merge origin/main, push, open PR with `Closes #35`
+- [x] `npm run verify` clean
+- [x] `npm run test:e2e` clean (save-load spec updated for format version 4)
+- [x] Merge origin/main, push, open PR with `Closes #35`

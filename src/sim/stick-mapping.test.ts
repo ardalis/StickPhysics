@@ -14,6 +14,7 @@ import {
   SEGMENT_LONG_AXIS,
   STICK_SIM_TUNING,
   bendInertiaScaleFor,
+  jointDampingFor,
   jointFrequency,
   mapStickToSim,
   maxThicknessFor,
@@ -295,6 +296,28 @@ describe('simTuningFor: per-stick segment count and inertia scale (ADR 002)', ()
 
   it('rejects an invalid segment count', () => {
     expect(() => bendInertiaScaleFor(STICK_PRESETS.standard, 1)).toThrow(/segmentCount/);
+  });
+});
+
+describe('jointDampingFor', () => {
+  it('matches mapStickToSim at the play and settling ratios, for every preset', () => {
+    for (const def of Object.values(STICK_PRESETS)) {
+      const play = mapStickToSim(def);
+      for (const zeta of [
+        STICK_SIM_TUNING.playDampingRatio,
+        STICK_SIM_TUNING.settlingDampingRatio,
+      ]) {
+        const expected = mapStickToSim(def, { dampingRatio: zeta }).jointDamping;
+        // Same formula, computed in sim units instead of SI: equal up to float rounding.
+        expect(relativeError(jointDampingFor(play, zeta), expected)).toBeLessThan(1e-12);
+      }
+    }
+  });
+
+  it('rejects a damping ratio out of range', () => {
+    const params = mapStickToSim(STICK_PRESETS.standard);
+    expect(() => jointDampingFor(params, -0.1)).toThrow(RangeError);
+    expect(() => jointDampingFor(params, Number.NaN)).toThrow(RangeError);
   });
 });
 

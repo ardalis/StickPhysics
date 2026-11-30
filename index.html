@@ -20,7 +20,7 @@
       ></canvas>
       <!-- Narrow screens stack these two panels in one scrolling column (style.css). -->
       <div class="panel-stack">
-        <section class="panel" aria-label="Scene settings">
+        <section class="panel settings-panel" aria-label="Scene settings">
           <label>
             Scene
             <select id="scene-preset" disabled></select>
@@ -37,6 +37,64 @@
               Remove one to release the stick: click it in the view, press its number key, or use
               its Remove button. Reset simulation bends it again; Save state first to return to the
               held bend directly.
+            </p>
+          </section>
+          <section id="builder" class="builder" aria-labelledby="builder-heading" hidden>
+            <h2 id="builder-heading">Build</h2>
+            <div class="builder-add">
+              <button id="builder-add" type="button" aria-describedby="builder-add-help">
+                Add stick
+              </button>
+              <span id="builder-add-help" class="hint"></span>
+            </div>
+            <div class="button-row">
+              <button id="builder-undo" type="button" aria-keyshortcuts="Control+Z Meta+Z">
+                Undo
+              </button>
+              <button
+                id="builder-redo"
+                type="button"
+                aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y"
+              >
+                Redo
+              </button>
+              <button id="builder-settle" type="button">Settle</button>
+            </div>
+            <progress
+              id="builder-progress"
+              class="builder-progress"
+              aria-label="Settling"
+              max="1"
+              value="0"
+              hidden
+            ></progress>
+            <p id="builder-status" class="hint" role="status"></p>
+            <svg id="builder-plan" class="builder-plan" aria-hidden="true"></svg>
+            <p id="builder-empty" class="hint">No sticks yet. Add one to start building.</p>
+            <fieldset id="builder-sticks" class="builder-sticks">
+              <legend>Sticks</legend>
+              <div id="builder-list" class="builder-list"></div>
+            </fieldset>
+            <fieldset
+              id="builder-editor"
+              class="builder-editor"
+              aria-describedby="builder-nudge-help"
+            >
+              <legend id="builder-editor-legend">Stick</legend>
+              <div id="builder-fields" class="builder-fields"></div>
+              <p id="builder-field-error" class="error" aria-live="polite" hidden></p>
+              <label class="checkbox">
+                <input id="builder-held" type="checkbox" />
+                Hold in place
+              </label>
+              <div class="button-row">
+                <button id="builder-duplicate" type="button">Duplicate</button>
+                <button id="builder-delete" type="button" aria-keyshortcuts="Delete">Delete</button>
+              </div>
+            </fieldset>
+            <p id="builder-nudge-help" class="hint">
+              Up and down arrows nudge a field, Shift nudges further. Click a stick in the view or
+              the top view to select it.
             </p>
           </section>
           <label>

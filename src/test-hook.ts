@@ -4,7 +4,9 @@
 import type { Vec3 } from './sim/math';
 import type { SurfaceId } from './sim/ground';
 import type { PressSide } from './sim/press-points';
+import type { StickPose } from './sim/scene-description';
 import type { ScenePreset } from './sim/scene-presets';
+import type { BuildPhase } from './sim/scene-settler';
 import type { StickDefinition } from './sim/stick-definition';
 
 export type PhysicsStatus = 'loading' | 'ready' | 'error';
@@ -61,6 +63,24 @@ export interface SimTestHook {
   readonly pressRampComplete: boolean;
 }
 
+/** The stick bomb builder (#12). Poses in sim units (cm, rad). */
+export interface BuilderTestHook {
+  readonly phase: BuildPhase;
+  /** 0–1 while settling. */
+  readonly settleProgress: number;
+  readonly selectedId: string | undefined;
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  /** The scene description being built. */
+  readonly sticks: readonly {
+    readonly id: string;
+    /** The definition's name, e.g. "Standard". */
+    readonly size: string;
+    readonly held: boolean;
+    readonly pose: StickPose;
+  }[];
+}
+
 export interface CameraTestHook {
   readonly position: Vec3;
   readonly target: Vec3;
@@ -72,6 +92,8 @@ export interface StickPhysicsTestHook {
   sim?: SimTestHook;
   /** Present when 3D rendering started. Render units (m), not sim units. */
   camera?: CameraTestHook;
+  /** The builder's description and Settle phase (always present; empty until used). */
+  builder?: BuilderTestHook;
 }
 
 declare global {

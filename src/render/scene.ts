@@ -52,18 +52,25 @@ export type StickViewParameters = Pick<
   'length' | 'segmentLength' | 'segmentHalfExtents' | 'endRadius'
 >;
 
+/** Changes a stick view after it was added (#12: the builder highlights the selected stick). */
+export interface StickViewHandle {
+  setColor(color: THREE.ColorRepresentation): void;
+}
+
 export interface SceneHandle {
   /** Adds a box mesh that follows `source` on every {@link render}. Sizes are sim units (cm). */
   addBoxView(source: PoseSource, halfExtentsSim: Vec3, color?: THREE.ColorRepresentation): void;
   /**
    * Adds a smooth, rounded-end stick mesh that bends with `source`'s segments on every
    * {@link render} (no segment seams). Sizes are sim units (cm), from `mapStickToSim`.
+   * `onPick` runs when the user clicks the stick (press points take precedence).
    */
   addStickView(
     source: StickPoseSource,
     params: StickViewParameters,
     color?: THREE.ColorRepresentation,
-  ): void;
+    onPick?: () => void,
+  ): StickViewHandle;
   /**
    * Adds a press point (#10): a capsule and an arrow showing the force's direction, with a
    * length proportional to its size. `read()` is called on every {@link render}; once it says
@@ -101,6 +108,8 @@ const CAMERA_TARGET = new THREE.Vector3(0, 0.01, 0);
 const KEY_ZOOM_STEP = 1.15;
 
 export const STICK_COLOR = 0xd8b27c; // birch
+/** The builder's selected stick (#12): a clear blue against birch and the ground. */
+export const SELECTED_STICK_COLOR = 0x6f9fe0;
 const PRESS_POINT_COLOR = 0x3f6fb5;
 /** Arrow colour while the press point touches the stick, and while it does not. */
 const ARROW_COLOR_LOADED = 0xc0392b;
@@ -186,6 +195,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     source: StickPoseSource;
     deformer: StickMeshDeformer;
     geometry: THREE.BufferGeometry;
+    mesh: THREE.Mesh;
+    onPick: (() => void) | undefined;
   }[] = [];
   const pressViews: {
     read: () => PressPointViewState;
@@ -261,8 +272,10 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   let downAt: { x: number; y: number } | undefined;
-  const pickAt = (event: PointerEvent) => {
-    if (pressViews.length === 0) return undefined;
+  /** What a click at the pointer would pick: a press point first, else a pickable stick. */
+  const pickAt = (event: PointerEvent): { onPick: () => void } | undefined => {
+    const pickableSticks = stickViews.filter((v) => v.onPick);
+    if (pressViews.length === 0 && pickableSticks.length === 0) return undefined;
     const rect = canvas.getBoundingClientRect();
     pointer.set(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
@@ -270,8 +283,14 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     );
     raycaster.setFromCamera(pointer, camera);
     const targets = pressViews.filter((v) => v.group.visible).map((v) => v.hit);
-    const hit = raycaster.intersectObjects(targets, false)[0];
-    return hit && pressViews.find((v) => v.hit === hit.object);
+    const pressHit = raycaster.intersectObjects(targets, false)[0];
+    if (pressHit) return pressViews.find((v) => v.hit === pressHit.object);
+    const stickHit = raycaster.intersectObjects(
+      pickableSticks.map((v) => v.mesh),
+      false,
+    )[0];
+    const stick = stickHit && pickableSticks.find((v) => v.mesh === stickHit.object);
+    return stick?.onPick ? { onPick: stick.onPick } : undefined;
   };
   const onPointerDown = (event: PointerEvent) => {
     downAt = event.button === 0 ? { x: event.clientX, y: event.clientY } : undefined;
@@ -325,7 +344,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       viewObjects.push(mesh);
       viewDisposables.push(geometry, material);
     },
-    addStickView(source, params, color = STICK_COLOR) {
+    addStickView(source, params, color = STICK_COLOR, onPick) {
       const template = buildStickMeshTemplate({
         length: params.length,
         segmentLength: params.segmentLength,
@@ -347,10 +366,15 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       mesh.receiveShadow = true;
       scene.add(mesh);
       const deformer = new StickMeshDeformer(template, params.segmentLength);
-      stickViews.push({ source, deformer, geometry });
+      stickViews.push({ source, deformer, geometry, mesh, onPick });
       viewObjects.push(mesh);
       viewDisposables.push(geometry, material);
       syncViews(); // valid geometry (and bounds) before the first frame
+      return {
+        setColor(c) {
+          material.color.set(c);
+        },
+      };
     },
     addPressPointView(read, shape, onPick) {
       const group = new THREE.Group();

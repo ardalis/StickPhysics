@@ -30,6 +30,7 @@ import type { StickDefinition } from './stick-definition';
 import {
   SEGMENT_BEND_AXIS,
   SEGMENT_LONG_AXIS,
+  jointDampingFor,
   mapStickToSim,
   type StickSimOptions,
   type StickSimParameters,
@@ -69,6 +70,8 @@ export interface SegmentPose {
 /** A segmented stick in a {@link PhysicsWorld}. It does not own the world. */
 export class SegmentedStick {
   private removed = false;
+  private isHeld = false;
+  private zeta: number;
 
   /** @internal Use {@link createStick}. */
   constructor(
@@ -79,7 +82,70 @@ export class SegmentedStick {
     /** `joints[i]` connects `segments[i]` and `segments[i + 1]`. */
     readonly joints: readonly SimConstraint[],
     readonly collisionGroup: number,
-  ) {}
+  ) {
+    this.zeta = params.dampingRatio;
+  }
+
+  /** Whether the stick is held in place (see {@link setHeld}). */
+  get held(): boolean {
+    return this.isHeld;
+  }
+
+  /**
+   * Holds the stick where it is, or releases it (#12). A held stick's segments are kinematic and
+   * at rest: gravity and contacts do not move them, but dynamic bodies still collide with them.
+   * Releasing makes them dynamic again with their current velocities, which for a held stick
+   * are zero (or whatever a just-restored snapshot set). Jolt snapshots do not record motion
+   * types, so after a restore the owner re-applies this (see `SceneSettler`).
+   */
+  setHeld(held: boolean): void {
+    this.assertAlive();
+    const J = this.world.jolt;
+    const bodies = this.world.bodyInterface;
+    withTemps(J, (t) => {
+      const zero = t.vec3(vec3(0, 0, 0));
+      for (const segment of this.segments) {
+        const id = segment.jolt.GetID();
+        if (held) {
+          bodies.SetLinearAndAngularVelocity(id, zero, zero);
+          bodies.SetMotionType(id, J.EMotionType_Kinematic, J.EActivation_Activate);
+        } else {
+          bodies.SetMotionType(id, J.EMotionType_Dynamic, J.EActivation_Activate);
+        }
+      }
+    });
+    this.isHeld = held;
+  }
+
+  /** The hinges' current damping ratio ζ (see {@link setDampingRatio}). */
+  get dampingRatio(): number {
+    return this.zeta;
+  }
+
+  /**
+   * Sets the hinges' damping ratio ζ, e.g. `STICK_SIM_TUNING.settlingDampingRatio` while a bomb
+   * settles and `playDampingRatio` afterwards (#12). Stiffness is unchanged. Jolt snapshots do not
+   * record spring settings, so after a restore the owner re-applies this.
+   */
+  setDampingRatio(dampingRatio: number): void {
+    this.assertAlive();
+    const damping = jointDampingFor(this.params, dampingRatio);
+    const J = this.world.jolt;
+    for (const joint of this.joints) {
+      J.castObject(joint.jolt, J.HingeConstraint).GetMotorSettings().mSpringSettings.mDamping =
+        damping;
+    }
+    this.zeta = dampingRatio;
+  }
+
+  /** The hinges' spring damping as Jolt has it, sim units; for tests and diagnostics. */
+  jointDampings(): number[] {
+    const J = this.world.jolt;
+    return this.joints.map(
+      (joint) =>
+        J.castObject(joint.jolt, J.HingeConstraint).GetMotorSettings().mSpringSettings.mDamping,
+    );
+  }
 
   get isRemoved(): boolean {
     return this.removed;
@@ -129,6 +195,10 @@ export class SegmentedStick {
     for (const segment of this.segments) sum = addVec3(sum, segment.position());
     const n = this.segments.length;
     return vec3(sum.x / n, sum.y / n, sum.z / n);
+  }
+
+  private assertAlive(): void {
+    if (this.removed) throw new Error('SegmentedStick: stick was removed from its world.');
   }
 
   /** Removes the hinges and segments from the world. Safe to call twice. */

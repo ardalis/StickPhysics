@@ -66,6 +66,7 @@ export {
   DemoScene,
   DEMO_STICK,
   THREE_POINT_BEND,
+  threePointBendFor,
   type DemoSceneOptions,
   type SceneBody,
   type SceneStick,

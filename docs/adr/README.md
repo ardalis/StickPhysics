@@ -10,3 +10,4 @@ append-only: a decision that changes gets a new ADR that supersedes the old one.
 - [ADR 004 - Twisting Joints for Woven Sticks, Read Friction From Jolt's Contact Cache](adr-004-twisting-joints-for-woven-sticks.md)
 - [ADR 005 - Hinges Stay the Default Joint, Twisting Joints Only for Woven and Bent Sticks](adr-005-hinges-stay-the-default-joint.md)
 - [ADR 006 - Physics Runs in a Web Worker Behind a Batched Command Protocol](adr-006-physics-in-a-web-worker.md)
+- [ADR 007 - Freeze Settled Scenes, Settle Out of Sight, and Ship Settled Woven Bombs](adr-007-freeze-settled-scenes.md)

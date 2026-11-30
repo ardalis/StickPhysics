@@ -78,6 +78,10 @@ export interface SimTestHook {
   readonly stability: StabilitySnapshot | undefined;
   /** The woven bomb's loading phase (`basket-weave` scene only, #15): `unsettled` if it gave up (#84). */
   readonly weavePhase: WeavePhase | undefined;
+  /** Settled and frozen (#131): no physics step runs, so `frameCount` and the poses stay put. */
+  readonly frozen: boolean;
+  /** Settle runs hidden (#131, outside debug mode): the poses shown are from before it. */
+  readonly preparing: boolean;
 }
 
 /** Explosion triggers (#15). Friction is the sticks' Jolt coefficient (unitless). */

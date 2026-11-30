@@ -17,6 +17,9 @@ labeled `story` and the tasks that implement them are their sub-issues.
   It must pass before any PR is opened. (Defined by the scaffolding issue; if it does not exist
   yet, that issue is the first one to implement.)
 - `npm run dev` — local dev server
+- `npm run bake:settled` — regenerates the shipped settled woven bomb states
+  (`src/sim/settled-states.data.ts`, ADR 007). Run it after any change to the physics; until then
+  `settled-states.test.ts` fails.
 - `npm run test:e2e` — Playwright tests. Each local run builds into its own gitignored
   `.e2e-dist/<port>-<pid>/` and serves it on a free port, so parallel worktrees never share a
   server (#45) and two runs in one checkout never rebuild each other's files (#53); `dist/` is

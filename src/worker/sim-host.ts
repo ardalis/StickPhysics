@@ -4,12 +4,22 @@
  * bomb's loader events (#15) and the user's friction settings, applies the main thread's command
  * batches, advances by wall-clock time, and produces the state messages the main thread mirrors.
  *
+ * **Freeze and hidden Settle (#131, ADR 007).** A scene that ends Settle at rest (the woven bomb
+ * armed, the builder settled) is frozen (`SimController.freeze`): nothing steps until a command
+ * changes the scene (poke, friction, surface, gravity, a press point, Step), and a Reset to the
+ * settled state freezes it again. A scene thawed that way freezes again once it is back at rest.
+ * Outside debug mode (the overlay hidden) Settle runs hidden, as fast as the machine allows: the
+ * snapshot keeps the poses from before it, nothing is recorded, and `preparing` says so. The
+ * woven bomb starts from a settled state when one is known for its options (shipped, or armed
+ * earlier this session).
+ *
  * Headless: no DOM and no worker globals. `physics.worker.ts` wires it to `postMessage` and a
  * timer; Vitest drives it in-process. Jolt must be loaded before a scene is built.
  */
 import { ReplaySession, type ReplayStickSource } from '../app/replay';
 import { readContacts, summarizeFriction } from '../sim/contact-forces';
 import { DemoScene } from '../sim/demo-scene';
+import { EquilibriumDetector } from '../sim/equilibrium';
 import { ExplosionDetector } from '../sim/explosion';
 import { totalKineticEnergy } from '../sim/energy';
 import { isInWorld } from '../sim/ground';
@@ -23,6 +33,13 @@ import {
   type PressPointState,
 } from '../sim/press-points';
 import { SceneSettler } from '../sim/scene-settler';
+import {
+  SettledStateCache,
+  decodeSettledState,
+  encodeSettledState,
+  settledStateKey,
+} from '../sim/settled-states';
+import { BAKED_SETTLED_STATES } from '../sim/settled-states.data';
 import { SimController } from '../sim/sim-controller';
 import { mapStickToSim } from '../sim/stick-mapping';
 import type { SegmentedStick } from '../sim/stick-body';
@@ -56,6 +73,11 @@ import {
 export const STEP_BUDGET_SECONDS = 0.025;
 /** How often the stability readout's contact friction is re-read while tracked, s (#13). */
 export const STABILITY_REFRESH_SECONDS = 0.25;
+/**
+ * Wall-clock time one tick may spend on a hidden Settle, s (#131): long enough that the per-tick
+ * work (a state message) is noise, short enough that a command waits at most this long.
+ */
+export const HIDDEN_SETTLE_BUDGET_SECONDS = 0.05;
 /** Commands that change no energy or contact: the stats read can stay throttled. */
 const SETTINGS_ONLY: ReadonlySet<Command['type']> = new Set([
   'timeScale',
@@ -88,6 +110,17 @@ interface HostedScene {
   readonly pressState: readonly (() => RecordedPressPointState)[];
   readonly settler: SceneSettler | undefined;
   readonly unbindSettler: (() => void) | undefined;
+  /**
+   * While Settle runs hidden (#131): the poses shown instead of the moving ones, and the pose
+   * version they had. Undefined otherwise.
+   */
+  hidden: { readonly poses: Float64Array; readonly poseVersion: number } | undefined;
+  /** Whether the scene has been frozen since it was built: a thawed one may freeze again at rest. */
+  freezable: boolean;
+  /** Whether the saved state Reset returns to was taken at rest (frozen): Reset freezes it again. */
+  savedAtRest: boolean;
+  /** Stops the watch that freezes a thawed scene once it is back at rest. */
+  stopRestWatch: (() => void) | undefined;
   /** Floats of each stick's poses start here in `poses`. */
   readonly offsets: readonly number[];
   readonly floats: number;
@@ -107,6 +140,8 @@ export class SimHost {
   /** "Slow motion on explosion" (#15), its detector (one for every scene: its count adds up), and
    * the frame it last sampled (NaN: sample the next one). */
   private autoSlowMotion = false;
+  /** Settled woven bomb states: the shipped ones and every bomb armed this session (#131). */
+  private readonly settledStates = new SettledStateCache(BAKED_SETTLED_STATES);
   private readonly detector = new ExplosionDetector();
   private explosionFrame = Number.NaN;
   private friction: {
@@ -161,17 +196,26 @@ export class SimHost {
     const h = this.hosted;
     if (!h || this.failed) return;
     try {
-      const before = h.demo.world.time;
-      const playing = h.controller.playing;
-      h.controller.advance(realDtSeconds);
-      if (playing && h.controller.playing) this.measurePace(h, realDtSeconds, before);
-      else this.resetPace();
+      if (this.preparing(h)) {
+        this.settleHidden(h);
+        this.resetPace();
+      } else {
+        this.endHidden(h);
+        const before = h.demo.world.time;
+        const playing = h.controller.playing && !h.controller.frozen;
+        h.controller.advance(realDtSeconds);
+        if (playing && h.controller.playing) this.measurePace(h, realDtSeconds, before);
+        else this.resetPace();
+      }
       this.sampleExplosion(h);
       h.session.update(realDtSeconds);
       const outcome = h.settler?.update();
       if (outcome) {
         // Only a structure at rest is worth returning to; an unsettled one keeps running.
-        if (outcome.settled) h.controller.saveState();
+        if (outcome.settled) {
+          h.controller.saveState();
+          h.savedAtRest = true;
+        }
         this.emit(h.id, {
           type: 'settled',
           outcome,
@@ -192,10 +236,11 @@ export class SimHost {
     let snapshot: Snapshot | undefined;
     if (h && !this.failed) {
       const replayKey = h.session.renderKey;
-      const build = h.settler ? `${h.settler.phase}` : '';
+      const build = `${h.settler?.phase ?? ''}:${h.controller.frozen}:${h.hidden !== undefined}`;
       // While something moves, α moves on every tick even without a new frame (slow motion):
       // the views draw between frames by it (#30), so it is worth a message.
-      const alpha = h.controller.posesMoving ? h.controller.interpolationAlpha : undefined;
+      const alpha =
+        !h.hidden && h.controller.posesMoving ? h.controller.interpolationAlpha : undefined;
       const changed =
         this.dirty ||
         h.demo.world.frameCount !== this.sentFrame ||
@@ -242,6 +287,8 @@ export class SimHost {
       return;
     }
     if (command.type === 'overlay') {
+      // Debug mode (#131): Settle shows while the overlay does. A hidden Settle under way turns
+      // visible on the next tick (and the other way round).
       this.overlay = command.on;
       if (this.hosted) {
         this.hosted.controller.countContacts = command.on;
@@ -259,12 +306,18 @@ export class SimHost {
     }
     if (command.type === 'recording') {
       this.recording = command.on;
-      if (this.hosted) this.hosted.recorder.enabled = command.on;
+      // Not during a hidden Settle (#131): it turns back on when that ends.
+      if (this.hosted && !this.hosted.hidden) this.hosted.recorder.enabled = command.on;
       return;
     }
     if (command.type === 'friction') {
+      const before = this.effectiveFriction();
       this.friction = { global: command.global, overrides: command.overrides };
-      if (this.hosted) this.applyFriction(this.hosted);
+      if (this.hosted) {
+        // Lowering (or raising) friction changes the scene; the same settings again do not.
+        if (this.effectiveFriction() !== before) this.thaw(this.hosted);
+        this.applyFriction(this.hosted);
+      }
       return;
     }
     const h = this.hosted;
@@ -284,31 +337,37 @@ export class SimHost {
         controller.pause();
         break;
       case 'step':
+        if (!controller.playing) this.thaw(h);
         controller.stepOnce();
         this.sampleExplosion(h);
         break;
       case 'save':
         controller.saveState();
+        h.savedAtRest = controller.frozen;
         break;
       case 'reset':
         controller.reset();
         break;
       case 'clearSaved':
+        h.savedAtRest = false;
         controller.clearSavedState();
         break;
       case 'timeScale':
         controller.timeScale = command.value;
         break;
       case 'surface':
+        if (command.surface !== demo.surface) this.thaw(h);
         demo.setSurface(command.surface);
         break;
       case 'gravity':
+        if (command.gravitySI !== demo.gravitySI) this.thaw(h);
         demo.setGravitySI(command.gravitySI);
         break;
       case 'poke':
         this.poke(h, command);
         break;
       case 'removePressPoint':
+        this.thaw(h);
         demo.pressPoints?.removeIndex(command.index);
         break;
       case 'settle':
@@ -404,6 +463,10 @@ export class SimHost {
         offsets,
         floats,
         segments: floats / SEGMENT_POSE_STRIDE,
+        hidden: undefined,
+        freezable: false,
+        savedAtRest: false,
+        stopRestWatch: undefined,
       };
       this.applyFriction(next);
     } catch (error) {
@@ -423,6 +486,7 @@ export class SimHost {
     this.hosted = next;
     this.fullStats = undefined;
     this.bindEvents(next);
+    this.startSettled(next);
     this.forgetExplosion();
     this.sampleExplosion(next);
     this.pendingInfo = sceneInfo(next);
@@ -434,6 +498,10 @@ export class SimHost {
     controller.onReset((target) => {
       // The weave loader (bound before this) has re-applied its phase: loading means own μ.
       this.applyFriction(h);
+      // Back to the settled state: frozen again (the reset thawed it). Anything else runs.
+      h.stopRestWatch?.();
+      h.stopRestWatch = undefined;
+      if (target === 'saved' && h.savedAtRest && this.atRestPhase(h)) this.freeze(h);
       this.fullStats = undefined;
       // The restored state is quiet again: sample it now, so a poke right after the reset (in the
       // same batch, before any tick) finds the detector armed (#108).
@@ -443,7 +511,23 @@ export class SimHost {
     });
     demo.weave?.onFinish((outcome) => {
       this.applyFriction(h);
+      if (outcome.settled) {
+        // On the frame it armed (the loader has saved it): remember the state for the next load
+        // of this bomb, and freeze.
+        h.savedAtRest = true;
+        const key = settledStateKey(demo);
+        if (key) {
+          this.settledStates.set(
+            encodeSettledState(key, demo.world.serializeState(), demo.weave!.capture()),
+          );
+        }
+        this.freeze(h);
+      }
       this.emit(h.id, { type: 'weaveFinished', outcome });
+    });
+    // The builder's Settle freezes on the frame it ends at rest; `tick` saves that state.
+    h.settler?.onFinish((outcome) => {
+      if (outcome.settled) this.freeze(h);
     });
     session.onChange((state, reason) => {
       this.emit(
@@ -451,6 +535,117 @@ export class SimHost {
         reason === undefined ? { type: 'replay', state } : { type: 'replay', state, reason },
       );
     });
+  }
+
+  /**
+   * A woven bomb whose options have a settled state (shipped, or armed earlier this session)
+   * starts from it, armed, saved and frozen, as if it had just armed (#131). A state Jolt refuses
+   * (another build) is dropped, and the bomb loads by settling.
+   */
+  private startSettled(h: HostedScene): void {
+    const { demo, controller } = h;
+    const loader = demo.weave;
+    const key = settledStateKey(demo);
+    const stored = key === undefined ? undefined : this.settledStates.get(key);
+    if (!loader || !stored || loader.phase !== 'loading') return;
+    const { world, settler } = decodeSettledState(stored);
+    if (!demo.world.restoreSerializedState(world)) {
+      this.settledStates.delete(stored.key);
+      return;
+    }
+    loader.restore(settler);
+    // As arming does (`WeaveLoader.bind`): Reset returns here.
+    controller.saveState();
+    h.savedAtRest = true;
+    this.applyFriction(h);
+    this.freeze(h);
+    this.forgetExplosion();
+    this.sampleExplosion(h);
+    if (loader.outcome) this.emit(h.id, { type: 'weaveFinished', outcome: loader.outcome });
+  }
+
+  /** Whether `h` is in a settled state: the woven bomb armed, or the builder settled. */
+  private atRestPhase(h: HostedScene): boolean {
+    return h.demo.weave?.phase === 'armed' || h.settler?.phase === 'settled';
+  }
+
+  /** Whether `h` is settling: the woven bomb loading, or the builder's Settle running. */
+  private settling(h: HostedScene): boolean {
+    return h.demo.weave?.phase === 'loading' || h.settler?.phase === 'settling';
+  }
+
+  /** Whether Settle runs hidden now (#131): settling outside debug mode. */
+  private preparing(h: HostedScene): boolean {
+    return !this.overlay && this.settling(h);
+  }
+
+  /**
+   * Runs a hidden Settle for up to {@link HIDDEN_SETTLE_BUDGET_SECONDS}, playing or paused, at
+   * whatever speed the machine allows; the snapshot shows the poses from before it.
+   */
+  private settleHidden(h: HostedScene): void {
+    if (!h.hidden) {
+      const poses = new Float64Array(h.floats);
+      h.demo.sticks.forEach((s, i) => {
+        const o = h.offsets[i]!;
+        s.stick.readSegmentPoses(poses.subarray(o, o + s.stick.segmentCount * SEGMENT_POSE_STRIDE));
+      });
+      h.hidden = { poses, poseVersion: h.controller.poseVersion };
+      // Nothing to replay: a disabled recorder clears itself on the next step.
+      h.recorder.enabled = false;
+    }
+    h.controller.fastForward(
+      () => !this.preparing(h) || h.controller.frozen,
+      HIDDEN_SETTLE_BUDGET_SECONDS,
+      this.options.now,
+    );
+    if (!this.preparing(h)) this.endHidden(h);
+  }
+
+  /** Shows the live poses again after a hidden Settle, and records again if the user asked. */
+  private endHidden(h: HostedScene): void {
+    if (!h.hidden) return;
+    h.hidden = undefined;
+    h.recorder.enabled = this.recording;
+    this.dirty = true;
+  }
+
+  /** Freezes `h` (#131): no step until a change thaws it. */
+  private freeze(h: HostedScene): void {
+    h.stopRestWatch?.();
+    h.stopRestWatch = undefined;
+    h.freezable = true;
+    h.controller.freeze();
+    this.dirty = true;
+  }
+
+  /**
+   * Thaws a frozen `h` before a change (#131), and watches it: once every body is back at rest
+   * (the equilibrium detector's rest speed, held for its settle time) it freezes again, so a
+   * change that leaves the scene standing, or an explosion that has run its course, does not
+   * keep it stepping. A scene still settling is left to Settle.
+   */
+  private thaw(h: HostedScene): void {
+    if (!h.controller.frozen) return;
+    h.controller.thaw();
+    this.dirty = true;
+    if (!h.freezable || h.stopRestWatch) return;
+    const world = h.demo.world;
+    const detector = new EquilibriumDetector(() => world.allBodies());
+    const stop = world.onAfterStep(() => {
+      if (this.settling(h)) {
+        detector.reset();
+        return;
+      }
+      detector.update(world.time);
+      if (detector.settled) this.freeze(h);
+    });
+    h.stopRestWatch = () => stop();
+  }
+
+  /** The friction the user's settings give, as a comparable string. */
+  private effectiveFriction(): string {
+    return JSON.stringify(this.friction);
   }
 
   /**
@@ -476,6 +671,7 @@ export class SimHost {
     // The state before the push, if no tick has sampled it yet (#108): otherwise a poke right
     // after a reset would leave the detector unarmed, and the bomb would go off unnoticed.
     this.sampleExplosion(h);
+    this.thaw(h);
     const result = pokeStick(entry.stick, c.point, impulse);
     this.emit(h.id, { type: 'poked', stick: entry.name, segment: result.segmentIndex });
   }
@@ -521,11 +717,14 @@ export class SimHost {
     const { controller, demo, session } = h;
     const world = demo.world;
     const replaying = session.active;
-    const poses = new Float64Array(h.floats);
-    h.sources.forEach((source, i) => {
-      const o = h.offsets[i]!;
-      source.readSegmentPoses(poses.subarray(o, o + source.segmentCount * SEGMENT_POSE_STRIDE));
-    });
+    const hidden = h.hidden;
+    const poses = hidden ? hidden.poses.slice() : new Float64Array(h.floats);
+    if (!hidden) {
+      h.sources.forEach((source, i) => {
+        const o = h.offsets[i]!;
+        source.readSegmentPoses(poses.subarray(o, o + source.segmentCount * SEGMENT_POSE_STRIDE));
+      });
+    }
     let livePoses: Float64Array | undefined;
     if (replaying) {
       livePoses = new Float64Array(h.floats);
@@ -573,9 +772,11 @@ export class SimHost {
       simSpeed: controller.simSpeed,
       isBehind: controller.playing && controller.loop.isBehind,
       keepingUp: !controller.playing || this.pace.keepingUp,
-      alpha: controller.interpolationAlpha,
-      poseVersion: controller.poseVersion,
-      posesMoving: controller.posesMoving,
+      alpha: hidden ? undefined : controller.interpolationAlpha,
+      poseVersion: hidden ? hidden.poseVersion : controller.poseVersion,
+      posesMoving: hidden ? false : controller.posesMoving,
+      frozen: controller.frozen,
+      preparing: hidden !== undefined,
       savedTime: saved,
       savedFrame: saved === undefined ? undefined : Math.round(saved / world.frameDt),
       stats: this.stats(h),
@@ -709,6 +910,7 @@ function sceneInfo(h: HostedScene): SceneInfo {
 }
 
 function disposeScene(h: HostedScene): void {
+  h.stopRestWatch?.();
   h.session.dispose();
   h.unbindSettler?.();
   h.recorder.dispose();

@@ -60,5 +60,11 @@ export function wovenBombOutcomeMessage(outcome: SettleOutcome, label?: string):
   );
 }
 
+/**
+ * The Explosion panel's status line while the woven bomb settles out of sight (#131, outside
+ * debug mode). It stays the same until loading ends, so the live region announces it once.
+ */
+export const WOVEN_BOMB_PREPARING = 'Preparing the bomb…';
+
 /** The Explosion panel's status line while the woven bomb loads again after a Reset. */
 export const WOVEN_BOMB_RELOADING = 'Loading the bomb again…';

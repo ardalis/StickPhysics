@@ -61,4 +61,4 @@ is ignored there.
 ### 5. Verification
 
 - [x] `npm run verify` passes; `npm run test:e2e` 89/89 on the first full run (incl. mobile projects). Two later full runs, with other worktrees running e2e at the same time, failed 3–4 woven-bomb `explosion.spec` tests on the 90 s arm timeout; they pass when rerun on their own. CPU starvation, tracked in #138.
-- [ ] CI green
+- [x] CI green (2/2 checks on cda6d33)

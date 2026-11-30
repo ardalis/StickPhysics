@@ -10,13 +10,13 @@
  * - **On the stick**: no point farther out than the default layout's supports (6% of the length
  *   from each end). That overhang keeps an end on its support while the bend draws it in: 1.2% of
  *   the span at #50's cap for a centred press, and (∫θ²/2 with θ ≤ 0.3 rad) at most ≈ 4.5% of the
- *   distance to the press for the steepest off-centre one.
+ *   distance to the press for a steep off-centre one.
  * - **Spacing**: neighbours at least {@link minPressSpacing} apart, so their capsules do not
  *   overlap and at least one joint lies between them (a segmented stick only bends at joints).
  * - **Opposing**: at least one point above and one below, and at least one with depth > 0.
  * - **Enclosed and capped**: a point with depth > 0 must lie between two points on the other
  *   side (otherwise it levers the stick off its other points), and its depth is at most
- *   {@link maxPressDepth}: #50's cap generalised to an off-centre press.
+ *   {@link maxPressDepth}: #50's cap generalised to off-centre and chained presses.
  *
  * The centring guide (#55) goes on one point only, the layout's main press ({@link mainPressIndex}):
  * two guides would both fix the stick along its length and fight the bend's draw-in.
@@ -102,12 +102,16 @@ const BEND_PEAK_STRAIN = 0.006;
  */
 export const BEND_MAX_DEPTH_FRACTION = 0.1;
 /**
- * The steepest slope #50's cap allows at a support, rad: 3δ/span at δ = 0.1·span. A user layout's
- * presses are held to it wherever they are ({@link maxPressDepth}).
+ * Steepest chord #50's cap allows between a press and its support, rad: δ/(span/2) at
+ * δ = 0.1·span. A user layout's presses are held to it wherever they are ({@link maxPressDepth}).
  */
-export const MAX_SUPPORT_SLOPE = 3 * BEND_MAX_DEPTH_FRACTION;
-/** Slack on the depth cap, cm (0.1 µm): the default layout's depths are rounded to it. */
-const DEPTH_CAP_SLACK = 1e-5;
+export const MAX_CHORD_SLOPE = 2 * BEND_MAX_DEPTH_FRACTION;
+/**
+ * Slack on every limit, cm (5 µm): half the 0.01 mm the editor's fields show, so retyping a shown
+ * value (a support at the edge of its reach shows rounded up) is accepted. Far below anything the
+ * physics notices.
+ */
+const LIMIT_SLACK = 5e-4;
 
 const stickLength = (def: StickDefinition) => lengthToSim(mmToMetres(def.lengthMm));
 
@@ -185,26 +189,30 @@ export function minPressSpacing(def: StickDefinition): number {
  * The deepest point `index` of `layout` may press, cm, or undefined if it does not lie between
  * two points on the other side.
  *
- * #50's cap keeps the slope at the supports under {@link MAX_SUPPORT_SLOPE}. A beam pressed by δ
- * at distances a ≤ b from its supports has its steepest slope at the nearer one,
- * θ = δ·(a + 2b)/(2ab) (Euler–Bernoulli, point load), so δ ≤ θ_max·2ab/(a + 2b): exactly #50's
- * 0.1·span for a centred press, less the nearer the press is to a support. The supports are the
- * nearest points on the other side; with several presses between them, each is checked alone.
+ * #50's cap, δ ≤ 0.1·span for a centred press, keeps the chord from the press to each support
+ * under {@link MAX_CHORD_SLOPE}. Here every press is held to that against the nearest points on
+ * the other side, counting how far they press the other way: the chord from a press of depth δ
+ * to a neighbour of depth δₙ, Δx away, rises (δ + δₙ)/Δx, so δ ≤ {@link MAX_CHORD_SLOPE}·Δx − δₙ
+ * on each side. For a centred press that is exactly #50's cap; off centre it is stricter than
+ * #50's 0.3 rad tangent at the supports (a point load's steepest tangent is at most 1.5× its
+ * chord); and a zig-zag of presses each under its own cap is refused, since each pushes its
+ * neighbours' chords steeper.
  */
 export function maxPressDepth(layout: PressLayout, index: number): number | undefined {
   const p = layout[index];
   if (!p) return undefined;
-  let left = -Infinity;
-  let right = Infinity;
+  let left: PressLayoutPoint | undefined;
+  let right: PressLayoutPoint | undefined;
   for (const q of layout) {
     if (q.side === p.side) continue;
-    if (q.x < p.x) left = Math.max(left, q.x);
-    else if (q.x > p.x) right = Math.min(right, q.x);
+    if (q.x < p.x && (!left || q.x > left.x)) left = q;
+    else if (q.x > p.x && (!right || q.x < right.x)) right = q;
   }
-  if (!Number.isFinite(left) || !Number.isFinite(right)) return undefined;
-  const a = Math.min(p.x - left, right - p.x);
-  const b = Math.max(p.x - left, right - p.x);
-  return (MAX_SUPPORT_SLOPE * 2 * a * b) / (a + 2 * b);
+  if (!left || !right) return undefined;
+  return Math.min(
+    MAX_CHORD_SLOPE * (p.x - left.x) - left.depth,
+    MAX_CHORD_SLOPE * (right.x - p.x) - right.depth,
+  );
 }
 
 /**
@@ -242,7 +250,7 @@ export function pressLayoutErrors(layout: PressLayout, def: StickDefinition): st
 
   const reach = pressReach(def);
   for (const p of layout) {
-    if (Math.abs(p.x) > reach + DEPTH_CAP_SLACK) {
+    if (Math.abs(p.x) > reach + LIMIT_SLACK) {
       errors.push(
         `${p.name} is too near the end: keep it within ${mm(reach, 'down')} mm of the centre`,
       );
@@ -253,7 +261,7 @@ export function pressLayoutErrors(layout: PressLayout, def: StickDefinition): st
   for (let i = 1; i < sorted.length; i++) {
     const a = sorted[i - 1]!;
     const b = sorted[i]!;
-    if (b.x - a.x < spacing - DEPTH_CAP_SLACK) {
+    if (b.x - a.x < spacing - LIMIT_SLACK) {
       errors.push(`${a.name} and ${b.name} must be at least ${mm(spacing, 'up')} mm apart`);
     }
   }
@@ -275,8 +283,8 @@ export function pressLayoutErrors(layout: PressLayout, def: StickDefinition): st
           `${p.name} presses, so it needs a point ${other} the stick on each side of it ` +
             '(or set its depth to 0)',
         );
-      } else if (p.depth > cap + DEPTH_CAP_SLACK) {
-        errors.push(`${p.name} is too deep here: at most ${mm(cap, 'down')} mm`);
+      } else if (p.depth > cap + LIMIT_SLACK) {
+        errors.push(`${p.name} is too deep here: at most ${mm(Math.max(0, cap), 'down')} mm`);
       }
     });
   }
@@ -328,11 +336,17 @@ export function samePressLayout(a: PressLayout, b: PressLayout): boolean {
   );
 }
 
-/** Rounded to 0.1 µm, so the standard stick's layout is exactly the documented one. */
-function round(cm: number): number {
+/**
+ * `cm` on the layout grid, 0.1 µm (never "-0"): the default layout is on it, so the standard
+ * stick's is exactly the documented one, and the editor and save files keep values on it, so a
+ * layout reads back exactly as it was checked.
+ */
+export function roundPressCm(cm: number): number {
   const r = Math.round(cm * 1e5) / 1e5;
   return Object.is(r, -0) ? 0 : r;
 }
+
+const round = roundPressCm;
 
 /**
  * cm as mm text, at most two decimals, rounded towards the allowed side of a limit (so a user

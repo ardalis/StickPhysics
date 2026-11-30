@@ -60,12 +60,10 @@ describe('maxPressDepth', () => {
     expect(maxPressDepth(DEFAULT, 2)).toBeCloseTo(BEND_MAX_DEPTH_FRACTION * 10, 12);
   });
 
-  it('keeps the nearer support’s slope at 0.3 rad off centre: δ·(a + 2b)/(2ab)', () => {
-    // a = 2, b = 8 from the supports: θ = δ·18/32 ≤ 0.3 → δ ≤ 0.5333 cm (vs 1 cm centred).
+  it('keeps each chord from a press to its supports under 0.2 rad off centre', () => {
+    // 20 mm from the left support: δ ≤ 0.2 · 2 cm = 4 mm (vs 10 mm centred).
     const layout = [DEFAULT[0]!, DEFAULT[1]!, point('Press', -3, 'above', 0.1)];
-    const cap = maxPressDepth(layout, 2)!;
-    expect(cap).toBeCloseTo((0.3 * 2 * 2 * 8) / (2 + 16), 12);
-    expect((cap * (2 + 2 * 8)) / (2 * 2 * 8)).toBeCloseTo(0.3, 12);
+    expect(maxPressDepth(layout, 2)).toBeCloseTo(0.4, 12);
   });
 
   it('uses the nearest points on the other side, and is undefined outside them', () => {
@@ -74,11 +72,32 @@ describe('maxPressDepth', () => {
       point('B', -1, 'below'),
       point('C', 5, 'below'),
       point('P', 1, 'above', 0.1),
-      point('Q', -5.0 + 0.0, 'above', 0.1), // not enclosed: nothing below to its left
+      point('Q', -5, 'above', 0.1), // not enclosed: nothing below to its left
     ];
-    // P sits between B (−1) and C (5): a = 2, b = 4.
-    expect(maxPressDepth(layout, 3)).toBeCloseTo((0.3 * 2 * 2 * 4) / (2 + 8), 12);
+    // P sits between B (−1) and C (5): 2 cm to the nearer.
+    expect(maxPressDepth(layout, 3)).toBeCloseTo(0.4, 12);
     expect(maxPressDepth(layout, 4)).toBeUndefined();
+  });
+
+  it('counts how far the neighbours press the other way, so a zig-zag cannot chain caps', () => {
+    // Below −50, above −25, below 0, above +25, below +50 mm. Alone, each press could go 5 mm;
+    // chained, the chord between −25 and 0 would rise 10 mm in 25 mm (0.4 rad).
+    const zigzag = [
+      point('A', -5, 'below'),
+      point('B', -2.5, 'above', 0.5),
+      point('C', 0, 'below', 0.5),
+      point('D', 2.5, 'above', 0.5),
+      point('E', 5, 'below'),
+    ];
+    expect(maxPressDepth(zigzag, 1)).toBeCloseTo(0, 12);
+    expect(pressLayoutErrors(zigzag, STANDARD)).toEqual([
+      'B is too deep here: at most 0 mm',
+      'C is too deep here: at most 0 mm',
+      'D is too deep here: at most 0 mm',
+    ]);
+    // Shared between them, the same chords allow 2.5 mm each.
+    const shared = zigzag.map((p) => (p.depth ? { ...p, depth: 0.25 } : p));
+    expect(pressLayoutErrors(shared, STANDARD)).toEqual([]);
   });
 });
 
@@ -158,10 +177,14 @@ describe('pressLayoutErrors', () => {
   });
 
   it('caps each press at its depth limit, naming the limit in mm, rounded down', () => {
-    const deep = [DEFAULT[0]!, DEFAULT[1]!, point('P', -3, 'above', 0.6)];
-    // Cap 0.5333 cm → "5.33 mm"; typing 5.33 mm is accepted.
-    expect(errorsOf(deep)).toEqual(['P is too deep here: at most 5.33 mm']);
-    expect(errorsOf([DEFAULT[0]!, DEFAULT[1]!, point('P', -3, 'above', 0.533)])).toEqual([]);
+    // 13 mm from the right support: cap 2.6 mm.
+    const deep = [DEFAULT[0]!, DEFAULT[1]!, point('P', 3.7, 'above', 0.3)];
+    expect(errorsOf(deep)).toEqual(['P is too deep here: at most 2.6 mm']);
+    expect(errorsOf([DEFAULT[0]!, DEFAULT[1]!, point('P', 3.7, 'above', 0.26)])).toEqual([]);
+    // A cap with more decimals is shown rounded down, so the number shown is accepted.
+    const odd = [DEFAULT[0]!, DEFAULT[1]!, point('P', 3.66667, 'above', 0.3)];
+    expect(errorsOf(odd)).toEqual(['P is too deep here: at most 2.66 mm']);
+    expect(errorsOf([DEFAULT[0]!, DEFAULT[1]!, point('P', 3.66667, 'above', 0.266)])).toEqual([]);
   });
 });
 
@@ -206,7 +229,7 @@ describe('addPressPoint', () => {
   it('puts a point in the widest gap even when it is too close, and the errors say so', () => {
     // Points 2.5 cm apart leave 1.25 cm gaps, under the standard stick's 1.27 cm segment.
     const crowded = [-5, -2.5, 0, 2.5, 5].map((x, i) =>
-      point(`P${i}`, x, i % 2 ? 'above' : 'below', i === 2 ? 0 : i % 2 ? 0.1 : 0),
+      point(`P${i}`, x, i % 2 ? 'above' : 'below', i % 2 ? 0.1 : 0),
     );
     expect(pressLayoutErrors(crowded, STANDARD)).toEqual([]);
     const added = addPressPoint(crowded, STANDARD)!;

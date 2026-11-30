@@ -115,7 +115,8 @@ const sceneControls = bindSceneControls({
   shortcutsEnabled: () => simControls.shortcutsEnabled,
 });
 const pressLayout = bindPressLayoutEditor({
-  rebuild: () => loadScene(sceneControls.preset, stickPanel.applied),
+  // The running scene's preset: the select stays on a preset that failed to build.
+  rebuild: () => loadScene(scene?.preset ?? sceneControls.preset, stickPanel.applied),
 });
 const stickPanel = bindStickPanel({
   onApply: (definition) => loadScene(sceneControls.preset, definition),
@@ -260,7 +261,7 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
   stickPanel.enable();
   sceneFile.enable();
   sceneControls.showPressPoints(demo.pressPoints?.list());
-  pressLayout.sceneBuilt(preset, demo.stickDefinition);
+  pressLayout.sceneBuilt(demo.stickDefinition);
   const isBuilder = preset === 'builder';
   const stickViews = new Map<string, StickViewHandle>();
   try {

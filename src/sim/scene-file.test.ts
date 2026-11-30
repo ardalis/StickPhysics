@@ -18,7 +18,8 @@ import {
   type SceneConfiguration,
 } from './scene-file';
 import { basketWeaveDescription } from './woven-scenes';
-import { STICK_PRESETS, mergeStickDefinition } from './stick-definition';
+import { STICK_LIMITS, STICK_PRESETS, mergeStickDefinition } from './stick-definition';
+import { defaultPressLayout, pressLayoutErrors, roundPressCm } from './press-layout';
 
 const standard = STICK_PRESETS.standard;
 const jumbo = STICK_PRESETS.jumbo;
@@ -438,7 +439,7 @@ describe('version 4: press point layouts (#35)', () => {
     pressLayout: layout,
   };
 
-  it('round-trips a layout, to the micrometre, frozen; null for the default', () => {
+  it('round-trips a layout, to 0.1 µm, frozen; null for the default', () => {
     const noisy = { ...bend, pressLayout: layout.map((p) => ({ ...p, x: p.x + 1e-9 })) };
     const text = serializeSceneFile(noisy);
     expect(JSON.parse(text).pressLayout).toEqual(layout);
@@ -446,6 +447,31 @@ describe('version 4: press point layouts (#35)', () => {
     expect(result).toEqual({ ok: true, configuration: bend });
     expect(result.ok && Object.isFrozen(result.configuration.pressLayout![0])).toBe(true);
     expect(JSON.parse(serializeSceneFile(configuration)).pressLayout).toBeNull();
+  });
+
+  it('round-trips an edited default layout for every preset and the stick limits’ extremes', () => {
+    const L = STICK_LIMITS.lengthMm;
+    const sticks = [
+      ...Object.values(STICK_PRESETS),
+      mergeStickDefinition({ lengthMm: L.max, thicknessMm: STICK_LIMITS.thicknessMm.min }),
+      mergeStickDefinition({ lengthMm: L.min }),
+      ...[100, 115, 120, 137].map((lengthMm) => mergeStickDefinition({ lengthMm })),
+    ];
+    for (const stick of sticks) {
+      // The supports stay at the edge of their reach; the press moves 1 mm and a bit less deep.
+      const [left, right, centre] = defaultPressLayout(stick);
+      const edited = [
+        left!,
+        right!,
+        { ...centre!, x: 0.1, depth: roundPressCm(centre!.depth * 0.9) },
+      ];
+      expect(pressLayoutErrors(edited, stick), stick.name).toEqual([]);
+      const c: SceneConfiguration = { ...bend, stick, pressLayout: edited };
+      expect(parseSceneFile(serializeSceneFile(c)), `${stick.lengthMm} mm`).toEqual({
+        ok: true,
+        configuration: c,
+      });
+    }
   });
 
   it('loads a version 3 file with the default layout', () => {

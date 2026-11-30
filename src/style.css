@@ -141,8 +141,9 @@ body,
   width: 100%;
 }
 
-/* Empty, the status line takes no space but stays rendered, so screen readers keep watching it. */
-#press-layout-status:empty {
+/* Empty, these take no space but stay rendered, so screen readers keep watching them. */
+#press-layout-status:empty,
+#press-layout-error:empty {
   position: absolute;
   width: 1px;
   height: 1px;

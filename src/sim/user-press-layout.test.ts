@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { DemoScene } from './demo-scene';
 import { pressLayoutErrors, type PressLayout } from './press-layout';
-import { DEFAULT_STICK } from './stick-definition';
+import { DEFAULT_STICK, createStickDefinition } from './stick-definition';
 import { relativeError, stepFor } from './testing/helpers';
 import { centrelineHeightAt, maxDisplacement } from './testing/stick-fixtures';
 import { DEFAULT_PRESS_RAMP_TIME } from './press-points';
@@ -18,15 +18,16 @@ const BEAM_THEORY_TOLERANCE = 0.1;
 const RELEASE_ENERGY_MARGIN = 1.05;
 // physics-testing: a "stays stable" test runs ≥ 5 s.
 const HOLD_SECONDS = 5;
-// Held means still: kinetic energy a millionth of the stored, segments within 10 µm of the
-// settled pose.
+// Held means still: kinetic energy a millionth of the stored, segments within 50 µm (a seventieth
+// of the press depth) of the settled pose. Measured without friction, where only the guide (#55)
+// holds the stick: KE 1.5e-11 of the stored, 17 µm.
 const HELD_KE_RATIO = 1e-6;
-const HELD_DISPLACEMENT_CM = 1e-3;
+const HELD_DISPLACEMENT_CM = 5e-3;
 const SLOW_TEST = { timeout: 90_000 };
 
 /**
  * Supports 95 mm apart, off centre (−45 and +50 mm), and a 3.5 mm press 15 mm right of the
- * centre: a = 60 mm and b = 35 mm from them. Its depth cap is 8.1 mm (`maxPressDepth`).
+ * centre: a = 60 mm and b = 35 mm from them. Its depth cap is 7 mm (`maxPressDepth`).
  */
 const ASYMMETRIC: PressLayout = [
   { name: 'Left support', x: -4.5, side: 'below', depth: 0 },
@@ -42,9 +43,9 @@ afterEach(() => {
   for (const scene of scenes.splice(0)) scene.dispose();
 });
 
-function heldAsymmetricBend() {
-  expect(pressLayoutErrors(ASYMMETRIC, DEFAULT_STICK)).toEqual([]);
-  const scene = new DemoScene({ preset: 'three-point-bend', pressLayout: ASYMMETRIC });
+function heldAsymmetricBend(stick = DEFAULT_STICK) {
+  expect(pressLayoutErrors(ASYMMETRIC, stick)).toEqual([]);
+  const scene = new DemoScene({ preset: 'three-point-bend', stick, pressLayout: ASYMMETRIC });
   scenes.push(scene);
   stepFor(scene.world, DEFAULT_PRESS_RAMP_TIME + 0.6);
   return { scene, stick: scene.sticks[0]!.stick, press: scene.pressPoints! };
@@ -88,11 +89,15 @@ describe('a user-placed asymmetric three-point bend', () => {
     expect(relativeError(stick.elasticEnergy(), storedTheory)).toBeLessThan(BEAM_THEORY_TOLERANCE);
   });
 
-  it(
-    'holds for 5 s, then launches when the press is removed, within the energy bound',
+  it.each([
+    ['birch (μ 0.4)', DEFAULT_STICK],
+    // The guide on the press (#55) is all that keeps a frictionless stick from twisting off.
+    ['frictionless', createStickDefinition({ staticFriction: 0, kineticFriction: 0 })],
+  ])(
+    '%s: holds for 5 s, then launches when the press is removed, within the energy bound',
     SLOW_TEST,
-    () => {
-      const { scene, stick, press } = heldAsymmetricBend();
+    (_, definition) => {
+      const { scene, stick, press } = heldAsymmetricBend(definition);
       const settled = stick.segmentPoses();
       const stored = stick.elasticEnergy();
       let worstKe = 0;

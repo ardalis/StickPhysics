@@ -5,12 +5,12 @@ import {
   defaultPressLayout,
   pressLayoutErrors,
   pressReach,
+  roundPressCm,
   samePressLayout,
   type PressLayout,
   type PressLayoutPoint,
 } from '../sim/press-layout';
 import type { PressSide } from '../sim/press-points';
-import type { ScenePreset } from '../sim/scene-presets';
 import type { StickDefinition } from '../sim/stick-definition';
 import { formatDisplay, nudgedValue, parseDisplay } from './builder-format';
 
@@ -19,10 +19,12 @@ import { formatDisplay, nudgedValue, parseDisplay } from './builder-format';
  * position along the stick, side and press depth (mm), Delete, "Add point" and "Reset layout".
  * Arrow keys nudge a number (Shift: further).
  *
- * Each edit that gives a valid layout (`pressLayoutErrors`) rebuilds the bend at once, so the
- * user sees the stick bend to it; a new world also clears a saved state (#11), as applying a
- * stick does. An invalid layout is kept in the fields with its problems listed, and the running
- * scene stays as it was until the layout is fixed.
+ * Each edit is checked at once (`pressLayoutErrors`). A valid one rebuilds the bend, so the user
+ * sees the stick bend to it: at once for a button or the side, when a number field is left or
+ * Enter pressed, and otherwise {@link REBUILD_DELAY_MS} after the last keystroke or nudge (each
+ * rebuild starts a new world and ramps the press in again). A new world also clears a saved state
+ * (#11), as applying a stick does. An invalid layout is kept in the fields with its problems
+ * listed, and the running scene stays as it was until the layout is fixed.
  *
  * The editor owns the user's layout: undefined while it is the default (`threePointBendFor`'s,
  * which follows the Stick panel's stick). A user layout that does not fit a newly applied stick is
@@ -42,15 +44,17 @@ export interface PressLayoutEditorHandle {
   /** The layout to build for `def`: the user's if it fits that stick, else undefined (default). */
   layoutFor(def: StickDefinition): PressLayout | undefined;
   /**
-   * Call after a scene was built: shows the layout for its stick and, in the bend, replaces a
-   * user layout that did not fit the stick with the default.
+   * Call after any scene was built: shows the layout for its stick, replacing a user layout that
+   * does not fit that stick with the default (so a saved file never pairs them).
    */
-  sceneBuilt(preset: ScenePreset, def: StickDefinition): void;
+  sceneBuilt(def: StickDefinition): void;
   /** Makes `layout` the user's (a loaded configuration, #16) without rebuilding; returns an undo. */
   load(layout: PressLayout | undefined): () => void;
   disable(): void;
 }
 
+/** How long typing or nudging pauses before the bend is rebuilt, ms. */
+const REBUILD_DELAY_MS = 250;
 /** Arrow nudges, mm (Shift: coarse). */
 const ALONG_NUDGE = { key: 'along', step: 0.5, coarseStep: 5 } as const;
 const DEPTH_NUDGE = { key: 'depth', step: 0.1, coarseStep: 1, min: 0, max: 100 } as const;
@@ -79,21 +83,33 @@ export function bindPressLayoutEditor(options: PressLayoutEditorOptions): PressL
   /** What the fields show: the applied layout, or edits that are not valid yet. */
   let draft: PressLayout = [];
   let rows: Row[] = [];
+  /** A rebuild waiting for typing or nudging to pause. */
+  let pending: ReturnType<typeof setTimeout> | undefined;
 
   const fits = (layout: PressLayout, d: StickDefinition) =>
     pressLayoutErrors(layout, d).length === 0;
 
   function showErrors(errors: readonly string[]): void {
-    errorBox.textContent = errors.length > 0 ? `Not applied: ${errors.join('. ')}.` : '';
-    errorBox.hidden = errors.length === 0;
+    const text = errors.length > 0 ? `Not applied: ${errors.join('. ')}.` : '';
+    if (errorBox.textContent !== text) errorBox.textContent = text;
   }
 
-  /** Validates the draft and, if it can bend the stick, applies it. */
-  function commit(): void {
+  function cancelPending(): void {
+    clearTimeout(pending);
+    pending = undefined;
+  }
+
+  /** Validates the draft and, if it can bend the stick, applies it now or after a pause. */
+  function commit(when: 'now' | 'soon' = 'now'): void {
+    cancelPending();
     if (!def) return;
     const errors = pressLayoutErrors(draft, def);
     showErrors(errors);
     if (errors.length > 0) return;
+    if (when === 'soon') {
+      pending = setTimeout(() => commit(), REBUILD_DELAY_MS);
+      return;
+    }
     const before = custom;
     custom = samePressLayout(draft, defaultPressLayout(def)) ? undefined : draft;
     const error = options.rebuild();
@@ -103,12 +119,12 @@ export function bindPressLayoutEditor(options: PressLayoutEditorOptions): PressL
     }
   }
 
-  function edit(index: number, patch: Partial<PressLayoutPoint>): void {
+  function edit(index: number, patch: Partial<PressLayoutPoint>, when: 'now' | 'soon'): void {
     status.textContent = '';
     draft = Object.freeze(
       draft.map((p, i) => (i === index ? Object.freeze({ ...p, ...patch }) : p)),
     );
-    commit();
+    commit(when);
   }
 
   function numberField(
@@ -124,18 +140,21 @@ export function bindPressLayoutEditor(options: PressLayoutEditorOptions): PressL
     input.inputMode = 'decimal';
     input.step = 'any';
     input.setAttribute('aria-describedby', 'press-layout-error press-layout-help');
-    const submit = (mm: number | undefined) => {
+    const submit = (mm: number | undefined, when: 'now' | 'soon') => {
       const { min, max } = range();
       if (mm === undefined || mm < min || mm > max) {
+        cancelPending();
         input.setAttribute('aria-invalid', 'true');
         showErrors([`Enter ${label} from ${formatDisplay(min)} to ${formatDisplay(max)} mm`]);
         return;
       }
       input.setAttribute('aria-invalid', 'false');
-      edit(row(), write(mm));
+      edit(row(), write(mm), when);
     };
-    input.addEventListener('input', () => submit(parseDisplay(input.value)));
+    input.addEventListener('input', () => submit(parseDisplay(input.value), 'soon'));
     input.addEventListener('change', () => {
+      // Leaving the field or Enter: apply now, and show the value as applied.
+      if (pending !== undefined) commit();
       const p = draft[row()];
       if (p && input.getAttribute('aria-invalid') !== 'true') input.value = formatDisplay(read(p));
     });
@@ -151,7 +170,7 @@ export function bindPressLayoutEditor(options: PressLayoutEditorOptions): PressL
         nudgedValue(spec, current, event.key === 'ArrowUp' ? 1 : -1, event.shiftKey),
       );
       input.value = formatDisplay(next);
-      submit(next);
+      submit(next, 'soon');
     });
     return input;
   }
@@ -162,14 +181,15 @@ export function bindPressLayoutEditor(options: PressLayoutEditorOptions): PressL
     const legend = document.createElement('legend');
     const grid = document.createElement('div');
     grid.className = 'builder-fields';
-    const reach = () => (def ? floorMm(pressReach(def) * 10) : 0);
+    // Rounded up, so a support at the edge of its reach can be retyped as shown.
+    const reach = () => (def ? ceilMm(pressReach(def) * 10) : 0);
     const along = numberField(
       () => index,
       'a position along the stick',
       ALONG_NUDGE,
       () => ({ min: -reach(), max: reach() }),
       (p) => p.x * 10,
-      (mm) => ({ x: mm / 10 }),
+      (mm) => ({ x: roundPressCm(mm / 10) }),
     );
     const depth = numberField(
       () => index,
@@ -177,14 +197,14 @@ export function bindPressLayoutEditor(options: PressLayoutEditorOptions): PressL
       DEPTH_NUDGE,
       () => DEPTH_NUDGE,
       (p) => p.depth * 10,
-      (mm) => ({ depth: mm / 10 }),
+      (mm) => ({ depth: roundPressCm(mm / 10) }),
     );
     depth.min = '0';
     const side = document.createElement('select');
     side.append(new Option('Above', 'above'), new Option('Below', 'below'));
     side.addEventListener('change', () => {
       if (side.value === 'above' || side.value === 'below') {
-        edit(index, { side: side.value as PressSide });
+        edit(index, { side: side.value as PressSide }, 'now');
       }
     });
     const field = (text: string, control: HTMLElement, unit: string) => {
@@ -238,7 +258,7 @@ export function bindPressLayoutEditor(options: PressLayoutEditorOptions): PressL
       row.side.setAttribute('aria-label', `${p.name} side`);
       row.remove.setAttribute('aria-label', `Delete ${p.name} from the layout`);
       if (def) {
-        const reach = floorMm(pressReach(def) * 10);
+        const reach = ceilMm(pressReach(def) * 10);
         row.along.min = String(-reach);
         row.along.max = String(reach);
       }
@@ -283,20 +303,22 @@ export function bindPressLayoutEditor(options: PressLayoutEditorOptions): PressL
     layoutFor(d) {
       return custom && fits(custom, d) ? custom : undefined;
     },
-    sceneBuilt(preset, d) {
+    sceneBuilt(d) {
+      cancelPending();
       def = d;
       box.disabled = false;
-      if (preset === 'three-point-bend' && custom && !fits(custom, d)) {
+      if (custom && !fits(custom, d)) {
         custom = undefined;
         status.textContent = `Your press layout did not fit the ${d.name} stick, so it has the default layout.`;
       }
       // After an edit this is the draft itself; after a stick, scene or file change it replaces
       // any draft that was not valid yet.
-      draft = (custom && fits(custom, d) ? custom : undefined) ?? defaultPressLayout(d);
+      draft = custom ?? defaultPressLayout(d);
       showErrors([]);
       renderRows();
     },
     load(layout) {
+      cancelPending();
       const before = custom;
       custom = layout;
       return () => {
@@ -304,6 +326,7 @@ export function bindPressLayoutEditor(options: PressLayoutEditorOptions): PressL
       };
     },
     disable() {
+      cancelPending();
       box.disabled = true;
     },
   };
@@ -314,9 +337,9 @@ function roundMm(mm: number): number {
   return Math.round(mm * 1000) / 1000;
 }
 
-/** mm rounded down to 0.01 mm. */
-function floorMm(mm: number): number {
-  return Math.floor(mm * 100 + 1e-6) / 100;
+/** mm rounded up to 0.01 mm. */
+function ceilMm(mm: number): number {
+  return Math.ceil(mm * 100 - 1e-6) / 100;
 }
 
 function requireElement<T extends Element>(selector: string, type: new () => T): T {

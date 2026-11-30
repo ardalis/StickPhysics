@@ -29,7 +29,7 @@
  * - Version 3 (#14): the builder scene's `crossings`.
  * - Version 4 (#35): `pressLayout`, the three-point bend's press points (`press-layout.ts`): `null`
  *   for the default layout scaled to the stick, or a list of `{ name, x, side, depth }` (cm, to
- *   1 µm), checked against the file's Stick panel stick. Version 3 files load with the default.
+ *   0.1 µm), checked against the file's Stick panel stick. Version 3 files load with the default.
  */
 import { MAX_BEND_POINTS, type BendPoint } from './bend-profile';
 import { SURFACES, isSurfaceId, type SurfaceId } from './ground';
@@ -37,6 +37,7 @@ import {
   MAX_PRESS_NAME_LENGTH,
   MAX_PRESS_POINTS,
   pressLayoutErrors,
+  roundPressCm,
   type PressLayout,
   type PressLayoutPoint,
 } from './press-layout';
@@ -201,9 +202,11 @@ export function serializeSceneFile(
       pressLayout: pressLayout
         ? pressLayout.map((p) => ({
             name: p.name,
-            x: micrometres(p.x),
+            // On the layout's own 0.1 µm grid: coarser, a support at the edge of its reach
+            // could round past it and the file would not load.
+            x: roundPressCm(p.x),
             side: p.side,
-            depth: micrometres(p.depth),
+            depth: roundPressCm(p.depth),
           }))
         : null,
     },

@@ -212,6 +212,11 @@ describe('PhysicsWorld.serializeState', () => {
 // restored, its peak speed is 0.0091 cm/s as shipped, 1.75–1.81 cm/s with E ±1%, 4.9 with
 // E +5%, and 0.016 with density +1%.
 //
+// The X-Wing (#122), over ±1e-7 to ±3e-5 (11 runs): furthest segment ≤ 1.62 mm, stored energy
+// ≤ 0.063 %, arming time 2.47–4.06 s, so the woven bombs' tolerances fit it. Restored, its peak
+// speed is 0.0062 cm/s as shipped, 0.81–0.94 cm/s with E ±1%, 14 with E +5%, and 0.012 with
+// density +1%.
+//
 // Position and arming time overlap: a weave rests anywhere inside its friction cones (the standard
 // bomb has two rest poses 1.2 mm apart) and they cannot tell a small physics change from noise.
 // Two checks do (ζ changes nothing: the bomb settles at the settling damping, so a shipped state

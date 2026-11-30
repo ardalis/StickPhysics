@@ -13,6 +13,8 @@ weight: 4
 - **Amended:** 2026-11-30, [#120](https://github.com/ardalis/StickPhysics/issues/120) and
   [#121](https://github.com/ardalis/StickPhysics/issues/121): which diagonal bombs can hold, and
   the five-stick Arrowhead that does (see [Amendment](#amendment-diagonal-bombs-120-121))
+- **Amended:** 2026-11-30, [#122](https://github.com/ardalis/StickPhysics/issues/122): the
+  five-stick X-Wing holds by the same rule (see [Amendment](#the-x-wing-122))
 
 ## Context
 
@@ -404,6 +406,39 @@ has the screens):
   reports it armed at rest with nothing stored ([#143](https://github.com/ardalis/StickPhysics/issues/143)).
 - Jumbo and mini sticks do not make a working Arrowhead (jumbo lets go of about half its energy
   when triggered; mini comes apart; [#142](https://github.com/ardalis/StickPhysics/issues/142)). Only the standard Arrowhead's settled state ships.
+
+### The X-Wing (#122)
+
+`xWingDesign` in `weave.ts`: three sticks crossing at their midpoints, two at ±36° to the vertical
+one, which lies on top, with a bar across all three tops and another across all three bottoms.
+Each bar crosses three sticks and goes under the X sticks and over the centre stick. With
+straight sticks the centre stick would have to lie above both X sticks in the middle and two
+thicknesses below their average at both bars. With the bars over the X sticks instead, all 12
+geometries tried relax to 0 mJ. Narrow X's (10–20° to the vertical) are mostly refused by `planWeave`:
+the bars' crossings are too close together for a gentle bend.
+
+The angle and bar position were picked from about 40 geometries (25–40° × bars 3.8–4.9 cm out, plus
+neighbours). At 36° with the bars 4.4 cm out (2.6 mm from the X sticks' ends), measured as for the
+Arrowhead:
+
+| X-Wing, as shipped                                | Result                                                        |
+| ------------------------------------------------- | ------------------------------------------------------------- |
+| As designed                                       | arms at 3.3 s, 117 mJ, peak stress 0.62 of rupture            |
+| #14's hold set                                    | 5 of 5 hold 5 s (≤ 0.0072 cm/s), every contact ≤ 0.77 of μ    |
+| #84's 20 layouts                                  | 19 arm; 15 hold still; in 4 a contact slips once (12–18 cm/s) |
+| Float-level noise (11 runs)                       | all arm, energy ±0.063 %, positions ±1.6 mm                   |
+| Carpet; 1, 2 m grounds; gravity 7 and 24.79 m/s²  | arm and hold                                                  |
+| Wood floor                                        | arms; peaks at 0.23 cm/s once in the hold                     |
+| Gravity 3.71, 1.62 m/s²                           | not at rest within 8 s                                        |
+| Friction trigger at 0.05× the predicted threshold | releases fully; peak KE 29–33 % of what it stores             |
+
+- It catches again on the way down. At 0.3× the threshold (the woven bombs' release), 7 of the
+  20 layouts slip into a second held state with every stick still bent and about 72 mJ stored.
+  At 0.05× (μ ≈ 0.02) all go off. Its release test uses 0.05×.
+- It is hard to set off with a poke: 10 mN·s straight down sets it off only at the centre
+  crossing (30 mN·s also at one X stick's top end).
+- Jumbo sticks arm and release but do not hold still; mini sticks come apart (#142). Only the
+  standard X-Wing's settled state ships.
 
 ## Related Links
 

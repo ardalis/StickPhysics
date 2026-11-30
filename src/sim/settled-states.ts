@@ -40,7 +40,7 @@ export interface SettledStateScene {
 
 /**
  * The key a scene's settled state is stored under, or undefined for a scene that has none (only
- * the built-in woven bombs, `basket-weave` and `arrowhead`, load by settling at build). The
+ * the built-in woven bombs, `basket-weave`, `arrowhead` and `x-wing`, load by settling at build). The
  * stick's name does not change the physics and is left out, so a custom stick with a preset's
  * values shares its state.
  */

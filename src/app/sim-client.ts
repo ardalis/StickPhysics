@@ -386,7 +386,7 @@ export class RemoteScene {
     readonly spawnPosition: Vec3;
   }[];
   readonly pressPoints: RemotePressPoints | undefined;
-  /** The woven bomb's loader (#15): `basket-weave` and `arrowhead` (#121) only. */
+  /** The woven bomb's loader (#15): `basket-weave`, `arrowhead` (#121) and `x-wing` (#122) only. */
   readonly weave: RemoteWeaveLoader | undefined;
   /** The builder's Settle (#12), builder scenes only. */
   readonly build: RemoteBuild | undefined;

@@ -57,6 +57,17 @@ body,
   outline: 2px solid #c62828;
 }
 
+.panel .error {
+  margin: 0;
+  color: #c62828;
+}
+
+@media (prefers-color-scheme: dark) {
+  .panel .error {
+    color: #ff8a80;
+  }
+}
+
 .panel .hint {
   margin: 0;
   opacity: 0.8;

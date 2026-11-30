@@ -90,6 +90,7 @@ test('gravity and surface settings update the running simulation', async ({ page
   await gravity.fill('-5');
   await gravity.blur();
   await expect(gravity).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByRole('alert')).toHaveText(/between 0 and 100/);
   expect(await page.evaluate(() => window.__stickPhysics!.sim!.gravitySI)).toBeCloseTo(1.62, 4);
 });
 
@@ -97,7 +98,7 @@ test('the camera pans from the keyboard and Reset view restores it', async ({ pa
   const cameraTarget = () => page.evaluate(() => window.__stickPhysics!.camera!.target);
   const start = await cameraTarget();
 
-  await page.getByRole('img', { name: '3D stick bomb simulation view' }).focus();
+  await page.getByRole('application', { name: '3D stick bomb simulation view' }).focus();
   for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
   await expect
     .poll(async () => Math.abs((await cameraTarget()).x - start.x))
@@ -110,4 +111,32 @@ test('the camera pans from the keyboard and Reset view restores it', async ({ pa
       return Math.hypot(t.x - start.x, t.y - start.y, t.z - start.z);
     })
     .toBeLessThan(1e-4);
+});
+
+test('the camera rotates and zooms from the keyboard', async ({ page }) => {
+  const camera = () => page.evaluate(() => window.__stickPhysics!.camera!);
+  const distance = (c: Awaited<ReturnType<typeof camera>>) =>
+    Math.hypot(c.position.x - c.target.x, c.position.y - c.target.y, c.position.z - c.target.z);
+  const start = await camera();
+
+  await page.getByRole('application', { name: '3D stick bomb simulation view' }).focus();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('+');
+  await expect.poll(async () => distance(await camera())).toBeLessThan(distance(start) * 0.9);
+
+  const beforeRotate = await camera();
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowLeft');
+  await expect
+    .poll(async () => {
+      const c = await camera();
+      return Math.hypot(
+        c.position.x - beforeRotate.position.x,
+        c.position.z - beforeRotate.position.z,
+      );
+    })
+    .toBeGreaterThan(0.001);
+  // Rotating orbits the target rather than panning it.
+  const after = await camera();
+  expect(Math.hypot(after.target.x - start.target.x, after.target.z - start.target.z)).toBeLessThan(
+    1e-6,
+  );
 });

@@ -6,11 +6,11 @@ import { installTestHook, type SimTestHook } from './test-hook';
 import { GROUND_COLORS, bindControls } from './ui/controls';
 
 /**
- * Physics loop limits (see `sim/loop.ts`): at most 8 fixed frames (1/30 s of sim time) and
- * 25 ms of stepping per display frame. A scene too heavy for that runs slower than real time
- * (ADR 001: ≈ 0.3× for a 5-stick bomb) rather than freezing the page.
+ * Wall-clock time the physics loop may spend stepping per display frame. Together with the
+ * loop's step cap (24 frames = 0.1 s of sim time, `sim/loop.ts`), a scene too heavy for real
+ * time runs slower than real time (ADR 001: ≈ 0.3× for a 5-stick bomb) rather than freezing
+ * the page.
  */
-const MAX_STEPS_PER_FRAME = 8;
 const STEP_BUDGET_SECONDS = 0.025;
 
 const hook = installTestHook();
@@ -64,7 +64,15 @@ if (view) {
 }
 
 startFrameDriver((dt) => {
-  loop?.advance(dt);
+  if (loop) {
+    try {
+      loop.advance(dt);
+    } catch (error) {
+      // Stop stepping (the error would repeat every frame) and report it once.
+      loop = undefined;
+      failPhysics('the simulation stopped after an error', error);
+    }
+  }
   view?.render();
 });
 
@@ -75,7 +83,6 @@ loadPhysics(hook)
     const stepLoop = new sim.FixedStepLoop({
       step: () => world.step(),
       frameDt: world.frameDt,
-      maxStepsPerTick: MAX_STEPS_PER_FRAME,
       budgetSeconds: STEP_BUDGET_SECONDS,
       now: nowSeconds,
     });
@@ -85,9 +92,13 @@ loadPhysics(hook)
     hook.sim = simHook(demo, stepLoop);
     controls.enablePhysics();
   })
-  .catch((error: unknown) => {
-    console.error('StickPhysics: failed to start the physics engine', error);
-  });
+  .catch((error: unknown) => failPhysics('the physics engine failed to start', error));
+
+function failPhysics(what: string, error: unknown): void {
+  console.error(`StickPhysics: ${what}`, error);
+  hook.physics = 'error';
+  controls.showError(`Sorry, ${what}. Reload the page to try again.`);
+}
 
 function simHook(demo: DemoScene, stepLoop: FixedStepLoop): SimTestHook {
   return {

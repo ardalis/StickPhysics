@@ -21,7 +21,7 @@ export interface FixedStepLoopOptions {
   readonly step: () => void;
   /** Length of one fixed frame, s (e.g. `world.frameDt`). */
   readonly frameDt: number;
-  /** Most frames one {@link FixedStepLoop.advance} call may run. Default 8. */
+  /** Most frames one {@link FixedStepLoop.advance} call may run. Default 24. */
   readonly maxStepsPerTick?: number;
   /**
    * Wall-clock time one call may spend stepping, s. Checked after each step, so at least one step
@@ -46,7 +46,8 @@ export interface TickResult {
   readonly droppedSeconds: number;
 }
 
-export const DEFAULT_MAX_STEPS_PER_TICK = 8;
+/** 24 frames of 1/240 s: 0.1 s of sim time, so a 10 fps display can still run in real time. */
+export const DEFAULT_MAX_STEPS_PER_TICK = 24;
 export const DEFAULT_MAX_TICK_SECONDS = 0.25;
 
 /** Relative tolerance for float rounding when counting whole frames. */
@@ -131,19 +132,15 @@ export class FixedStepLoop {
     return this.totalDropped;
   }
 
-  /** Fraction of a frame accumulated but not yet stepped, in [0, 1]. For render interpolation. */
-  get alpha(): number {
-    return Math.min(this.accumulator / this.frameDt, 1);
-  }
-
   /**
    * Accounts for `realDtSeconds` of wall-clock time and runs the frames it covers, up to the cap
-   * and budget. Non-finite or negative values count as 0.
+   * and budget. Non-finite or negative values count as 0. Time beyond `maxTickSeconds` is not
+   * simulated: it counts as dropped and as elapsed for {@link simSpeed}.
    */
   advance(realDtSeconds: number): TickResult {
-    const realDt = Number.isFinite(realDtSeconds)
-      ? Math.min(Math.max(realDtSeconds, 0), this.maxTickSeconds)
-      : 0;
+    const elapsed = Number.isFinite(realDtSeconds) ? Math.max(realDtSeconds, 0) : 0;
+    const realDt = Math.min(elapsed, this.maxTickSeconds);
+    const clampedAway = (elapsed - realDt) * this.scale;
     this.accumulator += realDt * this.scale;
 
     const start = this.now?.() ?? 0;
@@ -155,16 +152,17 @@ export class FixedStepLoop {
       if (this.now && this.now() - start >= this.budgetSeconds) break;
     }
 
-    let dropped = 0;
+    let dropped = clampedAway;
     if (this.hasWholeFrame()) {
       // Behind: drop the whole frames we could not run, keep the fraction.
       const frames = Math.floor(this.accumulator / this.frameDt + FRAME_EPSILON);
-      dropped = frames * this.frameDt;
-      this.accumulator = Math.max(this.accumulator - dropped, 0);
+      const backlog = frames * this.frameDt;
+      this.accumulator = Math.max(this.accumulator - backlog, 0);
+      dropped += backlog;
     }
     this.lastBehind = dropped > 0;
     this.totalDropped += dropped;
-    this.measure(realDt, steps * this.frameDt);
+    this.measure(elapsed, steps * this.frameDt);
     return { steps, droppedSeconds: dropped };
   }
 

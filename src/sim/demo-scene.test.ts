@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { DemoScene, PLACEHOLDER_BOX } from './demo-scene';
 import { SURFACES, combinedFriction } from './ground';
-import type { Vec3 } from './math';
+import { withTemps } from './jolt-memory';
+import { vec3, type Vec3 } from './math';
 import { relativeError, stepFor, stepUntil } from './testing/helpers';
 import { GRAVITY_SIM, accelerationToSim } from './units';
 import { DEFAULT_PHYSICS_SETTINGS } from './world';
@@ -101,6 +102,38 @@ describe('DemoScene', () => {
     expect(pair()).toBeCloseTo(SURFACES.table.stickPairFriction, 6);
 
     expect(() => scene.setSurface('ice' as never)).toThrow(RangeError);
+  });
+
+  it('changing the surface under a resting body changes how far it slides', () => {
+    // A box pushed at v on a flat surface slides d = v² / (2μg) (Jolt uses one coefficient for
+    // static and kinetic friction). Contact caching and the brief contact settling at the start
+    // of the slide make this approximate; 10% is well below the 42% table/carpet difference.
+    const SLIDE_TOLERANCE = 0.1;
+    const v = 50; // cm/s
+    const slide = (surface: 'table' | 'carpet') => {
+      const scene = createScene();
+      const box = scene.bodies[0]!.body;
+      stepFor(scene.world, 1); // settle on the default (table) surface first
+      scene.setSurface(surface);
+      const start = box.position().x;
+      withTemps(scene.world.jolt, (t) =>
+        scene.world.bodyInterface.SetLinearVelocity(box.jolt.GetID(), t.vec3(vec3(v, 0, 0))),
+      );
+      stepFor(scene.world, 1);
+      expect(length(box.linearVelocity())).toBeLessThan(REST_SPEED);
+      return box.position().x - start;
+    };
+    const expected = (mu: number) => (v * v) / (2 * mu * GRAVITY_SIM);
+
+    const onTable = slide('table');
+    const onCarpet = slide('carpet');
+
+    expect(relativeError(onTable, expected(SURFACES.table.stickPairFriction))).toBeLessThan(
+      SLIDE_TOLERANCE,
+    );
+    expect(relativeError(onCarpet, expected(SURFACES.carpet.stickPairFriction))).toBeLessThan(
+      SLIDE_TOLERANCE,
+    );
   });
 
   it('setGravitySI converts m/s² to sim units and changes how fast bodies fall', () => {

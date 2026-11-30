@@ -32,8 +32,6 @@ describe('FixedStepLoop stepping', () => {
     for (let i = 0; i < 144; i++) steps += loop.advance(1 / 144).steps;
 
     expect(steps).toBe(240);
-    expect(loop.alpha).toBeGreaterThanOrEqual(0);
-    expect(loop.alpha).toBeLessThan(1);
   });
 
   it('decouples sim time from the display rate', () => {
@@ -69,8 +67,12 @@ describe('FixedStepLoop stepping', () => {
 
   it('clamps a long gap (tab switch) to maxTickSeconds and drops the rest', () => {
     const { loop, counter } = counted({ maxStepsPerTick: 1000, maxTickSeconds: 0.25 });
-    loop.advance(10);
+    const tick = loop.advance(10);
     expect(counter.steps).toBe(60); // 0.25 s, not 10 s
+    expect(tick.droppedSeconds).toBeCloseTo(9.75, 9);
+    expect(loop.isBehind).toBe(true);
+    // The gap counts as elapsed wall time: 0.25 s simulated in 10 s.
+    expect(loop.simSpeed).toBeCloseTo(0.025, 9);
   });
 });
 
@@ -110,6 +112,31 @@ describe('FixedStepLoop under overload', () => {
       now: () => clock,
     });
     expect(tiny.advance(DISPLAY_60HZ).steps).toBe(1);
+  });
+
+  it('drops the backlog when the budget, not the cap, ends a call', () => {
+    // 30 ms per step and a 25 ms budget: one step per 1/60 s display frame, a quarter of real time.
+    let clock = 0;
+    const loop = new FixedStepLoop({
+      frameDt: FRAME_DT,
+      step: () => (clock += 0.03),
+      budgetSeconds: 0.025,
+      now: () => clock,
+    });
+    for (let i = 0; i < 60; i++) {
+      const tick = loop.advance(DISPLAY_60HZ);
+      expect(tick.steps).toBe(1);
+      expect(tick.droppedSeconds).toBeCloseTo(3 * FRAME_DT, 12);
+      expect(loop.isBehind).toBe(true);
+    }
+    expect(loop.simSpeed).toBeCloseTo(0.25, 6);
+  });
+
+  it('caps fast-forward (timeScale > 1) at maxStepsPerTick', () => {
+    const { loop } = counted({ timeScale: 4, maxStepsPerTick: 8 });
+    const tick = loop.advance(DISPLAY_60HZ); // 16 frames due
+    expect(tick.steps).toBe(8);
+    expect(tick.droppedSeconds).toBeCloseTo(8 * FRAME_DT, 12);
   });
 
   it('runs slower than real time at a steady rate when steps are too expensive', () => {

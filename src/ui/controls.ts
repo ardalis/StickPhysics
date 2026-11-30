@@ -16,6 +16,8 @@ export interface ControlsCallbacks {
 export interface ControlsHandle {
   /** Enables the physics settings once a scene exists to apply them to. */
   enablePhysics(): void;
+  /** Shows a physics failure in the status line and disables the physics settings. */
+  showError(message: string): void;
   readonly surface: SurfaceId;
   readonly gravitySI: number;
 }
@@ -29,7 +31,9 @@ export const GROUND_COLORS: Readonly<Record<SurfaceId, number>> = Object.freeze(
 export function bindControls(callbacks: ControlsCallbacks): ControlsHandle {
   const surfaceSelect = requireElement('#surface', HTMLSelectElement);
   const gravityInput = requireElement('#gravity', HTMLInputElement);
+  const gravityError = requireElement('#gravity-error', HTMLParagraphElement);
   const resetViewButton = requireElement('#reset-view', HTMLButtonElement);
+  const status = requireElement('#status', HTMLParagraphElement);
 
   surfaceSelect.replaceChildren(
     ...Object.values(SURFACES).map(
@@ -53,6 +57,7 @@ export function bindControls(callbacks: ControlsCallbacks): ControlsHandle {
     const max = Number(gravityInput.max);
     const valid = Number.isFinite(value) && value >= min && value <= max;
     gravityInput.setAttribute('aria-invalid', String(!valid));
+    gravityError.hidden = valid;
     if (!valid) return;
     gravitySI = value;
     callbacks.onGravityChange(value);
@@ -64,6 +69,14 @@ export function bindControls(callbacks: ControlsCallbacks): ControlsHandle {
     enablePhysics() {
       surfaceSelect.disabled = false;
       gravityInput.disabled = false;
+      status.textContent = '';
+      status.hidden = true;
+    },
+    showError(message) {
+      surfaceSelect.disabled = true;
+      gravityInput.disabled = true;
+      status.hidden = false;
+      status.textContent = message;
     },
     get surface() {
       return surface;

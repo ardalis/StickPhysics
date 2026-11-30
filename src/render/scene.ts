@@ -42,6 +42,9 @@ const GROUND_SIZE = 2;
 const CAMERA_START = new THREE.Vector3(0.22, 0.16, 0.28);
 const CAMERA_TARGET = new THREE.Vector3(0, 0.01, 0);
 
+/** Zoom factor per + / − key press. */
+const KEY_ZOOM_STEP = 1.15;
+
 export const STICK_COLOR = 0xd8b27c; // birch
 
 export function createScene(canvas: HTMLCanvasElement): SceneHandle {
@@ -64,7 +67,15 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   controls.maxDistance = 3;
   controls.maxPolarAngle = Math.PI / 2 - 0.02; // stay above the ground
   controls.keyPanSpeed = 20;
-  controls.listenToKeyEvents(canvas); // arrow keys pan while the canvas has focus
+  controls.listenToKeyEvents(canvas); // arrows pan, Shift + arrows rotate, while focused
+  const onZoomKey = (event: KeyboardEvent) => {
+    // OrbitControls' dollyOut shrinks the orbit radius (moves closer) and dollyIn grows it.
+    if (event.key === '+' || event.key === '=') controls.dollyOut(KEY_ZOOM_STEP);
+    else if (event.key === '-' || event.key === '_') controls.dollyIn(KEY_ZOOM_STEP);
+    else return;
+    event.preventDefault();
+  };
+  canvas.addEventListener('keydown', onZoomKey);
   controls.update();
   controls.saveState();
 
@@ -171,6 +182,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     render,
     dispose() {
       observer.disconnect();
+      canvas.removeEventListener('keydown', onZoomKey);
       controls.dispose();
       for (const d of disposables) d.dispose();
       renderer.dispose();

@@ -48,7 +48,7 @@ test('pause stops the simulation, Step advances one frame, Play resumes', async 
   await expect.poll(async () => (await sim(page)).frameCount).toBeGreaterThan(0);
 
   await page.getByRole('button', { name: 'Pause' }).click();
-  await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: /^Paused at/ })).toBeAttached();
   const paused = await sim(page);
   expect(paused.playing).toBe(false);
@@ -62,7 +62,7 @@ test('pause stops the simulation, Step advances one frame, Play resumes', async 
   expect(stepped.frameCount).toBe(paused.frameCount + 2);
   expect(stepped.time).toBeCloseTo(paused.time + 2 * FRAME_DT, 9);
 
-  await page.getByRole('button', { name: 'Play' }).click();
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect(step).toBeDisabled();
   await expect.poll(async () => (await sim(page)).frameCount).toBeGreaterThan(stepped.frameCount);
 });
@@ -122,7 +122,7 @@ test('Reset returns to the initial state, or to a saved one', async ({ page }) =
   expect(saved.frameCount).toBe(6);
   expect(saved.savedTime).toBeCloseTo(6 * FRAME_DT, 9);
 
-  await page.getByRole('button', { name: 'Play' }).click();
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect
     .poll(async () => (await sim(page)).frameCount, { timeout: 20_000 })
     .toBeGreaterThan(18);
@@ -148,7 +148,7 @@ test('Reset returns to the initial state, or to a saved one', async ({ page }) =
 
 test('keyboard shortcuts drive the controls, but not while typing', async ({ page }) => {
   await page.locator('body').press(' ');
-  await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
   const paused = await sim(page);
 
   await page.keyboard.press('.');
@@ -180,7 +180,7 @@ test('keyboard shortcuts drive the controls, but not while typing', async ({ pag
   // Space on a focused button activates it once (no double toggle with the shortcut).
   await page.getByRole('button', { name: 'Pause' }).focus();
   await page.keyboard.press(' ');
-  await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
   expect((await sim(page)).playing).toBe(false);
 });
 
@@ -213,7 +213,7 @@ test('keyboard shortcuts can be turned off, and keep focus on the Step button', 
   page,
 }) => {
   await page.locator('body').press('k');
-  await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
 
   // Resuming with K while Step is focused: Step becomes unavailable but keeps focus.
   const step = page.getByRole('button', { name: 'Step' });

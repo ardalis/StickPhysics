@@ -45,6 +45,11 @@ export interface TriggerPanelOptions {
   setAutoSlowMotion(on: boolean): void;
   /** Reads the predicted holding threshold from the simulation's contacts. */
   holdingFriction(): Promise<number | undefined>;
+  /**
+   * Shows the poke rod (#125) striking `stick` at `point` along `direction`, calling `poke` as it
+   * lands. Returns false (calling nothing) if it cannot: the panel then pokes at once.
+   */
+  strike?(stick: RemoteStick, point: Vec3, direction: Vec3, poke: () => void): boolean;
 }
 
 export interface TriggerPanelHandle {
@@ -58,6 +63,8 @@ export interface TriggerPanelHandle {
    */
   poke(stick: RemoteStick, point: Vec3, direction: Vec3): boolean;
   readonly pokeToolOn: boolean;
+  /** The set impulse as a share of the slider's range, 0–1 (the rod's follow-through, #125). */
+  readonly pokeStrength: number;
   disable(): void;
   readonly hook: TriggersTestHook;
 }
@@ -214,7 +221,13 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
     const entry = attached?.scene.sticks.find((s) => s.name === selected());
     const middle = entry?.stick.segmentPosition(Math.floor(entry.stick.segmentCount / 2));
     if (!entry || !middle) return;
-    handle.poke(entry.stick, middle, { x: 0, y: -1, z: 0 });
+    const down = { x: 0, y: -1, z: 0 };
+    const poke = () => {
+      // Where the middle is as the rod lands: the stick may have moved meanwhile.
+      const at = entry.stick.segmentPosition(Math.floor(entry.stick.segmentCount / 2)) ?? middle;
+      handle.poke(entry.stick, at, down);
+    };
+    if (!options.strike?.(entry.stick, middle, down, poke)) poke();
   });
   showPoke();
 
@@ -353,6 +366,11 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
     },
     get pokeToolOn() {
       return pokeToggle.checked;
+    },
+    get pokeStrength() {
+      const min = Number(pokeInput.min);
+      const max = Number(pokeInput.max);
+      return max > min ? (pokeMilliNewtonSeconds() - min) / (max - min) : 0;
     },
     disable() {
       for (const c of controls) c.disabled = true;

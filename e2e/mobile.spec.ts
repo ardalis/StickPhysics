@@ -219,6 +219,41 @@ test('@mobile with Poke on, a tap on a stick pokes it', async ({ page }) => {
   await expect
     .poll(() => page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke?.stick))
     .toBe(target!.name);
+  // A finger has no hover: the rod (#125) showed on the press and struck as it lifted.
+  const rod = await page.evaluate(() => window.__stickPhysics!.render!.pokeRod);
+  expect(rod.strikes).toBe(1);
+  expect(rod.contacts).toBe(1);
+});
+
+test('@mobile the poke rod shows on a press, aims along the drag, and pokes on release', async ({
+  page,
+}) => {
+  const target = await pokeOnAndAim(page);
+  const rod = () => page.evaluate(() => window.__stickPhysics!.render!.pokeRod);
+  // Nothing hovers on a phone: no rod until a finger is down.
+  expect((await rod()).phase).toBe('hidden');
+  const touch = await multiTouch(page);
+  await touch('touchStart', [{ x: target.x, y: target.y, id: 1 }]);
+  // Pressed, and drawn (the tip is known once a frame has placed it).
+  await expect
+    .poll(async () => {
+      const r = await rod();
+      return r.phase === 'pressed' && !!r.tip;
+    })
+    .toBe(true);
+  const pressedTip = (await rod()).tip!;
+  await touch('touchMove', [{ x: target.x + 60, y: target.y, id: 1 }]);
+  await expect
+    .poll(async () => {
+      const tip = (await rod()).tip!;
+      return Math.hypot(tip.x - pressedTip.x, tip.y - pressedTip.y, tip.z - pressedTip.z);
+    })
+    .toBeGreaterThan(0.5);
+  await touch('touchEnd', []);
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke?.stick))
+    .toBe(target.name);
+  expect((await rod()).contacts).toBe(1);
 });
 
 test('@mobile Escape closes the drawer and Lower μ halves the friction', async ({ page }) => {
@@ -250,6 +285,10 @@ test('@mobile a pinch that starts on a stick never pokes it, and a later tap sti
   const first = { x: target.x, y: target.y, id: 1 };
   const second = { x: target.x + 60, y: target.y - 60, id: 2 };
   await touch('touchStart', [first]);
+  // The first finger shows the rod (#125); the second takes it away without a strike.
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.render!.pokeRod.phase))
+    .toBe('pressed');
   await touch('touchStart', [first, second]);
   // No move: a moving pinch zooms the camera (with damping), which would move the stick on
   // screen. Still and short, the first finger's press and release would poke without the guard.
@@ -258,6 +297,9 @@ test('@mobile a pinch that starts on a stick never pokes it, and a later tap sti
   // Let any poke reach the worker and come back before checking that none happened.
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke)).toBeUndefined();
+  const rod = await page.evaluate(() => window.__stickPhysics!.render!.pokeRod);
+  expect(rod.strikes).toBe(0);
+  expect(rod.phase).toBe('hidden');
 
   // Every finger was forgotten: a one-finger tap pokes as usual (aimed again, in case it moved).
   const again = await page.evaluate((name) => {

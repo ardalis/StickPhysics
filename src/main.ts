@@ -128,17 +128,30 @@ const builder = createBuilder({
   colors: { stick: STICK_COLOR, selected: SELECTED_STICK_COLOR, overlap: OVERLAP_STICK_COLOR },
 });
 hook.builder = builder.hook;
+/**
+ * Whether a poke would do anything now, so the poke rod (#125) shows: a replay (#29) draws recorded
+ * poses, and a bomb settling out of sight (ADR 007) is not where it is drawn, so the worker drops
+ * pokes then.
+ */
+const canPoke = () => !!scene && !scene.replay.active && !sim?.preparing;
 const triggers = bindTriggerPanel({
   onPokeToolChange: (on) =>
-    view?.setPokeHandler(
+    view?.setPokeTool(
       on
-        ? (hit) => {
-            // A replay draws recorded poses: nothing to poke there (#29).
-            if (scene?.replay.active) return;
-            triggers.poke(hit.source as RemoteStick, hit.point, hit.direction);
+        ? {
+            poke: (hit) => {
+              // A replay draws recorded poses: nothing to poke there (#29).
+              if (scene?.replay.active) return;
+              triggers.poke(hit.source as RemoteStick, hit.point, hit.direction);
+            },
+            canPoke,
+            strength: () => triggers.pokeStrength,
           }
         : undefined,
     ),
+  // The "Poke selected stick" button strikes with the rod too (#125), poking as it lands.
+  strike: (stick, point, direction, poke) =>
+    canPoke() && (view?.strike(stick, point, direction, triggers.pokeStrength, poke) ?? false),
   playbackChanged: () => simControls.refresh(),
   onError: (error) => failPhysics('the simulation stopped after an error', error),
   setFriction: (global, overrides) => client.setFriction(global, overrides),
@@ -215,6 +228,9 @@ if (view) {
     },
     get shadowMapSize() {
       return v.quality.shadowMapSize;
+    },
+    get pokeRod() {
+      return v.pokeRod;
     },
   };
 }

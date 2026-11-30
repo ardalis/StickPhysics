@@ -170,17 +170,20 @@ startFrameDriver((dt) => {
   } else {
     overlay.update(dt, () => ({ stats: undefined, fps: fps.fps }));
   }
-  // Render on demand (#44): the views read the simulated frame and the press points, so a new
-  // frame (play, Step, Settle) or press point change redraws. Everything else visible asks for
-  // its own redraw (see `SceneHandle`); a reset asks in `loadScene`. While playing, stick views
-  // draw between frames by the loop's α (#30), which redraws every display frame; paused, α is
-  // undefined and an idle page stays idle.
-  const frame = scene?.world.frameCount;
+  // Render on demand (#44): the views read the simulated poses and the press points, so a visible
+  // pose change (play, Step, Settle) or a press point change redraws. The pose version bumps only
+  // when some body moved visibly (#58), so a playing scene at rest stops drawing; press point
+  // forces come from the stick's bend, so they cannot change while it stands still. Everything
+  // else visible asks for its own redraw (see `SceneHandle`); a reset asks in `loadScene`. While
+  // something moves, stick views draw between frames by the loop's α (#30), which redraws every
+  // display frame. At rest or paused, α is undefined: one last draw snaps to the latest frame and
+  // the page goes idle.
+  const moving = sim?.posesMoving ?? false;
   const drew =
     view?.render(
-      scene ? `${frame}:${scene.pressPoints?.version ?? 0}` : '',
-      frame,
-      sim?.interpolationAlpha,
+      scene && sim ? `${sim.poseVersion}:${scene.pressPoints?.version ?? 0}` : '',
+      scene?.world.frameCount,
+      moving ? sim?.interpolationAlpha : undefined,
     ) ?? false;
   fps.record(dt, drew);
 });

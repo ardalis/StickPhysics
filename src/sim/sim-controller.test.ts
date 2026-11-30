@@ -322,3 +322,45 @@ describe('SimController stability (#13)', () => {
     expect(controller.isUnstable(box)).toBe(true);
   });
 });
+
+describe('SimController pose version (#58)', () => {
+  it('bumps while the box falls, then stands still once it rests, while still playing', () => {
+    const { world, controller } = setup();
+    const first = controller.poseVersion;
+    controller.advance(1 / 60);
+    expect(controller.posesMoving).toBe(true);
+    expect(controller.poseVersion).toBeGreaterThan(first);
+
+    // Falls 4 cm and settles on the ground.
+    for (let i = 0; i < 180 && !(world.time > 2.5); i++) controller.advance(1 / 60);
+    expect(controller.playing).toBe(true);
+    const resting = controller.poseVersion;
+    for (let i = 0; i < 30; i++) {
+      controller.advance(1 / 60);
+      expect(controller.posesMoving).toBe(false);
+    }
+    expect(controller.poseVersion).toBe(resting);
+  });
+
+  it('checks at most once per simulated frame', () => {
+    const { controller } = setup({ paused: true });
+    const version = controller.poseVersion;
+    expect(controller.posesMoving).toBe(true); // the first look always bumps
+    expect(controller.poseVersion).toBe(version);
+    expect(controller.posesMoving).toBe(true); // still the same frame: not looked at again
+    controller.stepOnce();
+    expect(controller.poseVersion).toBe(version + 1);
+  });
+
+  it('looks again after a reset, even to the frame it last looked at', () => {
+    const { controller } = setup({ paused: true });
+    stepFor(controller.world, 0.5); // the box falls; the controller has not looked yet
+    const version = controller.poseVersion;
+    controller.reset(); // back to frame 0 in the air
+    stepFor(controller.world, 0.5); // the same frame number, the same poses: nothing to draw
+    expect(controller.poseVersion).toBe(version);
+    controller.reset();
+    expect(controller.poseVersion).toBe(version + 1); // frame 0, which it never drew
+    expect(controller.posesMoving).toBe(true);
+  });
+});

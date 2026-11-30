@@ -7,6 +7,9 @@ weight: 5
 - **Status:** Proposed
 - **Amends:** [ADR 001](adr-001-jolt-segmented-stick-bending.md) §2 (the joint model), and
   settles [ADR 004](adr-004-twisting-joints-for-woven-sticks.md)'s Option 2
+- **Amended:** 2026-11-30, [#86](https://github.com/ardalis/StickPhysics/issues/86): sticks with
+  fewer than 5 segments get hinges even where twisting joints are asked for (see the
+  [Amendment](#amendment-twisting-joints-need-five-segments-86))
 
 ## Context
 
@@ -108,6 +111,8 @@ stay limited to the sticks that need them?
    (`buildDescription` → `createStickOnProfile`), whether or not they end up crossing anything.
    A straight stick stays on hinges even where it lies across a weave. Straight sticks, the
    press-point scenes and the presets use hinges. `StickSimOptions.torsion`'s comment says so.
+   Since #86, only for sticks with at least 5 segments (`MIN_TWIST_SEGMENT_COUNT`; see the
+   [Amendment](#amendment-twisting-joints-need-five-segments-86)).
 3. **Both code paths stay.** `SegmentedStick` keeps its two branches (`setDampingRatio`,
    `setRestAngles`, `jointDampings`, `jointEnergies`) and `createStick` its two constraint
    builders.
@@ -181,8 +186,9 @@ release defect (#86) to remove three branches of code.
 
 ## Open Issues
 
-- [#86](https://github.com/ardalis/StickPhysics/issues/86): stiff N = 3 sticks lose most of their
-  release energy on twist joints, which the builder can create.
+- ~~[#86](https://github.com/ardalis/StickPhysics/issues/86): stiff N = 3 sticks lose most of their
+  release energy on twist joints, which the builder can create.~~ Resolved: such sticks get hinges
+  (see the [Amendment](#amendment-twisting-joints-need-five-segments-86)).
 - Where the spurious twist in a planar bend comes from: the six-DOF constraint solving its
   locked width-wise bend (RotationY) and its bend (RotationZ) together, or its swing-twist split.
   It is a few mrad and stores < 0.2% of the bend energy, so no issue is filed for it.
@@ -195,6 +201,72 @@ release defect (#86) to remove three branches of code.
 - Re-run `stick-joints.bench.ts` on a quiet machine, or in the browser (#17), before relying on
   the cost numbers.
 
+## Amendment: Twisting Joints Need Five Segments (#86)
+
+**The defect.** In #41's release (`stick-bounds.test.ts`), the two edge sticks the default
+tuning gives three segments released 0.07 and 0.09 of their stored energy on twisting joints,
+against 0.39 and 0.15 on hinges. The builder lays every bent stick on twisting joints, whatever
+its definition, so a short, stiff custom stick released there exploded far more weakly than its
+stored energy says.
+
+**Cause.** Measured headless at the world defaults, as peak (KE − gravity's work) / stored,
+sampled every substep. The plan
+[`docs/plans/2026-11-30-issue-086-twist-release-energy.md`](../plans/2026-11-30-issue-086-twist-release-energy.md)
+has every run.
+
+- _Not the twist frequency._ `twistInertiaScale` keeps every twist axis at or below
+  `MAX_JOINT_FREQUENCY` (h·ω 1.0–4.4 for the sticks tried), and the bend frequency is the same on
+  both joints.
+- _Not the six-DOF joint's springs or damping._ Released with no contacts at all (press and both
+  rollers removed), hinges, hinges with × 10 long-axis inertia and twisting joints give the same
+  peak to three digits, at 3840 Hz and at 256 substeps. ζ = 0 changes nothing, and a six-DOF joint
+  with twist locked loses the energy too (0.106).
+- _The long-axis inertia, through the contacts._ For the stiffest allowed stick, hinges given the
+  twisting joints' long-axis inertia lose the energy the same way (× 1: 0.482, × 3: 0.143,
+  × 10: 0.104), and twisting joints given the hinges' (× 1) keep it (0.443). The press and the
+  roller touch the stick at points across its width, which have a lever arm about the long axis,
+  so this inertia changes the contact impulses.
+- _Why only at N = 3._ The default tuning gives a stick three segments only when it is stiff, so
+  its joints run at h·ω ≈ 2.5–4.4. With two joints the release mode is near that frequency, and the
+  stick springs free within one or two substeps. Its launch is whatever one substep's contact
+  impulses give it, and that depends on solver details. Neither joint gets it right at 3840 Hz.
+  Converged at 256 substeps, both give 0.16–0.17 (stiffest allowed) and 0.32 (narrowest). At
+  3840 Hz hinges give 0.48 (their solver-inertia energy overshoots to 1.2 × stored) and 0.18,
+  and twisting joints 0.08 and 0.09. More velocity steps make twisting joints lose more (80
+  steps: 0.02).
+
+| Stick                                   | N   | h·ω         | Hinges        | Twisting joints |
+| --------------------------------------- | --- | ----------- | ------------- | --------------- |
+| Standard forced to N = 3, t = 2 / 5 mm  | 3   | 0.49 / 1.21 | 0.227 / 0.138 | 0.226 / 0.130   |
+| Sticks the default tuning puts at N = 3 | 3   | 2.5–4.4     | 0.18–0.51     | **0.069–0.143** |
+| N = 5 at the ceiling, 10 / 30 mm wide   | 5   | 4.36        | 0.420 / 0.436 | 0.308 / 0.300   |
+| Mini (default)                          | 7   | 4.36        | 0.495         | 0.460           |
+| Standard (default)                      | 9   | 4.36        | 0.690         | 0.688           |
+
+The 14 default-tuned N = 3 sticks were 40–120 mm long, 3–30 mm wide and at 30–100% of the
+thickness the stiffness ceiling allows. The inertia cannot simply be lowered for them. ADR 004's
+× 10 floor keeps the weave at rest, and narrow sticks need more than the floor for the twist
+ceiling alone (× 14.6 for the narrowest edge stick).
+
+**Decision.** `mapStickToSim` builds hinges for a stick with fewer than `MIN_TWIST_SEGMENT_COUNT`
+(5) segments even when `torsion: true` is asked, and `StickSimParameters.torsion` reports what was
+built. This covers `buildWeave` and the builder's bent sticks. The rule is on N rather than on
+h·ω, because the default tuning only gives N = 3 to stiff sticks (h·ω ≳ 2.2 by ADR 002's rule,
+since N = 5 would need more than × 20), and only tests set N explicitly. Every preset (N = 7 or 9)
+is unchanged.
+
+**Consequences.** A woven or builder-bent stick with three segments cannot twist. Where it crosses
+another stick it meets it edge to face, and a weave of such sticks may roll apart, as every weave
+did on hinges (ADR 004). That costs less than a stick that loses most of its energy when it is
+released: these are 40–120 mm custom sticks at or near the stiffness ceiling, and none of the
+presets. `stick-bounds.test.ts` now runs #41's release on twisting joints for every edge stick
+(0.15–0.74; the N ≥ 5 ones keep twisting joints and give 0.47–0.74), and for a stick at the
+ceiling with N = 5 (0.17 on twisting joints against 0.22 on hinges, sampled once per frame).
+
+**Not changed.** The N = 3 release is under-resolved on hinges too (0.48 against the converged
+0.16 for the stiffest allowed stick). It stays within #41's bounds on the physical kinetic energy
+that the energy accounting uses (ADR 001), so ADR 002's rule stays as it is.
+
 ## Related Links
 
 - Issue [#62](https://github.com/ardalis/StickPhysics/issues/62), plan
@@ -202,5 +274,6 @@ release defect (#86) to remove three branches of code.
 - [ADR 001](adr-001-jolt-segmented-stick-bending.md) §2 (the hinge model),
   [ADR 002](adr-002-per-stick-segment-tuning.md) (the joint frequency ceiling),
   [ADR 004](adr-004-twisting-joints-for-woven-sticks.md) (twisting joints, Option 2)
-- [#86](https://github.com/ardalis/StickPhysics/issues/86) (twist-joint release defect),
+- [#86](https://github.com/ardalis/StickPhysics/issues/86) (twist-joint release defect), plan
+  [`docs/plans/2026-11-30-issue-086-twist-release-energy.md`](../plans/2026-11-30-issue-086-twist-release-energy.md),
   [#70](https://github.com/ardalis/StickPhysics/issues/70) (off-centre bend)

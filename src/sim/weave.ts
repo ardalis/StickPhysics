@@ -19,7 +19,9 @@
  * Sticks are built with twisting joints (`StickSimOptions.torsion`, ADR 004) unless the caller
  * says otherwise: with ADR 001's twist-locked hinges, sloped planks meet edge to face where they
  * cross and every weave we tried rolled apart (ADR 004 has the measurements). Hinges stay the
- * default for every other stick (ADR 005).
+ * default for every other stick (ADR 005). A stick with fewer than `MIN_TWIST_SEGMENT_COUNT`
+ * segments (a very short or stiff custom stick) gets hinges here too, since on twisting joints it
+ * lost most of its stored energy when released (#86).
  *
  * Headless; sim units (cm, kg, s). #14's presets build on {@link BASKET_WEAVE}.
  */

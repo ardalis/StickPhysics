@@ -7,14 +7,19 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { addGround, SURFACES, groundFrictionFor } from './ground';
 import { quatFromAxisAngle, vec3 } from './math';
-import { createStick } from './stick-body';
+import { createStick, type SegmentedStick } from './stick-body';
 import { STICK_LIMITS, createStickDefinition, type StickDefinition } from './stick-definition';
 import {
+  MAX_JOINT_FREQUENCY,
   MIN_DEFAULT_SEGMENT_COUNT,
+  MIN_TWIST_SEGMENT_COUNT,
   STICK_SIM_TUNING,
+  jointFrequency,
+  mapStickToSim,
   maxThicknessFor,
   simTuningFor,
   stickSimulationErrors,
+  type StickSimOptions,
 } from './stick-mapping';
 import { stepFor } from './testing/helpers';
 import {
@@ -108,6 +113,59 @@ afterEach(() => {
   for (const world of worlds.splice(0)) world.dispose();
 });
 
+interface Release {
+  /** Peak kinetic energy less gravity's work in the 0.5 s after the release, sim units. */
+  readonly peak: number;
+  /** Elastic energy Σ½kθ² just before the release, sim units. */
+  readonly stored: number;
+  readonly stick: SegmentedStick;
+}
+
+/**
+ * stick-validation.test.ts's release, with the span at 88% of the length: press mid-span down by
+ * 5% of the span over 0.4 s, hold 0.6 s, remove the +x roller, and step 0.5 s.
+ */
+function releaseFromBend(def: StickDefinition, sim: StickSimOptions = {}): Release {
+  const span = lengthToSim((0.88 * def.lengthMm) / 1000);
+  const depth = 0.05 * span;
+  const t = lengthToSim(def.thicknessMm / 1000);
+  const world = createWorld();
+  addRoundedSupport(world, -span / 2, 0, def.staticFriction);
+  const right = addRoundedSupport(world, span / 2, 0, def.staticFriction);
+  const stick = createStick(world, def, { position: vec3(0, t / 2 + 0.001, 0), sim });
+  const startY = t + 0.005;
+  const press = addPress(world, 0, startY, def.staticFriction);
+  const stop = drivePress(
+    world,
+    press,
+    (time) => startY - (startY - (t - depth)) * Math.min(1, time / 0.4),
+  );
+
+  let stored: number;
+  let peak = 0;
+  try {
+    stepFor(world, 1);
+    stored = stick.elasticEnergy();
+    expect(stored).toBeGreaterThan(0);
+    // Held: no energy leaking into motion (measured ≤ 5e-8).
+    expect(stick.kineticEnergy() / stored).toBeLessThan(1e-6);
+
+    world.removeBody(right);
+    const mass = stick.params.segmentMass * stick.segments.length;
+    const y0 = stick.centerOfMass().y;
+    const frames = Math.round(0.5 / world.frameDt);
+    for (let i = 0; i < frames; i++) {
+      world.step();
+      const gravityWork = mass * GRAVITY_SIM * (y0 - stick.centerOfMass().y);
+      peak = Math.max(peak, stick.kineticEnergy() - gravityWork);
+    }
+  } finally {
+    stop();
+  }
+  expect(Number.isFinite(peak)).toBe(true);
+  return { peak, stored, stick };
+}
+
 describe('the stiffness-ceiling edge', () => {
   it('is a valid stick that needs N = 3 with bend inertia × just under 20', () => {
     const def = stiffestAllowed();
@@ -162,49 +220,56 @@ describe.each(EDGE_STICKS)('a stick at the limits: $name', ({ def }) => {
   });
 
   it('holds a bend, then releases without gaining energy', SLOW_TEST, () => {
-    // stick-validation.test.ts's release, with the span at 88% of the length: press mid-span down
-    // by 5% of the span over 0.4 s, hold 0.6 s, remove the +x roller. Peak kinetic energy less
-    // gravity's work must stay within ADR 001's 5% of the stored Σ½kθ². Measured 0.15–0.74 here;
-    // past the ceiling (× 80 at N = 3) it reached 1.4–2.6.
-    const span = lengthToSim((0.88 * def.lengthMm) / 1000);
-    const depth = 0.05 * span;
-    const t = lengthToSim(def.thicknessMm / 1000);
-    const world = createWorld();
-    addRoundedSupport(world, -span / 2, 0, def.staticFriction);
-    const right = addRoundedSupport(world, span / 2, 0, def.staticFriction);
-    const stick = createStick(world, def, { position: vec3(0, t / 2 + 0.001, 0) });
-    const startY = t + 0.005;
-    const press = addPress(world, 0, startY, def.staticFriction);
-    const stop = drivePress(
-      world,
-      press,
-      (time) => startY - (startY - (t - depth)) * Math.min(1, time / 0.4),
-    );
-
-    let stored: number;
-    let peak = 0;
-    try {
-      stepFor(world, 1);
-      stored = stick.elasticEnergy();
-      expect(stored).toBeGreaterThan(0);
-      // Held: no energy leaking into motion (measured ≤ 5e-8).
-      expect(stick.kineticEnergy() / stored).toBeLessThan(1e-6);
-
-      world.removeBody(right);
-      const mass = stick.params.segmentMass * stick.segments.length;
-      const y0 = stick.centerOfMass().y;
-      const frames = Math.round(0.5 / world.frameDt);
-      for (let i = 0; i < frames; i++) {
-        world.step();
-        const gravityWork = mass * GRAVITY_SIM * (y0 - stick.centerOfMass().y);
-        peak = Math.max(peak, stick.kineticEnergy() - gravityWork);
-      }
-    } finally {
-      stop();
-    }
-
-    expect(Number.isFinite(peak)).toBe(true);
+    // Peak kinetic energy less gravity's work must stay within ADR 001's 5% of the stored
+    // Σ½kθ². Measured 0.15–0.74 here; past the ceiling (× 80 at N = 3) it reached 1.4–2.6.
+    const { peak, stored } = releaseFromBend(def);
     expect(peak / stored).toBeLessThan(1.05);
     expect(peak / stored).toBeGreaterThan(0.1); // it does spring free
+  });
+});
+
+// Twisting joints (ADR 004), as the builder gives bent sticks and weaves give woven ones, whatever
+// their definition. Below MIN_TWIST_SEGMENT_COUNT they fall back to hinges: on twisting joints,
+// the two N = 3 sticks here released only 0.07 and 0.09 of their stored energy (#86; ADR 005's
+// amendment has the measurements).
+describe.each(EDGE_STICKS)('a stick at the limits on twisting joints: $name', ({ def }) => {
+  it('gets twisting joints only with enough segments', () => {
+    const { segmentCount, torsion } = mapStickToSim(def, { torsion: true });
+    expect(torsion).toBe(segmentCount >= MIN_TWIST_SEGMENT_COUNT);
+  });
+
+  it('holds a bend, then releases without gaining energy', SLOW_TEST, () => {
+    // The same bounds as on hinges. Measured 0.15–0.74; the N ≥ 5 sticks here, on twisting
+    // joints, 0.47–0.74 (on hinges 0.48–0.74).
+    const { peak, stored } = releaseFromBend(def, { torsion: true });
+    expect(peak / stored).toBeLessThan(1.05);
+    expect(peak / stored).toBeGreaterThan(0.1);
+  });
+});
+
+describe('a stick at the joint-frequency ceiling with N = 5, on twisting joints (#86)', () => {
+  // Long, wide, stiff and light, as thick as N = 5 allows (bend inertia × 16): the fewest segments
+  // that keep twisting joints, with its joints at the ceiling. Twisting joints release 0.17 of
+  // the stored energy here against 0.22 on hinges (sampled once per frame, as here).
+  const def = createStickDefinition({
+    lengthMm: 150,
+    widthMm: W.max,
+    thicknessMm: 3.5,
+    youngsModulusGPa: E.max,
+    densityKgPerM3: RHO.min,
+  });
+
+  it('is at the ceiling with N = 5 and keeps its twisting joints', () => {
+    const p = mapStickToSim(def, { torsion: true });
+    expect(p.segmentCount).toBe(MIN_TWIST_SEGMENT_COUNT);
+    expect(p.torsion).toBe(true);
+    expect(jointFrequency(p)).toBeCloseTo(MAX_JOINT_FREQUENCY, -1);
+  });
+
+  it('holds a bend, then releases without gaining energy', SLOW_TEST, () => {
+    const { peak, stored, stick } = releaseFromBend(def, { torsion: true });
+    expect(stick.params.torsion).toBe(true);
+    expect(peak / stored).toBeLessThan(1.05);
+    expect(peak / stored).toBeGreaterThan(0.1);
   });
 });

@@ -87,9 +87,24 @@ export interface StickSimOptions {
    * point scene and validated preset uses hinges. Twist joints also twist a planar bend by a few
    * mrad and slow a stick's roll with × 10 long-axis inertia, so do not turn them on for sticks
    * that do not cross other sticks.
+   *
+   * A stick with fewer than {@link MIN_TWIST_SEGMENT_COUNT} segments gets hinges even when this is
+   * true (#86); `StickSimParameters.torsion` says which joint was built.
    */
   readonly torsion?: boolean;
 }
+
+/**
+ * The fewest segments a stick needs to get twisting joints (#86, ADR 005). With fewer, as for
+ * the very short or stiff sticks {@link simTuningFor} gives three segments, `torsion: true` builds
+ * hinges instead. Such a stick's joints run near the joint-frequency ceiling (h·ω ≈ 2.5–4.4), so
+ * it springs free within a substep or two and its launch comes from one substep's contact
+ * impulses. Those depend on the segments' long-axis inertia (contact points across the width
+ * have a lever arm about the long axis), and the twisting joints' inertia (× 10 or more) made the
+ * contacts absorb most of the release: 0.07–0.14 of the stored energy against 0.18–0.51 on hinges
+ * (peak, sampled every substep, in `stick-bounds.test.ts`'s release).
+ */
+export const MIN_TWIST_SEGMENT_COUNT = 5;
 
 /** Torsion (twist) joint constants, for {@link StickSimOptions.torsion} (ADR 004). */
 export const STICK_TORSION = Object.freeze({
@@ -148,7 +163,11 @@ export interface StickSimParameters {
   /** The ζ used for `jointDamping`. */
   readonly dampingRatio: number;
 
-  /** Whether the joints also twist (ADR 004). The twist values below are 0 when false. */
+  /**
+   * Whether the joints also twist (ADR 004): `StickSimOptions.torsion`, except that a stick with
+   * fewer than {@link MIN_TWIST_SEGMENT_COUNT} segments always gets hinges (#86). The twist values
+   * below are 0 when false.
+   */
   readonly torsion: boolean;
   /** Twist spring stiffness k_t = G·J/ℓ, sim angular stiffness. */
   readonly twistStiffness: number;
@@ -213,8 +232,8 @@ export function mapStickToSim(
   const damping = dampingRatio * 2 * Math.sqrt(stiffness * effectiveInertia); // N·m·s/rad
 
   // Twist (ADR 004): k_t = G·J/ℓ; the long-axis inertia gets the same × 10 floor as bending, or
-  // more if the joint frequency ceiling needs it.
-  const torsion = options.torsion === true;
+  // more if the joint frequency ceiling needs it. Not below MIN_TWIST_SEGMENT_COUNT (#86).
+  const torsion = options.torsion === true && segmentCount >= MIN_TWIST_SEGMENT_COUNT;
   const twistStiffness = torsion
     ? (STICK_TORSION.shearModulusRatio *
         si.youngsModulus *

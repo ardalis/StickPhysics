@@ -328,6 +328,7 @@ function buildWovenBomb(
  * woven description (#14), on the weave, built stress-free (`buildWeave`). A bent entry (#47) of
  * a plain description is laid on its bend (`createStickOnProfile`) with twisting joints, as woven
  * sticks need (ADR 004); straight ones keep ADR 001's hinges, which stay the default (ADR 005).
+ * A bent stick with fewer than `MIN_TWIST_SEGMENT_COUNT` segments gets hinges as well (#86).
  */
 function buildDescription(
   world: PhysicsWorld,

@@ -92,8 +92,13 @@ test('the time-scale slider sets slow motion', async ({ page }) => {
 });
 
 test('Reset returns to the initial state, or to a saved one', async ({ page }) => {
-  // Let the box fall and land.
-  await expect.poll(async () => (await sim(page)).time, { timeout: 10_000 }).toBeGreaterThan(0.5);
+  // The 9-segment stick at 3840 Hz runs well below real time on CI's software renderer, and
+  // every click waits for a frame, so this multi-step flow gets more than the default 30 s.
+  test.setTimeout(90_000);
+  // Let the stick fall for a while, so Reset has something to undo.
+  await expect
+    .poll(async () => (await sim(page)).frameCount, { timeout: 20_000 })
+    .toBeGreaterThan(24);
 
   const reset = page.getByRole('button', { name: 'Reset simulation' });
   await page.getByRole('button', { name: 'Pause' }).click();
@@ -112,7 +117,9 @@ test('Reset returns to the initial state, or to a saved one', async ({ page }) =
   expect(saved.savedTime).toBeCloseTo(6 * FRAME_DT, 9);
 
   await page.getByRole('button', { name: 'Play' }).click();
-  await expect.poll(async () => (await sim(page)).frameCount).toBeGreaterThan(30);
+  await expect
+    .poll(async () => (await sim(page)).frameCount, { timeout: 20_000 })
+    .toBeGreaterThan(18);
   await page.getByRole('button', { name: 'Pause' }).click();
   await reset.click();
   const restored = await sim(page);

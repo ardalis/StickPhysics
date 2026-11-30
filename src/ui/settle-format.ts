@@ -3,7 +3,15 @@
  * ended. Pure functions, unit tested without a DOM.
  */
 import type { SettleOutcome } from '../sim/scene-settler';
+import { energyToSim } from '../sim/units';
 import { formatSpeed } from './debug-overlay';
+
+/**
+ * Below this much stored energy a settled weave holds no tension worth an explosion, sim energy
+ * (1 mJ). A tensioned 3 × 3 basket stores about 118 mJ; one with a crossing flipped relaxes to
+ * under 0.1 mJ (#78).
+ */
+export const RELAXED_ENERGY = energyToSim(0.001);
 
 /** "Settling… 1.2 s", shown next to the progress bar (one decimal, so it changes 10× a second). */
 export function formatSettling(seconds: number): string {
@@ -12,12 +20,20 @@ export function formatSettling(seconds: number): string {
 
 /**
  * The status message for how a Settle ended. `label` names the fastest stick (e.g. "Stick 3"),
- * if known.
+ * if known. `storedEnergy` (sim energy), given for a woven scene, adds a hint when the weave
+ * settled relaxed: under {@link RELAXED_ENERGY}, it holds no tension.
  */
-export function settleOutcomeMessage(outcome: SettleOutcome, label?: string): string {
+export function settleOutcomeMessage(
+  outcome: SettleOutcome,
+  label?: string,
+  storedEnergy?: number,
+): string {
   const time = `${outcome.seconds.toFixed(1)} s`;
   if (outcome.settled) {
-    return `Settled after ${time}. Reset simulation returns to this settled state.`;
+    const settled = `Settled after ${time}. Reset simulation returns to this settled state.`;
+    return storedEnergy !== undefined && storedEnergy < RELAXED_ENERGY
+      ? `${settled} This layout relaxed: the sticks hold no tension, so it will not explode.`
+      : settled;
   }
   const who = label
     ? `${label} was still moving at ${formatSpeed(outcome.maxSpeed)}`

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { waitForSim } from './support/sim';
+import { waitForSim, waitForSynced } from './support/sim';
 
 // Replay (#29, story #4): explode the woven bomb, replay the last seconds, scrub, and go back to
 // the live scene. The recorder and the replay session are proven headless
@@ -161,8 +161,18 @@ test('a paused replay stays idle; Reset ends it and starts the recording over', 
   await replayButton.click();
   await page.getByRole('button', { name: 'Pause replay' }).click();
   await expect(page.getByRole('button', { name: 'Play replay' })).toBeVisible();
-  // Render on demand (#44): nothing moves, so nothing redraws.
-  const frames = await page.evaluate(() => window.__stickPhysics!.render?.frames);
+  // Render on demand (#44): nothing moves, so nothing redraws. The label is the page's prediction
+  // (ADR 006): replay frames the worker sent before it applied the pause still arrive, each a new
+  // shown time, and draw (#114). So count from once the worker has acknowledged the pause and one
+  // display frame has passed: the app's frame callback runs before this one, so that frame has
+  // drawn the frame the replay paused on. From there not a single draw is allowed.
+  await waitForSynced(page);
+  const frames = await page.evaluate(
+    () =>
+      new Promise<number | undefined>((resolve) =>
+        requestAnimationFrame(() => resolve(window.__stickPhysics!.render?.frames)),
+      ),
+  );
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => window.__stickPhysics!.render?.frames)).toBe(frames);
 

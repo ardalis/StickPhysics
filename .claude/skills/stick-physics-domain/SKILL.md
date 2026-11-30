@@ -56,6 +56,7 @@ A contact holds while `|F_tangential| ≤ μs·F_normal`. Stick bombs work becau
 
 - Each stick is woven over-under-over through its neighbors and bent into an S or C shape. Those neighbors are the only thing holding it bent.
 - Equilibrium: every contact is inside its friction cone, and the total kinetic energy settles to roughly 0.
+- In the sim, a woven stick's crossings should each fit on one segment: a crossing over a joint can split into slivers at the friction limit that never stop chattering (the jumbo bomb did; some other wide sticks hold anyway). So `buildWeave` weaves a stick on fewer segments when a stick crossing it is wider than its segments (`wovenSegmentCount`, #99, ADR 004): jumbo sticks on 7 instead of 9.
 - Explosion: once one contact slips (lower friction, or a poke), that stick straightens and releases its neighbors, which straighten in turn. The cascade takes only milliseconds of simulated time, so slow-motion playback matters.
 
 ## Units and simulation scale

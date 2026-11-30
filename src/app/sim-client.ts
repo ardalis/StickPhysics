@@ -210,6 +210,11 @@ export class SimClient {
     this.send({ type: 'overlay', on });
   }
 
+  /** "Slow motion on explosion" (#15): the worker detects explosions and slows down. */
+  setAutoSlowMotion(on: boolean): void {
+    this.send({ type: 'autoSlowMotion', on });
+  }
+
   /** "Record for replay" (#29), for every scene. */
   get recording(): boolean {
     return this.recordingOn;
@@ -501,11 +506,24 @@ export class RemoteScene {
       case 'replay':
         this.replay.notify(event.state, event.reason);
         break;
+      case 'explosion':
+        for (const listener of this.explosionListeners) listener(event.scaleBefore);
+        break;
     }
   }
 
   private readonly pokeListeners = new Set<Listener<{ stick: string; segment: number }>>();
   private readonly stateListeners = new Set<Listener<Snapshot>>();
+  private readonly explosionListeners = new Set<Listener<number>>();
+
+  /**
+   * Calls `listener` when the worker detected an explosion and switched to slow motion, with the
+   * time scale it had before.
+   */
+  onExplosion(listener: Listener<number>): () => void {
+    this.explosionListeners.add(listener);
+    return () => this.explosionListeners.delete(listener);
+  }
 
   /**
    * Calls `listener` with every state message for this scene, after its events: for code that
@@ -551,6 +569,7 @@ export class RemoteScene {
     this.controller.dispose();
     this.pokeListeners.clear();
     this.stateListeners.clear();
+    this.explosionListeners.clear();
     this.weave?.dispose();
     this.build?.dispose();
     this.replay.dispose();

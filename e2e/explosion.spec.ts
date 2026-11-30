@@ -81,8 +81,18 @@ test('a poke at a joint sets the woven bomb off, in slow motion', async ({ page 
   const before = await state(page);
   expect(before.elastic).toBeGreaterThan(1000); // ≈ 118 mJ = 1180 sim units
 
-  // Poke the centre crossing (row-2 over column-2) straight down, then step a few frames.
-  expect(await page.evaluate(() => window.__stickPhysics!.triggers!.poke('row-2', 4))).toBe(true);
+  // Poke the centre crossing (row-2 over column-2) straight down, then step a few frames. The
+  // Reset (back to the same armed snapshot) and the poke run in one task, so no display frame
+  // samples the quiet bomb in between. The poke must notice that state itself, or the explosion
+  // goes uncounted (#108: on CI's low frame rate a click-then-poke hit this now and then).
+  const reset = page.getByRole('button', { name: 'Reset simulation' });
+  await expect(reset).toBeEnabled();
+  expect(
+    await reset.evaluate((button) => {
+      (button as HTMLButtonElement).click();
+      return window.__stickPhysics!.triggers!.poke('row-2', 4);
+    }),
+  ).toBe(true);
   for (let i = 0; i < 5; i++) await page.getByRole('button', { name: 'Step' }).click();
   await expect.poll(async () => (await state(page)).time).toBeGreaterThan(before.time);
   expect((await state(page)).kinetic).toBeGreaterThan(0);

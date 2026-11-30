@@ -51,7 +51,7 @@ keeps reporting the simulation?
   `SimController` and the rest directly, as before. The worker is just another host.
 - **`src/worker/sim-host.ts` (`SimHost`)**, headless (no DOM, no `self`): owns the
   `DemoScene`, `SimController`, `PoseRecorder`, `ReplaySession`, the builder's `SceneSettler`,
-  the weave loader's bindings and the user's friction settings. It applies command batches,
+  the weave loader's bindings, the user's friction settings and the explosion detector (#15; it samples every frame the worker steps, the state a Reset restores and the state a poke pushes, #108, and switches to slow motion itself). It applies command batches,
   advances by wall-clock time (`tick(dt)`), and produces state messages. Vitest drives it
   in-process.
 - **`src/worker/physics.worker.ts`**, a thin entry: loads Jolt (its `.wasm` URL from Vite's

@@ -148,6 +148,17 @@ draws and the physics now run at the same time; the e2e woven bomb tests allow 9
 page and 20 busy processes on the machine: before 0.25×, worker with timer ticks 0.017×, with
 MessageChannel ticks 0.20×.
 
+## Merged with #108 and #99
+
+- #108 made a poke sample the explosion detector before pushing, so a Reset and a poke in one
+  task still count the explosion. Here the detector moved into the worker (`SimHost`): it
+  samples every stepped frame, the state a Reset restores (before any later command of the same
+  batch) and the state a poke pushes, and switches to slow motion itself (`explosion` event,
+  `Snapshot.explosions`). Tested: a Reset and a release in one batch is detected (and is not,
+  without the post-Reset sample).
+- #108's slow-motion draw test clicks Reset and counts in one task; here it starts counting at
+  the first display frame after `synced` (the restored stick arrives one message later).
+
 ## E2E test changes (values that now arrive one message later)
 
 - `e2e/support/sim.ts`: `waitForSynced` waits for `window.__stickPhysics.sim.synced` (new hook

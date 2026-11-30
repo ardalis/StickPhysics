@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { DemoScene } from '../sim/demo-scene';
+import { DEFAULT_EXPLOSION_OPTIONS } from '../sim/explosion';
 import { SEGMENT_POSE_STRIDE } from '../sim/pose-buffer';
 import { addStick, EMPTY_SCENE } from '../sim/scene-description';
 import { DEFAULT_STICK } from '../sim/stick-definition';
@@ -279,6 +280,40 @@ describe('SimHost', () => {
     expect(reply.id).toBe(7);
     expect(reply.value).toBeGreaterThanOrEqual(0);
   });
+
+  it('detects an explosion released in the same batch as the Reset before it (#108)', () => {
+    create();
+    send({ type: 'autoSlowMotion', on: true });
+    load({ preset: 'three-point-bend' });
+    take();
+    // Hold the bend until it is quiet, and save that state.
+    let quiet = false;
+    for (let i = 0; i < 1200 && !quiet; i++) {
+      host.tick(1 / 60);
+      const s = take().snapshot!;
+      quiet =
+        s.pressPoints!.rampComplete &&
+        s.stats.kineticEnergy <= DEFAULT_EXPLOSION_OPTIONS.quietEnergy &&
+        (s.stats.elasticEnergy ?? 0) > DEFAULT_EXPLOSION_OPTIONS.minStored;
+    }
+    expect(quiet).toBe(true);
+    send({ type: 'save' });
+    take();
+    for (let i = 0; i < 10; i++) host.tick(1 / 60);
+    take();
+    // Reset and release at once: no tick samples the restored, quiet bend in between.
+    send({ type: 'reset' }, { type: 'removePressPoint', sceneId, index: 2 });
+    let m = take();
+    let explosion: HostEvent | undefined;
+    for (let i = 0; i < 120 && !explosion; i++) {
+      host.tick(1 / 60);
+      m = take();
+      explosion = events(m, 'explosion')[0];
+    }
+    expect(explosion).toMatchObject({ type: 'explosion', scaleBefore: 1 });
+    expect(m.snapshot!.explosions).toBe(1);
+    expect(m.snapshot!.timeScale).toBe(0.1);
+  }, 60_000);
 
   it('stops after an error and says so once', () => {
     create();

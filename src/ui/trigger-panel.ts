@@ -12,18 +12,19 @@
  * `ExplosionDetector` (all headless and tested in `src/sim/`). Since #106 the scene runs in the
  * physics worker (ADR 006): the panel sends the user's friction settings and pokes there, and the
  * worker applies the settings to each scene it builds (a woven bomb still loading keeps its own
- * μ until it arms). The explosion detector runs here, on the energies each state message brings.
+ * μ until it arms). The explosion detector runs there too: it samples every frame the worker
+ * steps, the state a Reset restores and the state a poke pushes (#108), and switches to slow
+ * motion itself; the panel shows it.
  */
 import type { RemoteController, RemoteScene, RemoteStick } from '../app/sim-client';
-import type { Snapshot } from '../worker/protocol';
-import { DEFAULT_EXPLOSION_OPTIONS, ExplosionDetector } from '../sim/explosion';
+import { EXPLOSION_TIME_SCALE, type Snapshot } from '../worker/protocol';
+import { DEFAULT_EXPLOSION_OPTIONS } from '../sim/explosion';
 import { MAX_STICK_FRICTION } from '../sim/friction-control';
 import type { Vec3 } from '../sim/math';
 import type { TriggersTestHook } from '../test-hook';
 import { WOVEN_BOMB_RELOADING, wovenBombOutcomeMessage } from './settle-format';
 
-/** The time scale slow motion switches to when an explosion is detected. */
-export const EXPLOSION_TIME_SCALE = 0.1;
+export { EXPLOSION_TIME_SCALE };
 /** How often the predicted holding threshold is re-read, s (one contact-cache read each). */
 const HOLDING_REFRESH_SECONDS = 0.5;
 
@@ -35,6 +36,8 @@ export interface TriggerPanelOptions {
   onError(error: unknown): void;
   /** Sends the user's friction settings to the simulation (every scene gets them). */
   setFriction(global: number | undefined, overrides: ReadonlyMap<string, number>): void;
+  /** "Slow motion on explosion" was turned on or off (and its state at start). */
+  setAutoSlowMotion(on: boolean): void;
   /** Reads the predicted holding threshold from the simulation's contacts. */
   holdingFriction(): Promise<number | undefined>;
 }
@@ -73,7 +76,8 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
   const overrides = new Map<string, number>();
   let attached:
     { scene: RemoteScene; controller: RemoteController; offReset: () => void } | undefined;
-  const detector = new ExplosionDetector();
+  /** Explosions seen, from the latest state (the detector runs in the physics worker). */
+  let explosions = 0;
   let predicted: number | undefined;
   let sinceHolding = HOLDING_REFRESH_SECONDS;
   let holdingFrame = -1;
@@ -198,7 +202,8 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
 
   pokeToggle.addEventListener('change', () => options.onPokeToolChange(pokeToggle.checked));
   pokeInput.addEventListener('input', showPoke);
-  slowToggle.addEventListener('change', () => detector.reset());
+  slowToggle.addEventListener('change', () => options.setAutoSlowMotion(slowToggle.checked));
+  options.setAutoSlowMotion(slowToggle.checked);
   // The keyboard route to a poke: the selected stick, at its middle segment, straight down.
   pokeSelectedButton.addEventListener('click', () => {
     const entry = attached?.scene.sticks.find((s) => s.name === selected());
@@ -210,7 +215,6 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
 
   const controls = [targetSelect, frictionInput, pokeToggle, pokeInput];
   const forget = () => {
-    detector.reset();
     predicted = undefined;
     holdingFrame = -1;
     sampledFrame = -1;
@@ -218,11 +222,11 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
   };
 
   /**
-   * One state message of the attached scene: every sampled frame feeds the explosion detector
-   * (a display frame may see several messages, and the quiet frame before a poke must count),
-   * and a quiet scene re-reads the holding threshold now and then.
+   * One state message of the attached scene: a quiet scene re-reads the holding threshold now
+   * and then.
    */
-  const sample = (scene: RemoteScene, controller: RemoteController, state: Snapshot) => {
+  const sample = (scene: RemoteScene, state: Snapshot) => {
+    explosions = state.explosions;
     const frame = state.frameCount;
     // Only a new simulated frame is worth sampling: an idle, paused page does nothing here.
     if (frame === sampledFrame || scene.sticks.length === 0) return;
@@ -230,15 +234,6 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
     // Of the bodies still in the world: a stick that fell off the ground (#83) keeps speeding
     // up, and would keep the scene from counting as quiet again.
     const ke = state.stats.kineticEnergy;
-    if (slowToggle.checked) {
-      const elastic = state.stats.elasticEnergy ?? 0;
-      if (detector.update(ke, elastic) && controller.timeScale > EXPLOSION_TIME_SCALE) {
-        scaleBeforeSlow = controller.timeScale;
-        controller.timeScale = EXPLOSION_TIME_SCALE;
-        options.playbackChanged();
-        status.textContent = `Explosion! Slow motion ${EXPLOSION_TIME_SCALE.toFixed(2)}× (Reset returns to normal speed).`;
-      }
-    }
     // The threshold means something only while the structure is at rest.
     const quiet = ke <= DEFAULT_EXPLOSION_OPTIONS.quietEnergy;
     if (!quiet && predicted !== undefined) {
@@ -288,12 +283,19 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
         }
       });
       const offPoked = scene.onPoked((poke) => (lastPoke = poke));
-      const offState = scene.onState((state) => run(() => sample(scene, controller, state)));
+      const offState = scene.onState((state) => run(() => sample(scene, state)));
+      // The worker switched to slow motion; Reset brings the time scale before it back.
+      const offExplosion = scene.onExplosion((scaleBefore) => {
+        scaleBeforeSlow = scaleBefore;
+        options.playbackChanged();
+        status.textContent = `Explosion! Slow motion ${EXPLOSION_TIME_SCALE.toFixed(2)}× (Reset returns to normal speed).`;
+      });
       const offReset = () => {
         offResetListener();
         offArmed?.();
         offPoked();
         offState();
+        offExplosion();
       };
       attached = { scene, controller, offReset };
       forget();
@@ -354,7 +356,7 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
         return predicted;
       },
       get explosions() {
-        return detector.explosions;
+        return explosions;
       },
       get pokeToolOn() {
         return pokeToggle.checked;

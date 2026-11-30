@@ -17,6 +17,9 @@ import type { StickDefinition } from '../sim/stick-definition';
 import type { StickSimParameters } from '../sim/stick-mapping';
 import type { WeavePhase } from '../sim/weave-loader';
 
+/** The time scale slow motion switches to when an explosion is detected (#15). */
+export const EXPLOSION_TIME_SCALE = 0.1;
+
 /** Wall time over which {@link Snapshot.keepingUp} is judged, s. */
 export const PACE_WINDOW_SECONDS = 0.5;
 
@@ -55,6 +58,12 @@ export type Command =
   | { readonly type: 'gravity'; readonly gravitySI: number }
   /** The debug overlay shows: count contacts and track stability (they slow stepping). */
   | { readonly type: 'overlay'; readonly on: boolean }
+  /**
+   * "Slow motion on explosion" (#15): the worker's explosion detector samples every frame it
+   * steps, right after a reset, and before a poke (#108), and switches to
+   * {@link EXPLOSION_TIME_SCALE} when the bomb lets go.
+   */
+  | { readonly type: 'autoSlowMotion'; readonly on: boolean }
   /** "Record for replay" (#29). */
   | { readonly type: 'recording'; readonly on: boolean }
   /**
@@ -219,6 +228,8 @@ export interface Snapshot {
       }
     | undefined;
   readonly weavePhase: WeavePhase | undefined;
+  /** Explosions the detector has seen (while "Slow motion on explosion" is on), every scene. */
+  readonly explosions: number;
   /** The builder's Settle (builder scene only). */
   readonly build: { readonly phase: BuildPhase; readonly elapsed: number } | undefined;
   readonly replay: ReplaySnapshot;
@@ -236,6 +247,8 @@ export type HostEvent =
   /** The woven bomb finished loading, armed or not (#84). */
   | { readonly type: 'weaveFinished'; readonly outcome: SettleOutcome }
   | { readonly type: 'poked'; readonly stick: string; readonly segment: number }
+  /** An explosion switched the time scale to {@link EXPLOSION_TIME_SCALE}; it was `scaleBefore`. */
+  | { readonly type: 'explosion'; readonly scaleBefore: number }
   | { readonly type: 'replay'; readonly state: ReplayState; readonly reason?: ReplayExitReason }
   /** A load that passed validation failed to build; the previous scene keeps running. */
   | { readonly type: 'loadFailed'; readonly id: number; readonly message: string }

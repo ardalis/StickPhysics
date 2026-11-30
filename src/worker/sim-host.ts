@@ -10,6 +10,7 @@
 import { ReplaySession, type ReplayStickSource } from '../app/replay';
 import { readContacts, summarizeFriction } from '../sim/contact-forces';
 import { DemoScene } from '../sim/demo-scene';
+import { ExplosionDetector } from '../sim/explosion';
 import { totalKineticEnergy } from '../sim/energy';
 import { isInWorld } from '../sim/ground';
 import { normalizeVec3, scaleVec3 } from '../sim/math';
@@ -27,6 +28,7 @@ import { mapStickToSim } from '../sim/stick-mapping';
 import type { SegmentedStick } from '../sim/stick-body';
 import { impulseToSim } from '../sim/units';
 import {
+  EXPLOSION_TIME_SCALE,
   PACE_WINDOW_SECONDS,
   STICK_ELASTIC_ENERGY,
   STICK_HELD,
@@ -102,6 +104,11 @@ export class SimHost {
   private replies: QueryReply[] = [];
   private overlay = false;
   private recording = true;
+  /** "Slow motion on explosion" (#15), its detector (one for every scene: its count adds up), and
+   * the frame it last sampled (NaN: sample the next one). */
+  private autoSlowMotion = false;
+  private readonly detector = new ExplosionDetector();
+  private explosionFrame = Number.NaN;
   private friction: {
     global: number | undefined;
     overrides: readonly (readonly [string, number])[];
@@ -159,6 +166,7 @@ export class SimHost {
       h.controller.advance(realDtSeconds);
       if (playing && h.controller.playing) this.measurePace(h, realDtSeconds, before);
       else this.resetPace();
+      this.sampleExplosion(h);
       h.session.update(realDtSeconds);
       const outcome = h.settler?.update();
       if (outcome) {
@@ -242,6 +250,13 @@ export class SimHost {
       this.fullStats = undefined;
       return;
     }
+    if (command.type === 'autoSlowMotion') {
+      this.autoSlowMotion = command.on;
+      // Sample the current frame again: while off, nothing armed the detector.
+      this.forgetExplosion();
+      if (this.hosted) this.sampleExplosion(this.hosted);
+      return;
+    }
     if (command.type === 'recording') {
       this.recording = command.on;
       if (this.hosted) this.hosted.recorder.enabled = command.on;
@@ -270,6 +285,7 @@ export class SimHost {
         break;
       case 'step':
         controller.stepOnce();
+        this.sampleExplosion(h);
         break;
       case 'save':
         controller.saveState();
@@ -407,6 +423,8 @@ export class SimHost {
     this.hosted = next;
     this.fullStats = undefined;
     this.bindEvents(next);
+    this.forgetExplosion();
+    this.sampleExplosion(next);
     this.pendingInfo = sceneInfo(next);
   }
 
@@ -417,6 +435,10 @@ export class SimHost {
       // The weave loader (bound before this) has re-applied its phase: loading means own μ.
       this.applyFriction(h);
       this.fullStats = undefined;
+      // The restored state is quiet again: sample it now, so a poke right after the reset (in the
+      // same batch, before any tick) finds the detector armed (#108).
+      this.forgetExplosion();
+      this.sampleExplosion(h);
       this.emit(h.id, { type: 'reset', target });
     });
     demo.weave?.onFinish((outcome) => {
@@ -451,6 +473,9 @@ export class SimHost {
       normalizeVec3(c.direction, { x: 0, y: -1, z: 0 }),
       impulseToSim(c.milliNewtonSeconds / 1000),
     );
+    // The state before the push, if no tick has sampled it yet (#108): otherwise a poke right
+    // after a reset would leave the detector unarmed, and the bomb would go off unnoticed.
+    this.sampleExplosion(h);
     const result = pokeStick(entry.stick, c.point, impulse);
     this.emit(h.id, { type: 'poked', stick: entry.name, segment: result.segmentIndex });
   }
@@ -571,6 +596,7 @@ export class SimHost {
         rampComplete: press.rampComplete,
       },
       weavePhase: demo.weave?.phase,
+      explosions: this.detector.explosions,
       build: h.settler && { phase: h.settler.phase, elapsed: h.settler.elapsed },
       replay: {
         ...replayState,
@@ -589,6 +615,31 @@ export class SimHost {
       type: 'error',
       message: error instanceof Error ? (error.stack ?? error.message) : String(error),
     });
+  }
+
+  /**
+   * Feeds the explosion detector the current frame once (#15): the kinetic energy of the bodies
+   * still in the world (one that fell off, #83, keeps speeding up) and the sticks' stored energy.
+   * On an explosion, switches to slow motion and says so.
+   */
+  private sampleExplosion(h: HostedScene): void {
+    const { controller, demo } = h;
+    const frame = demo.world.frameCount;
+    if (!this.autoSlowMotion || frame === this.explosionFrame || demo.sticks.length === 0) return;
+    this.explosionFrame = frame;
+    const ke = totalKineticEnergy(demo.world.allBodies().filter(isInWorld));
+    const elastic = controller.elasticEnergySource?.() ?? 0;
+    if (this.detector.update(ke, elastic) && controller.timeScale > EXPLOSION_TIME_SCALE) {
+      const scaleBefore = controller.timeScale;
+      controller.timeScale = EXPLOSION_TIME_SCALE;
+      this.emit(h.id, { type: 'explosion', scaleBefore });
+    }
+  }
+
+  /** The detector waits for the next quiet sample to arm again. */
+  private forgetExplosion(): void {
+    this.detector.reset();
+    this.explosionFrame = Number.NaN;
   }
 
   /** Adds a tick to the pace window, and judges it once it is long enough. */

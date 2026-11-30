@@ -130,6 +130,7 @@ const triggers = bindTriggerPanel({
   playbackChanged: () => simControls.refresh(),
   onError: (error) => failPhysics('the simulation stopped after an error', error),
   setFriction: (global, overrides) => client.setFriction(global, overrides),
+  setAutoSlowMotion: (on) => client.setAutoSlowMotion(on),
   holdingFriction: () => client.holdingFriction(),
 });
 hook.triggers = triggers.hook;

@@ -216,6 +216,10 @@ function buildFields(host: HTMLElement): Record<StickFieldKey, HTMLInputElement>
         input.name = field.key;
         input.type = 'number';
         input.step = String(field.step);
+        // Spin-button range and hint for assistive tech. The form is `novalidate`, so the
+        // panel's own messages (which state the limits) report a value outside it.
+        input.min = String(field.min);
+        input.max = String(field.max);
         input.inputMode = 'decimal';
         input.disabled = true;
         input.setAttribute('aria-describedby', `${id}-error`);

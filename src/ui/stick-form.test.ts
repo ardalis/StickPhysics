@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { STICK_PRESETS, stickDefinitionToSI, type StickDefinition } from '../sim/stick-definition';
+import {
+  STICK_LIMITS,
+  STICK_PRESETS,
+  createStickDefinition,
+  stickDefinitionToSI,
+  type StickDefinition,
+} from '../sim/stick-definition';
 import { mapStickToSim } from '../sim/stick-mapping';
 import {
   STICK_FIELDS,
@@ -29,6 +35,12 @@ describe('stick form fields', () => {
     expect(byKey.densityKgPerM3).toBe('Density (kg/m³)');
     expect(byKey.youngsModulusGPa).toBe("Young's modulus (GPa)");
     expect(byKey.restitution).toBe('Restitution');
+  });
+
+  it('carry the definition limits as min and max (#41)', () => {
+    for (const field of STICK_FIELDS) {
+      expect({ min: field.min, max: field.max }).toEqual(STICK_LIMITS[field.key]);
+    }
   });
 });
 
@@ -89,37 +101,66 @@ describe('readStickForm', () => {
     expect(errors).toEqual({ lengthMm: 'Enter a number.', densityKgPerM3: 'Enter a number.' });
   });
 
-  it('puts stickDefinitionErrors messages next to the field they are about', () => {
-    const { definition, errors } = typeInto(standard, {
+  it('puts stickSimulationErrors messages next to the field they are about', () => {
+    const narrow = createStickDefinition({ widthMm: 4 });
+    const { definition, errors } = typeInto(narrow, {
       lengthMm: '-5',
-      thicknessMm: '12', // thicker than the 10 mm width
+      thicknessMm: '4.5', // in range, but thicker than the 4 mm width
       kineticFriction: '0.5', // above μs = 0.4
       restitution: '1.5',
     });
     expect(definition).toBeUndefined();
-    expect(errors.lengthMm).toBe('Length must be more than 0.');
+    expect(errors.lengthMm).toBe('Length must be between 40 and 300 mm.');
     expect(errors.thicknessMm).toBe(
       'Thickness must not exceed width (the stick bends about its thin axis).',
     );
     expect(errors.widthMm).toBeUndefined(); // not edited
     expect(errors.kineticFriction).toBe('Kinetic friction μk must be between 0 and 0.4.');
-    expect(errors.restitution).toBe('Restitution must be between 0 and 1.');
+    expect(errors.restitution).toBe('Restitution must be between 0 and 0.9.');
   });
 
   it('shows a cross-field error on the field the user edited', () => {
-    expect(typeInto(standard, { lengthMm: '8' }).errors).toEqual({
-      lengthMm: 'End radius must be at most half of length.', // the 2 × 5 mm ends no longer fit
-    });
-    expect(typeInto(standard, { widthMm: '1.5' }).errors).toEqual({
+    const thick = createStickDefinition({ thicknessMm: 4 });
+    expect(typeInto(thick, { widthMm: '3.5' }).errors).toEqual({
       widthMm: 'Thickness must not exceed width (the stick bends about its thin axis).',
     });
+    expect(typeInto(standard, { widthMm: '12', endRadiusMm: '7' }).errors).toEqual({
+      endRadiusMm: 'End radius must be between 0 and 6 mm.', // half the new width
+    });
+  });
+
+  it("refuses the issue's out-of-range examples, stating the limits", () => {
+    const { definition, errors } = typeInto(standard, {
+      lengthMm: '1e9',
+      youngsModulusGPa: '1e9',
+      thicknessMm: '0.01',
+    });
+    expect(definition).toBeUndefined();
+    expect(errors).toEqual({
+      lengthMm: 'Length must be between 40 and 300 mm.',
+      youngsModulusGPa: "Young's modulus must be between 2 and 30 GPa.",
+      thicknessMm: 'Thickness must be between 0.5 and 5 mm.',
+    });
+  });
+
+  it('refuses a stick too stiff to simulate, on the fields the user edited', () => {
+    // A 4 mm birch stick is fine at 114 mm, too stiff at 40 mm (at most 3.18 mm there).
+    const thick = createStickDefinition({ thicknessMm: 4 });
+    const message =
+      "Thickness must be at most 3.18 mm for this length, Young's modulus and density, or the " +
+      'stick is too stiff for the simulation to run stably.';
+    const { definition, errors } = typeInto(thick, { lengthMm: '40' });
+    expect(definition).toBeUndefined();
+    expect(errors).toEqual({ lengthMm: message });
+    // Its thickness limit, typed in, is accepted.
+    expect(typeInto(thick, { lengthMm: '40', thicknessMm: '3.18' }).errors).toEqual({});
   });
 });
 
 describe('humanizeError', () => {
   it('uses field labels and drops the "(got …)" suffix', () => {
-    expect(humanizeError('youngsModulusGPa must be a positive finite number (got 0)')).toBe(
-      "Young's modulus must be more than 0.",
+    expect(humanizeError('youngsModulusGPa must be between 2 and 30 GPa (got 0)')).toBe(
+      "Young's modulus must be between 2 and 30 GPa.",
     );
     expect(humanizeError('dampingRatio must be between 0 and 10 (got 11)')).toBe(
       'Damping ratio ζ must be between 0 and 10.',

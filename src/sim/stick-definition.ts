@@ -45,8 +45,47 @@ export interface StickDefinition {
   readonly restitution: number;
 }
 
+/** The inclusive range a numeric definition field accepts. */
+export interface StickFieldLimit {
+  readonly min: number;
+  readonly max: number;
+}
+
+/**
+ * The range of each numeric field (#41): plausible craft sticks, widened for "what if" play, and
+ * kept to what the simulation runs stably at its 3840 Hz substeps (measured headless; see
+ * `docs/plans/2026-11-29-issue-041-stick-value-bounds.md` and ADR 002). Relations between fields
+ * are checked too: thickness ≤ width, end radius ≤ width/2 and ≤ length/2, μk ≤ μs. The
+ * simulation adds one more rule, a stiffness ceiling (`stickSimulationErrors` in
+ * `stick-mapping.ts`).
+ */
+export const STICK_LIMITS: Readonly<
+  Record<Exclude<keyof StickDefinition, 'name'>, StickFieldLimit>
+> = Object.freeze({
+  /** Mini is 65 mm and jumbo 150; 300 is a ruler. */
+  lengthMm: { min: 40, max: 300 },
+  /** A coffee stirrer to past a tongue depressor. The joint frequency does not depend on width. */
+  widthMm: { min: 3, max: 30 },
+  /** 0.5 mm is 5× the world's 0.1 mm penetration slop. Also at most the width. */
+  thicknessMm: { min: 0.5, max: 5 },
+  /** At most width/2 (fully round) as well; 15 is half the widest stick. */
+  endRadiusMm: { min: 0, max: 15 },
+  /** Balsa (≈ 150) to dense hardwoods and plastics. */
+  densityKgPerM3: { min: 100, max: 1200 },
+  /** Balsa (≈ 3), birch (12), bamboo (≈ 20). E = 1 GPa at ρ = 1500 flopped about on release. */
+  youngsModulusGPa: { min: 2, max: 30 },
+  /** Well past critical; ζ = 0 and ζ = 10 both settle. */
+  dampingRatio: { min: 0, max: 10 },
+  /** Rubber on rubber is about 1–2 (wood on wood 0.4). */
+  staticFriction: { min: 0, max: 2 },
+  /** At most μs as well. */
+  kineticFriction: { min: 0, max: 2 },
+  /** A restitution of 1 never settles: the stick bounces for good (birch ≈ 0.3). */
+  restitution: { min: 0, max: 0.9 },
+});
+
 /** Upper bound accepted for a damping ratio ζ (well past critical; anything higher is a typo). */
-export const MAX_DAMPING_RATIO = 10;
+export const MAX_DAMPING_RATIO = STICK_LIMITS.dampingRatio.max;
 
 /** Birch, along the grain, dry (the `stick-physics-domain` defaults). */
 export const BIRCH_MATERIAL = Object.freeze({
@@ -123,29 +162,29 @@ export function mergeStickDefinition(
 /** Returns a list of problems with `def`; empty when it is valid. */
 export function stickDefinitionErrors(def: StickDefinition): string[] {
   const errors: string[] = [];
-  const positive = (key: keyof StickDefinition): void => {
+  const inRange = (
+    key: keyof typeof STICK_LIMITS,
+    unit = '',
+    // A field also bounded by another one gets the tighter of the two upper limits.
+    max = STICK_LIMITS[key].max,
+  ): void => {
     const value = def[key];
-    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-      errors.push(`${key} must be a positive finite number (got ${String(value)})`);
-    }
-  };
-  const inRange = (key: keyof StickDefinition, min: number, max: number): void => {
-    const value = def[key];
+    const { min } = STICK_LIMITS[key];
     if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
-      errors.push(`${key} must be between ${min} and ${max} (got ${String(value)})`);
+      errors.push(`${key} must be between ${min} and ${max}${unit} (got ${String(value)})`);
     }
   };
 
-  positive('lengthMm');
-  positive('widthMm');
-  positive('thicknessMm');
-  positive('densityKgPerM3');
-  positive('youngsModulusGPa');
-  inRange('endRadiusMm', 0, def.widthMm / 2);
-  inRange('dampingRatio', 0, MAX_DAMPING_RATIO);
-  inRange('staticFriction', 0, 10);
-  inRange('kineticFriction', 0, def.staticFriction);
-  inRange('restitution', 0, 1);
+  inRange('lengthMm', ' mm');
+  inRange('widthMm', ' mm');
+  inRange('thicknessMm', ' mm');
+  inRange('endRadiusMm', ' mm', Math.min(STICK_LIMITS.endRadiusMm.max, def.widthMm / 2));
+  inRange('densityKgPerM3', ' kg/m³');
+  inRange('youngsModulusGPa', ' GPa');
+  inRange('dampingRatio');
+  inRange('staticFriction');
+  inRange('kineticFriction', '', Math.min(STICK_LIMITS.kineticFriction.max, def.staticFriction));
+  inRange('restitution');
 
   if (def.thicknessMm > def.widthMm) {
     errors.push('thicknessMm must not exceed widthMm (the stick bends about its thin axis)');

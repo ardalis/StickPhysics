@@ -44,7 +44,7 @@ mapping (`mapStickToSim`), the #19 world seams (`applyBodyDefaults`, `addBodyFro
       stick, neighbours don't collide but non-neighbours do (via filter), removal cleans up
 - [x] Validation (`stick-validation.test.ts`):
   - [x] three-point bend, span 100 mm, F = 10 N: deflection within 10% of F·L³/(48·EI),
-        measured relative to the support line; residual KE ≤ 1e-6 of the load work
+        measured relative to the support line; residual KE ≤ 1e-8 of the load work
   - [x] cantilever: tip deflection within 10% of F·L³/(3·EI)
   - [x] free stick dropped on the ground settles (KE → ~0) and has no jitter or creep for 5 s
 

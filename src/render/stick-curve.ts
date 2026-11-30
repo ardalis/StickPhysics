@@ -14,6 +14,7 @@ import {
   addVec3,
   crossVec3,
   dotVec3,
+  lengthVec3,
   normalizeVec3,
   rotateVec3,
   scaleVec3,
@@ -255,6 +256,8 @@ export function buildStickMeshTemplate(
         [a0, b0, a1],
         [b0, b1, a1],
       ] as const) {
+        // The tip rings have zero width, so some strip triangles collapse there; skip those.
+        if (isDegenerate(tri, straight, vertexRing, offsets)) continue;
         tris.push(...orientOutward(tri, straight, vertexRing, offsets, normalCoefficients));
       }
     }
@@ -271,6 +274,16 @@ function straightFrames(ringS: Float64Array): CurveFrame[] {
     normal: vec3(0, 1, 0),
     binormal: Z,
   }));
+}
+
+function isDegenerate(
+  tri: readonly [number, number, number],
+  frames: readonly CurveFrame[],
+  vertexRing: Uint16Array,
+  offsets: Float32Array,
+): boolean {
+  const p = tri.map((v) => vertexPosition(frames[vertexRing[v]!]!, offsets, v));
+  return lengthVec3(crossVec3(subVec3(p[1]!, p[0]!), subVec3(p[2]!, p[0]!))) < 1e-12;
 }
 
 /** Returns `tri` wound counter-clockwise when seen from outside (its vertex normals' side). */

@@ -29,7 +29,8 @@ const RESIDUAL_KE_RATIO = 1e-8;
 // Load ramp-in time and settle time (s), as in the spike.
 const LOAD_RAMP = 0.25;
 const SETTLE_TIME = 1.5;
-// Each test steps several simulated seconds at 3840 Hz (~0.5–1 s wall per sim second).
+// Each test steps up to 7 simulated seconds at 3840 Hz (about 0.1 s wall per sim second on a
+// fast machine); the timeout leaves room for slow CI runners.
 const SLOW_TEST = { timeout: 60_000 };
 
 const worlds: PhysicsWorld[] = [];

@@ -35,6 +35,7 @@ import {
   type StickSimParameters,
 } from './stick-mapping';
 import {
+  MAX_CHAIN_LINKS,
   OBJECT_LAYER_MOVING,
   applyBodyDefaults,
   type PhysicsWorld,
@@ -163,6 +164,10 @@ export function createStick(
   const n = params.segmentCount;
   const l = params.segmentLength;
   const h = params.segmentHalfExtents;
+  if (n > MAX_CHAIN_LINKS) {
+    // The world's chain filter has one subgroup per link; more would read past its table.
+    throw new RangeError(`createStick: at most ${MAX_CHAIN_LINKS} segments (got ${n})`);
+  }
   const group = world.allocateCollisionGroup();
   const filter = world.chainGroupFilter;
 
@@ -218,8 +223,13 @@ export function createStick(
         spring.mStiffness = params.jointStiffness;
         spring.mDamping = params.jointDamping;
         const hinge = J.castObject(s.Create(a.jolt, b.jolt), J.HingeConstraint);
-        hinge.SetMotorState(J.EMotorState_Position);
-        hinge.SetTargetAngle(0);
+        try {
+          hinge.SetMotorState(J.EMotorState_Position);
+          hinge.SetTargetAngle(0);
+        } catch (error) {
+          J.destroy(hinge); // not yet owned by the world
+          throw error;
+        }
         return hinge;
       });
       joints.push(world.addConstraint(constraint, [a, b]));

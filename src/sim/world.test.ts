@@ -307,8 +307,14 @@ describe('constraints and chain collision groups', () => {
     const world = createWorld();
     const other = createWorld();
     const a = world.addBox(smallBox(0));
+    const a2 = world.addBox({ ...smallBox(0), position: vec3(1, 0, 0) });
     const b = other.addBox(smallBox(0));
-    expect(() => world.addConstraint({} as never, [a, b])).toThrow(/not in this world/);
+    const constraint = withTemps(world.jolt, (t) =>
+      t.keep(new world.jolt.HingeConstraintSettings()).Create(a.jolt, a2.jolt),
+    );
+    // Rejected and freed (not leaked, not added).
+    expect(() => world.addConstraint(constraint, [a, b])).toThrow(/not in this world/);
+    expect(world.constraintCount).toBe(0);
   });
 
   it('hands out unique collision groups and one shared chain filter', () => {

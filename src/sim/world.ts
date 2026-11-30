@@ -309,13 +309,16 @@ export class PhysicsWorld {
 
   /**
    * Adds a constraint the caller created (e.g. `settings.Create(a, b)`) to the physics system and
-   * takes ownership of it. `bodies` are the bodies it connects: removing one of them removes the
+   * takes ownership of it (also when it throws: the constraint is then destroyed). `bodies` are
+   * the bodies it connects: removing one of them removes the
    * constraint first, as Jolt requires.
    */
   addConstraint(constraint: JoltConstraint, bodies: readonly SimBody[]): SimConstraint {
-    this.assertAlive();
-    for (const body of bodies) {
-      if (!this.bodies.has(body)) throw new Error('addConstraint: body is not in this world.');
+    if (this.disposed || bodies.some((body) => !this.bodies.has(body))) {
+      // Nothing references a freshly created constraint yet, so free it rather than leak it.
+      this.jolt.destroy(constraint);
+      this.assertAlive();
+      throw new Error('addConstraint: body is not in this world.');
     }
     this.system.AddConstraint(constraint);
     const handle = new SimConstraint(constraint, [...bodies]);

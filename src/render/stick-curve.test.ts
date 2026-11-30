@@ -200,7 +200,7 @@ describe('stick mesh', () => {
     for (let i = 0; i < idx.length; i += 3) {
       const [a, b, c] = [idx[i]!, idx[i + 1]!, idx[i + 2]!].map((v) => at(positions, v));
       const face = crossVec3(subVec3(b!, a!), subVec3(c!, a!));
-      if (lengthVec3(face) < 1e-10) continue;
+      expect(lengthVec3(face)).toBeGreaterThan(1e-10); // no degenerate (zero-area) triangles
       const n = addVec3(
         addVec3(at(normals, idx[i]!), at(normals, idx[i + 1]!)),
         at(normals, idx[i + 2]!),
@@ -208,7 +208,7 @@ describe('stick mesh', () => {
       expect(dotVec3(face, n)).toBeGreaterThan(0);
       checked++;
     }
-    expect(checked).toBeGreaterThan(idx.length / 3 / 2);
+    expect(checked).toBe(idx.length / 3);
   });
 
   it('bent: the mesh follows the curve and scales to render units', () => {

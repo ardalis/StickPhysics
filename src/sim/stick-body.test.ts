@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { multiplyQuat, quatFromAxisAngle, rotateVec3, vec3 } from './math';
 import { createStick, jointAnglesFromRotations } from './stick-body';
 import { DEFAULT_STICK, stickDefinitionToSI } from './stick-definition';
-import { STICK_SIM_TUNING, mapStickToSim } from './stick-mapping';
+import { MAX_SEGMENT_COUNT, STICK_SIM_TUNING, mapStickToSim } from './stick-mapping';
 import { stepFor } from './testing/helpers';
 import { addRoundedSupport, applyForce } from './testing/stick-fixtures';
 import { forceToSim, massToSim } from './units';
-import { PhysicsWorld } from './world';
+import { MAX_CHAIN_LINKS, PhysicsWorld } from './world';
 
 const worlds: PhysicsWorld[] = [];
 function createWorld(...args: ConstructorParameters<typeof PhysicsWorld>): PhysicsWorld {
@@ -171,6 +171,10 @@ describe('createStick', () => {
       createStick(world, DEFAULT_STICK, { position: vec3(0, 0, 0), sim: { segmentCount: 1 } }),
     ).toThrow(RangeError);
   });
+});
+
+it('the world chain filter has a subgroup for every segment count the mapping allows', () => {
+  expect(MAX_CHAIN_LINKS).toBeGreaterThanOrEqual(MAX_SEGMENT_COUNT);
 });
 
 describe('jointAnglesFromRotations', () => {

@@ -83,9 +83,9 @@ consequence, not the cause; the guard below catches it if it happens again for a
 
 ## Phase 5: Independent review
 
-- [ ] A separate agent (fresh context) reviews the full diff against #87's tasks: correctness,
+- [x] A separate agent (fresh context) reviews the full diff against #87's tasks: correctness,
       test coverage, regressions, security, performance (guard cost), accessibility (n/a, no UI)
-- [ ] Address all significant findings; record any skipped ones and why below
+- [x] Address all significant findings; record any skipped ones and why below
 
 ## Phase 6: Verification
 
@@ -104,3 +104,22 @@ consequence, not the cause; the guard below catches it if it happens again for a
 - `stick-curve.bench.ts` is render-only (it fits curves to computed poses, no physics); its
   non-unit quaternions only distorted the benchmark's meshes. The fix normalizes them.
 - Scene files store yaw/tilt angles, not quaternions, so no saved file can trip the new check.
+
+### Independent review (fresh agent)
+
+No blockers; diagnosis and guard judged correct. Addressed:
+
+- `createStickOnProfile` (`weave.ts`) now normalizes its rotation before placing segments
+  (a near-unit input reached `placeSegments` unnormalized).
+- `NonFiniteBodyStateError.body` doc: the body reported is the first non-finite one, not
+  necessarily the origin (as in #87 itself).
+- Comment wrapping in `assertFiniteBodies`; tolerance reason for the segment-spacing check.
+
+Kept as is, with reasons:
+
+- **App stops on a NaN** (`main.ts` catches the throw and shows "Reload the page"). Before, a
+  NaN silently corrupted a stick's pose and rendering; failing loudly is what #87 asks for.
+  Offering Reset instead of a reload would be a UX improvement, not a defect fix: noted in the
+  PR, not filed.
+- **30-stick test runtime** (5–11 s). It runs the issue's full 200 frames, past the reported
+  frame 135, so the regression covers the failing run itself; other sim tests take as long.

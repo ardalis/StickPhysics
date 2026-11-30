@@ -219,7 +219,11 @@ type SubstepListener = (substepDt: number) => void;
  */
 export class NonFiniteBodyStateError extends Error {
   constructor(
-    /** The first non-finite body found (bodies are checked in the order they were added). */
+    /**
+     * The first non-finite body found, in the order bodies were added. Not necessarily where the
+     * NaN started: it may have spread through contacts and joints during the frame's substeps
+     * (in #87 the NaN stick was a victim of another stick's blow-up).
+     */
     readonly body: SimBody,
     /** The frame count after the frame that produced it. */
     readonly frame: number,
@@ -540,8 +544,8 @@ export class PhysicsWorld {
    * Throws {@link NonFiniteBodyStateError} for the first non-static body whose position,
    * rotation, linear or angular velocity has a NaN or infinite component. It runs once per frame,
    * always: on the 30-stick scene of #87 (270 bodies) it takes ≈ 0.1 ms against ≈ 29 ms for
-   * the frame's 16 Jolt substeps (0.4%). A sum of finite components is finite (they are far below 1e308), so one
-   * `Number.isFinite` per vector does.
+   * the frame's 16 Jolt substeps (0.4%). A sum of finite components is finite (Jolt stores
+   * float32, far below 1e308), so one `Number.isFinite` per vector does.
    */
   private assertFiniteBodies(): void {
     for (const body of this.bodies) {

@@ -445,7 +445,9 @@ describe('many freely bending sticks in one world (#87)', () => {
   // above any real snap here and far below the clamp.
   const MAX_PLAUSIBLE_SPIN = 200; // rad/s
 
-  // 270 bodies × 3200 substeps: ~5 s alone, longer under a parallel test run.
+  // Runs the issue's full 200 frames, past the frame-135 NaN it reported: the fixed build must
+  // survive the run that failed, not just its first frames (where the clamp already showed).
+  // 270 bodies × 3200 substeps: 5–11 s alone, longer under a parallel test run.
   it('stays finite and plausible for 200 frames', { timeout: 60_000 }, () => {
     const world = createWorld(zeroGravity);
     const sticks = buildIssueScene(world);
@@ -473,6 +475,8 @@ describe('many freely bending sticks in one world (#87)', () => {
       for (let i = 0; i + 1 < poses.length; i++) {
         const a = poses[i]!.position;
         const b = poses[i + 1]!.position;
+        // Jolt stores float32 positions (≈ 1e-5 cm at x ≈ 135 cm); the non-unit rotation put
+        // neighbours up to |q|² ≈ 2× too far apart.
         expect(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)).toBeCloseTo(l, 4);
       }
     }

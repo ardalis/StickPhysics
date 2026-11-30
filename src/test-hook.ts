@@ -112,6 +112,10 @@ export interface CameraTestHook {
 export interface RenderTestHook {
   /** Frames drawn so far. Stays put while nothing visible changes. */
   readonly frames: number;
+  /** Quality tier (#57): `software` (no MSAA, 1024² shadows) on software WebGL, else `gpu`. */
+  readonly quality: 'gpu' | 'software';
+  /** The probed WebGL renderer string, if the browser gave one. */
+  readonly renderer: string | undefined;
 }
 
 export interface StickPhysicsTestHook {

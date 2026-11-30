@@ -127,6 +127,8 @@ if (view) {
     get frames() {
       return v.renderedFrames;
     },
+    quality: v.quality.tier,
+    renderer: v.quality.rendererName,
   };
 }
 

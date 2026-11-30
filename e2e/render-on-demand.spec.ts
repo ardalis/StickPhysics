@@ -188,3 +188,16 @@ test('a builder selection change while paused is drawn', async ({ page }) => {
     .poll(() => page.evaluate(() => window.__stickPhysics!.builder!.sticks.length))
     .toBe(1);
 });
+
+test('software WebGL gets the low quality tier (#57)', async ({ page }) => {
+  const { quality, renderer } = await page.evaluate(() => {
+    const r = window.__stickPhysics!.render!;
+    return { quality: r.quality, renderer: r.renderer };
+  });
+  // Headless Chromium renders with SwiftShader (locally and on CI). A run on a real GPU (headed,
+  // or with GPU flags) must keep the full quality tier instead.
+  expect(renderer).toBeTruthy();
+  const software = /swiftshader|llvmpipe/i.test(renderer ?? '');
+  expect(quality, `renderer: ${renderer}`).toBe(software ? 'software' : 'gpu');
+  test.info().annotations.push({ type: 'renderer', description: `${renderer} → ${quality}` });
+});

@@ -66,6 +66,7 @@ export class SimController {
   private saved: WorldSnapshot | undefined;
   private contacts: ContactCounter | undefined;
   private readonly resetListeners = new Set<(target: ResetTarget) => void>();
+  private readonly saveListeners = new Set<() => void>();
   private disposed = false;
 
   constructor(
@@ -165,6 +166,17 @@ export class SimController {
     const snapshot = this.world.saveState();
     this.saved?.dispose();
     this.saved = snapshot;
+    for (const listener of this.saveListeners) listener();
+  }
+
+  /**
+   * Calls `listener` after every {@link saveState}, so code that keeps state Jolt snapshots do
+   * not hold (e.g. #12's held sticks and settling damping) can record its own alongside. Returns
+   * a function that removes it.
+   */
+  onSave(listener: () => void): () => void {
+    this.saveListeners.add(listener);
+    return () => this.saveListeners.delete(listener);
   }
 
   /** Whether {@link reset} would restore a saved state (rather than the initial one). */
@@ -245,6 +257,7 @@ export class SimController {
     this.initial.dispose();
     this.contacts?.dispose();
     this.resetListeners.clear();
+    this.saveListeners.clear();
   }
 
   private assertAlive(): void {

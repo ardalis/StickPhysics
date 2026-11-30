@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BIRCH_MATERIAL,
   DEFAULT_STICK,
+  STICK_LIMITS,
   STICK_PRESETS,
   createStickDefinition,
   gpaToPascals,
@@ -152,7 +153,8 @@ describe('validation', () => {
     ['end radius above half-width', { endRadiusMm: 6 }, 'endRadiusMm'],
     ['negative end radius', { endRadiusMm: -1 }, 'endRadiusMm'],
     ['thicker than wide', { thicknessMm: 12 }, 'thicknessMm'],
-    ['ends longer than the stick', { lengthMm: 8 }, 'endRadiusMm'],
+    // Ends longer than the stick: only possible below the length limit, which reports it.
+    ['ends longer than the stick', { lengthMm: 8 }, 'lengthMm'],
   ];
 
   it.each(invalid)('rejects %s', (_, overrides, field) => {
@@ -164,7 +166,7 @@ describe('validation', () => {
 
   it('reports every problem at once', () => {
     expect(stickDefinitionErrors({ ...DEFAULT_STICK, lengthMm: 0, restitution: 2 })).toHaveLength(
-      3, // lengthMm, restitution, and the end radius no longer fits in a zero-length stick
+      2, // lengthMm and restitution; not also the end radius, which a valid length always fits
     );
   });
 
@@ -178,5 +180,97 @@ describe('validation', () => {
       restitution: 0,
     };
     expect(stickDefinitionErrors(def)).toEqual([]);
+  });
+});
+
+describe('limits (#41)', () => {
+  // A stick that is valid however one field is moved within its limits: the relations
+  // (t ≤ w, r ≤ w/2, μk ≤ μs) stay satisfied at both ends of every range, and it is not near the
+  // stiffness ceiling (that rule lives in `stick-mapping.ts`).
+  const roomy: StickDefinition = {
+    ...DEFAULT_STICK,
+    widthMm: STICK_LIMITS.widthMm.max,
+    thicknessMm: STICK_LIMITS.thicknessMm.min,
+    endRadiusMm: 0,
+    staticFriction: STICK_LIMITS.staticFriction.max,
+    kineticFriction: 0,
+  };
+  const keys = Object.keys(STICK_LIMITS) as (keyof typeof STICK_LIMITS)[];
+  // Small enough to sit just outside any limit, large enough to survive rounding.
+  const NUDGE = 1e-6;
+
+  it('covers every numeric field, with min < max', () => {
+    const fields = Object.keys(DEFAULT_STICK).filter((k) => k !== 'name');
+    expect([...keys].sort()).toEqual(fields.sort());
+    for (const key of keys) expect(STICK_LIMITS[key].min).toBeLessThan(STICK_LIMITS[key].max);
+  });
+
+  it('holds every preset', () => {
+    for (const def of Object.values(STICK_PRESETS)) {
+      for (const key of keys) {
+        expect(def[key]).toBeGreaterThanOrEqual(STICK_LIMITS[key].min);
+        expect(def[key]).toBeLessThanOrEqual(STICK_LIMITS[key].max);
+      }
+    }
+  });
+
+  it.each(keys)('accepts %s at its min and max', (key) => {
+    const { min, max } = STICK_LIMITS[key];
+    for (const value of [min, max]) {
+      const def = { ...roomy, [key]: value };
+      expect(stickDefinitionErrors(def)).toEqual([]);
+    }
+  });
+
+  it.each(keys)('rejects %s just outside its limits, naming them', (key) => {
+    const { min, max } = STICK_LIMITS[key];
+    for (const value of [min - NUDGE, max + NUDGE]) {
+      const errors = stickDefinitionErrors({ ...roomy, [key]: value });
+      expect(
+        errors.find((e) => e.startsWith(`${key} must be between ${min} and ${max}`)),
+      ).toBeDefined();
+    }
+  });
+
+  it('states the units of a dimension or material limit', () => {
+    expect(stickDefinitionErrors({ ...DEFAULT_STICK, lengthMm: 1e9 })).toEqual([
+      'lengthMm must be between 40 and 300 mm (got 1000000000)',
+    ]);
+    expect(stickDefinitionErrors({ ...DEFAULT_STICK, youngsModulusGPa: 1e9 })).toEqual([
+      'youngsModulusGPa must be between 2 and 30 GPa (got 1000000000)',
+    ]);
+    expect(stickDefinitionErrors({ ...DEFAULT_STICK, densityKgPerM3: 50 })).toEqual([
+      'densityKgPerM3 must be between 100 and 1200 kg/m³ (got 50)',
+    ]);
+  });
+
+  it('gives the tighter bound where another field also limits one', () => {
+    // End radius: width/2 (5 mm) is tighter than 15 mm; μk: μs (0.4) is tighter than 2.
+    expect(stickDefinitionErrors({ ...DEFAULT_STICK, endRadiusMm: 6 })).toEqual([
+      'endRadiusMm must be between 0 and 5 mm (got 6)',
+    ]);
+    expect(stickDefinitionErrors({ ...DEFAULT_STICK, kineticFriction: 0.5 })).toEqual([
+      'kineticFriction must be between 0 and 0.4 (got 0.5)',
+    ]);
+  });
+
+  it('blames only the out-of-range field, not one bounded by it', () => {
+    // Round ends follow a width typed past the limit only as far as their own limit (15 mm).
+    const wide = mergeStickDefinition({ widthMm: 40 });
+    expect(wide.endRadiusMm).toBe(15);
+    expect(stickDefinitionErrors(wide)).toEqual(['widthMm must be between 3 and 30 mm (got 40)']);
+    // A relation is not reported on top of a range error.
+    expect(stickDefinitionErrors({ ...DEFAULT_STICK, thicknessMm: 12 })).toEqual([
+      'thicknessMm must be between 0.5 and 5 mm (got 12)',
+    ]);
+    expect(
+      stickDefinitionErrors({ ...DEFAULT_STICK, staticFriction: -1, kineticFriction: 0.3 }),
+    ).toEqual(['staticFriction must be between 0 and 2 (got -1)']);
+  });
+
+  it("refuses the issue's examples", () => {
+    for (const overrides of [{ lengthMm: 1e9 }, { youngsModulusGPa: 1e9 }, { thicknessMm: 0.01 }]) {
+      expect(() => createStickDefinition(overrides)).toThrow(RangeError);
+    }
   });
 });

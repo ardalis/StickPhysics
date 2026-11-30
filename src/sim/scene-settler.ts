@@ -1,0 +1,119 @@
+/**
+ * Settle (#12, story #3): releases every stick of a built scene into a damped run, so the
+ * structure can come to rest before normal play.
+ *
+ * Phases: `building` (sticks held as the description says, play damping: each definition's ζ)
+ * → `settling` (all released, hinges at `STICK_SIM_TUNING.settlingDampingRatio`) → `settled`
+ * (all released, play damping again). Settling lasts {@link SETTLE_SECONDS} of sim time: a fixed run until #13 adds
+ * equilibrium detection and ends it when the structure is actually at rest.
+ *
+ * Jolt snapshots (`PhysicsWorld.saveState`) hold neither motion types nor spring settings, so a
+ * restored snapshot keeps whatever the bodies had before the restore. {@link SceneSettler.bind}
+ * records the settler's state with each save and re-applies the matching one after each reset.
+ */
+import type { ResetTarget, SimController } from './sim-controller';
+import type { SegmentedStick } from './stick-body';
+import { STICK_SIM_TUNING } from './stick-mapping';
+import type { PhysicsWorld } from './world';
+
+/** How long Settle runs the damped simulation, s of sim time. */
+export const SETTLE_SECONDS = 1;
+
+export type BuildPhase = 'building' | 'settling' | 'settled';
+
+/** What {@link SceneSettler.capture} records; plain data. */
+export interface SettlerState {
+  readonly phase: BuildPhase;
+  /** Sim time settling started, s (settling only). */
+  readonly settleStart?: number;
+}
+
+export class SceneSettler {
+  private state: SettlerState = { phase: 'building' };
+  /** Each stick's held flag as built: what `building` restores. */
+  private readonly buildHolds: readonly boolean[];
+  /** Each stick's damping ratio as built (its definition's ζ): the play damping. */
+  private readonly playRatios: readonly number[];
+
+  constructor(
+    private readonly world: PhysicsWorld,
+    private readonly sticks: readonly SegmentedStick[],
+    private readonly settleSeconds = SETTLE_SECONDS,
+  ) {
+    if (!(settleSeconds > 0) || !Number.isFinite(settleSeconds)) {
+      throw new RangeError(`settleSeconds must be a positive number, got ${settleSeconds}`);
+    }
+    this.buildHolds = sticks.map((s) => s.held);
+    this.playRatios = sticks.map((s) => s.dampingRatio);
+  }
+
+  get phase(): BuildPhase {
+    return this.state.phase;
+  }
+
+  /** How far settling has got, 0–1 (0 while building, 1 once settled). */
+  get progress(): number {
+    const { phase, settleStart = 0 } = this.state;
+    if (phase === 'building') return 0;
+    if (phase === 'settled') return 1;
+    return Math.min(1, Math.max(0, (this.world.time - settleStart) / this.settleSeconds));
+  }
+
+  /** Releases every stick under settling damping. Only from `building`; returns whether it started. */
+  startSettle(): boolean {
+    if (this.state.phase !== 'building') return false;
+    this.apply({ phase: 'settling', settleStart: this.world.time });
+    return true;
+  }
+
+  /**
+   * Call after stepping. Ends settling once its time is up (play damping again) and returns true
+   * that one time, so the caller can save the settled state.
+   */
+  update(): boolean {
+    if (this.state.phase !== 'settling' || this.progress < 1) return false;
+    this.apply({ phase: 'settled' });
+    return true;
+  }
+
+  capture(): SettlerState {
+    return this.state;
+  }
+
+  /** Re-applies a captured state: motion types and damping (after a snapshot restore). */
+  restore(state: SettlerState): void {
+    this.apply(state);
+  }
+
+  /**
+   * Keeps the settler in step with `controller`'s Save state and Reset: each save records the
+   * current state, and each reset re-applies the state of what it restored (the initial state
+   * is `building`). Returns a function that unbinds it.
+   */
+  bind(controller: Pick<SimController, 'onSave' | 'onReset'>): () => void {
+    const initial = this.capture();
+    let saved: SettlerState | undefined;
+    const offSave = controller.onSave(() => {
+      saved = this.capture();
+    });
+    const offReset = controller.onReset((target: ResetTarget) => {
+      this.restore(target === 'saved' && saved ? saved : initial);
+      if (target === 'initial') saved = undefined;
+    });
+    return () => {
+      offSave();
+      offReset();
+    };
+  }
+
+  private apply(state: SettlerState): void {
+    this.sticks.forEach((stick, i) => {
+      const held = state.phase === 'building' && this.buildHolds[i]!;
+      const zeta =
+        state.phase === 'settling' ? STICK_SIM_TUNING.settlingDampingRatio : this.playRatios[i]!;
+      if (stick.held !== held) stick.setHeld(held);
+      if (stick.dampingRatio !== zeta) stick.setDampingRatio(zeta);
+    });
+    this.state = state;
+  }
+}

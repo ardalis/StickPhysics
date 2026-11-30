@@ -1,0 +1,126 @@
+import { expect, test, type Page } from '@playwright/test';
+import { waitForSim } from './support/sim';
+
+// The stick bomb builder (#12). Assertions read the builder's scene description and the
+// simulation through `window.__stickPhysics` (sim units: cm, rad), never canvas pixels. The
+// editing test pauses the simulation: rebuilding is enough, nothing needs to step.
+
+// Settle runs 1 s of sim time; two sticks run near real time on a fast core, CI may be slower.
+const SETTLE_TIMEOUT_MS = 45_000;
+
+const builder = (page: Page) => page.evaluate(() => window.__stickPhysics!.builder!);
+const stickIds = async (page: Page) => (await builder(page)).sticks.map((s) => s.id);
+/** Mean height of a stick's segments in the running world, cm. */
+const stickCentreY = (page: Page, id: string) =>
+  page.evaluate((prefix) => {
+    const ys = window
+      .__stickPhysics!.sim!.bodies.filter((b) => b.name.startsWith(prefix))
+      .map((b) => b.position.y);
+    return ys.reduce((a, b) => a + b, 0) / ys.length;
+  }, `${id}/`);
+
+let errors: string[] = [];
+
+test.beforeEach(async ({ page }) => {
+  errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  await page.goto('./');
+  await waitForSim(page);
+  const scene = page.getByRole('combobox', { name: 'Scene' });
+  await expect(scene).toBeEnabled();
+  await scene.selectOption({ label: 'Stick bomb builder' });
+  await expect(page.getByRole('heading', { name: 'Build' })).toBeVisible();
+  await expect(page.getByText('No sticks yet. Add one to start building.')).toBeVisible();
+});
+
+test.afterEach(() => {
+  expect(errors).toEqual([]);
+});
+
+test('add, place, duplicate, delete, undo and redo sticks', async ({ page }) => {
+  await page.getByRole('button', { name: 'Pause' }).click();
+  const add = page.getByRole('button', { name: 'Add stick' });
+  await add.click();
+  // "Add stick" adds the Stick panel's stick (#24).
+  await page.getByRole('combobox', { name: 'Preset' }).selectOption('jumbo');
+  await expect(page.getByText('Jumbo, from the Stick panel')).toBeVisible();
+  await add.click();
+  await expect.poll(() => stickIds(page)).toEqual(['stick-1', 'stick-2']);
+  expect((await builder(page)).selectedId).toBe('stick-2');
+  await expect(page.getByRole('group', { name: 'Stick 2' })).toBeVisible();
+
+  // Turn it across stick 1 and lift it 2 cm: typed values, then an arrow-key nudge.
+  await page.getByRole('spinbutton', { name: 'Turn (degrees)' }).fill('90');
+  await page.getByRole('spinbutton', { name: 'Z (mm)' }).fill('0');
+  const lift = page.getByRole('spinbutton', { name: 'Lift (mm)' });
+  await lift.fill('20');
+  await lift.press('ArrowUp'); // + 0.5 mm
+  await lift.press('Shift+ArrowUp'); // snaps to the next 5 mm
+  await expect(lift).toHaveValue('25');
+  const placed = (await builder(page)).sticks[1]!;
+  expect(placed.size).toBe('Jumbo');
+  expect(placed.pose.yaw).toBeCloseTo(Math.PI / 2, 6);
+  expect(placed.pose.z).toBe(0);
+  // Lift 25 mm above the 0.09 cm half thickness of a level jumbo stick.
+  expect(placed.pose.height).toBeCloseTo(2.5 + 0.09, 6);
+
+  // The world follows the description (field edits rebuild within 0.1 s): stick 2's segments
+  // sit 2.59 cm up, held still.
+  await expect.poll(() => stickCentreY(page, 'stick-2')).toBeCloseTo(2.59, 3);
+
+  await page.getByRole('button', { name: 'Duplicate Stick 2' }).click();
+  await expect.poll(() => stickIds(page)).toEqual(['stick-1', 'stick-2', 'stick-3']);
+  await page.getByRole('radio', { name: /Stick 1/ }).check();
+  await expect(page.getByRole('group', { name: 'Stick 1' })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete Stick 1' }).click();
+  await expect.poll(() => stickIds(page)).toEqual(['stick-2', 'stick-3']);
+
+  // Undo with the button, redo with the keyboard (focus outside the text fields).
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(() => stickIds(page)).toEqual(['stick-1', 'stick-2', 'stick-3']);
+  await page.getByRole('application', { name: '3D stick bomb simulation view' }).focus();
+  await page.keyboard.press('Control+Shift+Z');
+  await expect.poll(() => stickIds(page)).toEqual(['stick-2', 'stick-3']);
+  // Delete removes the selected stick.
+  await page.keyboard.press('Delete');
+  await expect.poll(() => stickIds(page)).toHaveLength(1);
+  expect(await page.evaluate(() => window.__stickPhysics!.sim!.bodies.length)).toBe(9);
+});
+
+test('Settle releases the sticks, then saves the settled state for Reset', async ({ page }) => {
+  test.setTimeout(SETTLE_TIMEOUT_MS + 30_000);
+  const add = page.getByRole('button', { name: 'Add stick' });
+  await add.click();
+  await add.click();
+  await page.getByRole('spinbutton', { name: 'Turn (degrees)' }).fill('90');
+  await page.getByRole('spinbutton', { name: 'Z (mm)' }).fill('0');
+  await page.getByRole('spinbutton', { name: 'Lift (mm)' }).fill('10');
+  await page.getByRole('button', { name: 'Pause' }).click();
+
+  await page.getByRole('button', { name: 'Settle' }).click();
+  // Settle plays a paused simulation.
+  await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+  await expect
+    .poll(async () => (await builder(page)).phase, { timeout: SETTLE_TIMEOUT_MS })
+    .toBe('settled');
+  await expect(page.getByRole('status').filter({ hasText: 'Settled.' })).toBeVisible();
+  const savedTime = await page.evaluate(() => window.__stickPhysics!.sim!.savedTime);
+  expect(savedTime).toBeGreaterThan(0);
+  // Stick 2 fell onto stick 1: its centre is one thickness (0.2 cm) above stick 1's.
+  const settledY = await stickCentreY(page, 'stick-2');
+  expect(settledY).toBeLessThan(0.5);
+
+  // Reset simulation returns to the settled state, not to the held build.
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await page.getByRole('button', { name: 'Reset simulation' }).click();
+  expect((await builder(page)).phase).toBe('settled');
+  expect(await stickCentreY(page, 'stick-2')).toBeCloseTo(settledY, 3);
+
+  // Back to building rebuilds the description: held where it was placed, 1 cm up.
+  await page.getByRole('button', { name: 'Back to building' }).click();
+  await expect.poll(async () => (await builder(page)).phase).toBe('building');
+  await expect(page.getByRole('button', { name: 'Settle' })).toBeVisible();
+});

@@ -20,7 +20,8 @@ GPU acceleration) one page's idle redraws keep about 2 CPU cores busy (#39).
   - `addBoxView`, `addStickView`, `addPressPointView`, `clearViews`
   - `StickViewHandle.setColor` (builder selection, and #13's tension colours)
   - `setGroundColor`, `resetView`
-  - camera movement: OrbitControls' `change` event (pointer, wheel, keys, damping, +/− zoom)
+  - camera movement (pointer, wheel, keys, damping, +/− zoom): `render()` compares the camera
+    with its pose at the last draw (see review finding 1 for why not OrbitControls' `change`)
   - canvas resize (ResizeObserver) and WebGL context restore
 - **Sim state** is not owned by the scene, so `main.ts` requests a render when the simulated
   frame (`world.frameCount`) or the press point state (`pressPoints.version`) differs from what
@@ -48,9 +49,9 @@ GPU acceleration) one page's idle redraws keep about 2 CPU cores busy (#39).
 
 ## Phase 1: Render gate and scene API
 
-- [x] `src/render/render-gate.ts`: `RenderGate` (`request()`, `noteSimState(key)`, `consume()`)
+- [x] `src/render/render-gate.ts`: `RenderGate` (`request()`, `noteState(key)`, `consume()`)
 - [x] `src/render/scene.ts`: `requestRender()`, dirty on every mutation listed above, `render()`
-      returns whether it drew; `renderCount` for the test hook
+      returns whether it drew; `renderedFrames` for the test hook
 - [x] Doc comments that make the API obvious for #13 (tension colours via `setColor` redraw
       automatically; anything else visible calls `requestRender()`)
 
@@ -68,9 +69,10 @@ GPU acceleration) one page's idle redraws keep about 2 CPU cores busy (#39).
       once, changed sim key draws, same key does not
 - [x] Unit (`src/app/fps-meter.test.ts`): undrawn frames count time but not frames; all idle → 0
 - [x] Unit (`src/ui/debug-overlay.test.ts`): 0 → `idle`
-- [x] E2E (`e2e/render-on-demand.spec.ts`): paused page goes idle (no draws over ~1 s); camera
+- [x] E2E (`e2e/render-on-demand.spec.ts`): paused page goes idle (no draws over 600 ms); camera
       reset, surface change, builder selection and Step each draw while paused, then go idle
-      again; existing overlay test accepts `idle` or a number
+      again; the overlay shows `idle` while paused (the existing overlay test, which runs while
+      playing, still expects a number)
 
 ## Phase 4: Measurement
 
@@ -114,12 +116,33 @@ now records these numbers.
 
 ## Phase 5: Independent review
 
-- [ ] Separate agent reviews the full diff (correctness, stale-frame paths, tests, security,
+- [x] Separate agent reviews the full diff (correctness, stale-frame paths, tests, security,
       performance, accessibility)
-- [ ] Address all significant findings; record any skipped with reasons
+- [x] Address all significant findings; record any skipped with reasons
+
+Findings and what was done:
+
+1. **Important: small camera moves at close zoom were never drawn.** OrbitControls fires
+   `change` only past about 1 mm of movement. Fixed: `render()` compares the camera position,
+   rotation and target with the last drawn pose (tolerance 1e-5 of the orbit distance, about
+   0.01 px). Fixing it showed the opposite problem too: at `minDistance`, OrbitControls re-clamps
+   the radius after a float round-trip and fires `change` every frame without moving, so the page
+   never went idle. The `change` listener was removed. E2E: zoom fully in, pan with an arrow
+   key, expect a draw, then idle.
+2. **Important for #13: `setColor` redrew even with an unchanged colour.** A per-frame tension
+   repaint would have kept the page drawing. Fixed: it is a no-op for the same colour.
+3. **Minor: the camera e2e step did not cover damping.** Covered by the arrow-key pan in 1.
+4. **Minor: wrong comment about when +/− zoom applies.** Rewritten.
+5. **Minor: no paused rebuild path in e2e.** Added an Undo while paused to the builder test.
+6. **Minor: overlay could show "0" for a rate below 0.5.** It now rounds first; 0 → `idle`.
+   Unit test added.
+
+- Nits: plan names fixed; the engine-timeout hint in `e2e/support/sim.ts` now says the 2 cores
+  apply while a scene plays; the surface step picks a value other than the current one. The
+  per-frame state key string was kept (negligible cost, simplest correct key).
 
 ## Phase 6: Verification
 
-- [ ] `npm run verify` passes
-- [ ] `npm run test:e2e` passes
+- [x] `npm run verify` passes (28 files, 374 unit tests, build)
+- [x] `npm run test:e2e` passes (26 tests)
 - [ ] Merge origin/main, re-verify, open PR with `Closes #44`; comment on #13 about the API

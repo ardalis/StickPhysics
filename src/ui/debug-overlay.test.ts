@@ -44,6 +44,7 @@ describe('formatOverlayRows', () => {
   it('shows "idle" when nothing was drawn (render on demand, #44)', () => {
     expect(values(formatOverlayRows(STATS, 0)).fps).toBe('idle');
     expect(values(formatOverlayRows(undefined, 0)).fps).toBe('idle');
+    expect(values(formatOverlayRows(STATS, 0.1)).fps).toBe('idle'); // one draw in 10 s
     expect(values(formatOverlayRows(STATS, 2)).fps).toBe('2');
   });
 

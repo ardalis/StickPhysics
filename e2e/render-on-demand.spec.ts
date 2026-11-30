@@ -74,17 +74,24 @@ test('changes made while paused are drawn', async ({ page }) => {
   const surfaces = await surface
     .locator('option')
     .evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value));
-  const other = surfaces.find((s) => s !== surfaces[0])!;
+  const current = await surface.inputValue();
+  const other = surfaces.find((s) => s !== current)!;
   await expectDrawn(page, 'a surface (ground colour) change', async () => {
     await surface.selectOption(other);
   });
 
-  // Move the camera with the keyboard (damping eases it for a while), then reset it.
+  // Zoom in as far as the camera goes (+ applies at once), then pan with an arrow key: damping
+  // eases the pan over many frames. Close in, one press moves less than the 1 mm that
+  // OrbitControls needs before it reports a change, yet several pixels on screen.
   const canvas = page.getByRole('application', { name: '3D stick bomb simulation view' });
-  await expectDrawn(page, 'a camera move', async () => {
+  await expectDrawn(page, 'zooming in', async () => {
     await canvas.focus();
-    await page.keyboard.press('+');
+    for (let i = 0; i < 25; i++) await page.keyboard.press('+');
   });
+  const target = () => page.evaluate(() => window.__stickPhysics!.camera!.target);
+  const before = await target();
+  await expectDrawn(page, 'a small pan at close zoom', () => page.keyboard.press('ArrowUp'));
+  expect(await target()).not.toEqual(before);
   await expectDrawn(page, 'Reset view', () =>
     page.getByRole('button', { name: 'Reset view' }).click(),
   );
@@ -133,4 +140,10 @@ test('a builder selection change while paused is drawn', async ({ page }) => {
     page.getByRole('radio', { name: /^Stick 1\b/ }).check(),
   );
   expect(await page.evaluate(() => window.__stickPhysics!.builder!.selectedId)).toBe('stick-1');
+
+  // Undo rebuilds the scene's views (the same path as a field edit or redo).
+  await expectDrawn(page, 'an undo', () => page.getByRole('button', { name: 'Undo' }).click());
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.builder!.sticks.length))
+    .toBe(1);
 });

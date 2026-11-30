@@ -55,7 +55,11 @@ export type StickViewParameters = Pick<
 
 /** Changes a stick view after it was added (#12: the builder highlights the selected stick). */
 export interface StickViewHandle {
-  /** Recolours the stick (selection, #13's tension colours). Redraws on the next frame by itself. */
+  /**
+   * Recolours the stick (selection, #13's tension colours). Redraws on the next frame by itself,
+   * and only if the colour changed, so calling it every frame with an unchanged colour keeps an
+   * idle page idle.
+   */
   setColor(color: THREE.ColorRepresentation): void;
 }
 
@@ -169,11 +173,25 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   controls.maxPolarAngle = Math.PI / 2 - 0.02; // stay above the ground
   controls.keyPanSpeed = 20;
   controls.listenToKeyEvents(canvas); // arrows pan, Shift + arrows rotate, while focused
-  // Render on demand (#44). OrbitControls fires 'change' whenever the camera moves: pointer,
-  // wheel, keys, the +/− zoom below (applied in the next update), and every damping frame.
+  // Render on demand (#44). Camera moves (pointer, wheel, keys, the +/− zoom below, damping) are
+  // found by comparing the camera with its pose at the last draw, not by OrbitControls' 'change'
+  // event, which is wrong both ways at stick scale: it ignores moves under about 1 mm (visible
+  // when the camera is 3 cm away), and at the closest zoom it fires every frame without moving.
   const gate = new RenderGate();
   const requestRender = () => gate.request();
-  controls.addEventListener('change', requestRender);
+  const drawnPosition = new THREE.Vector3();
+  const drawnQuaternion = new THREE.Quaternion();
+  const drawnTarget = new THREE.Vector3();
+  /** Whether the camera moved visibly since the last draw (well under a pixel counts as not). */
+  const cameraMovedSinceDraw = (): boolean => {
+    // 1e-5 of the orbit distance, and 1e-5 rad: about 0.01 px on a 720 px tall view.
+    const tolerance = 1e-5 * camera.position.distanceTo(controls.target);
+    return (
+      camera.position.distanceToSquared(drawnPosition) > tolerance * tolerance ||
+      controls.target.distanceToSquared(drawnTarget) > tolerance * tolerance ||
+      8 * (1 - Math.abs(camera.quaternion.dot(drawnQuaternion))) > 1e-10
+    );
+  };
   const onZoomKey = (event: KeyboardEvent) => {
     // OrbitControls' dollyOut shrinks the orbit radius (moves closer) and dollyIn grows it.
     if (event.key === '+' || event.key === '=') controls.dollyOut(KEY_ZOOM_STEP);
@@ -252,6 +270,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   const hitMaterial = new THREE.MeshBasicMaterial({ visible: false });
   disposables.push(pressMaterial, hitMaterial);
   const arrowDirection = new THREE.Vector3();
+  const scratchColor = new THREE.Color();
 
   const syncViews = () => {
     for (const { source, mesh } of views) {
@@ -340,12 +359,16 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   canvas.addEventListener('pointermove', onPointerMove);
 
   const render = (simStateKey?: string): boolean => {
-    // Every frame, so damping keeps easing the camera; a move fires 'change' → requestRender.
+    // Every frame, so damping keeps easing the camera.
     controls.update();
+    if (cameraMovedSinceDraw()) gate.request();
     if (simStateKey !== undefined) gate.noteState(simStateKey);
     if (!gate.consume()) return false;
     syncViews();
     renderer.render(scene, camera);
+    drawnPosition.copy(camera.position);
+    drawnQuaternion.copy(camera.quaternion);
+    drawnTarget.copy(controls.target);
     return true;
   };
 
@@ -410,7 +433,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       requestRender();
       return {
         setColor(c) {
-          material.color.set(c);
+          if (material.color.equals(scratchColor.set(c))) return;
+          material.color.copy(scratchColor);
           requestRender();
         },
       };
@@ -475,9 +499,9 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       // reset. An update with damping off applies and clears it; then restore the saved view.
       controls.enableDamping = false;
       controls.update();
-      controls.reset(); // fires 'change' → requestRender
+      controls.reset();
       controls.enableDamping = true;
-      requestRender(); // even if the camera was already at its starting pose
+      requestRender(); // the next frame would see the move; this also covers no move
     },
     cameraPose() {
       const { x, y, z } = camera.position;
@@ -492,7 +516,6 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     dispose() {
       observer.disconnect();
       canvas.removeEventListener('webglcontextrestored', requestRender);
-      controls.removeEventListener('change', requestRender);
       canvas.removeEventListener('keydown', onZoomKey);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointerup', onPointerUp);

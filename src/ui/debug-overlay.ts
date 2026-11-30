@@ -27,11 +27,7 @@ export function formatOverlayRows(
   const dash = '—';
   return [
     // The render rate (#44): frames drawn per second; "idle" when nothing needed drawing.
-    {
-      id: 'fps',
-      label: 'FPS',
-      value: fps === undefined ? dash : fps > 0 ? fps.toFixed(0) : 'idle',
-    },
+    { id: 'fps', label: 'FPS', value: formatRenderRate(fps) },
     { id: 'time', label: 'Sim time', value: stats ? `${stats.time.toFixed(3)} s` : dash },
     {
       id: 'speed',
@@ -63,6 +59,13 @@ export function formatOverlayRows(
         : dash,
     },
   ];
+}
+
+/** Frames drawn per second as a whole number; "idle" when it rounds to 0 (#44). */
+function formatRenderRate(fps: number | undefined): string {
+  if (fps === undefined) return '—';
+  const rounded = Math.round(fps);
+  return rounded > 0 ? String(rounded) : 'idle';
 }
 
 /** Smallest energy shown as a number, mJ; below it (e.g. resting jitter) shows "< 0.001 mJ". */

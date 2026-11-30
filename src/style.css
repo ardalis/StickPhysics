@@ -829,3 +829,205 @@ body,
   font: inherit;
   font-size: 0.75rem;
 }
+
+/* First-time help (#112): the Help button, the welcome dialog and the scene hint. */
+.help-button {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, CanvasText 30%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, Canvas 88%, transparent);
+  color: CanvasText;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 20%);
+  font: inherit;
+  font-size: 1.25rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.help-button:focus-visible,
+.help-dialog button:focus-visible,
+.help-dialog summary:focus-visible {
+  outline: 3px solid Highlight;
+  outline-offset: 2px;
+}
+
+/* Wide screens: the debug overlay sits above the Help button, and the stick panel above both. */
+@media (min-width: 40.0625rem) {
+  .debug-overlay {
+    bottom: calc(1rem + 44px + 0.5rem);
+  }
+
+  .stick-panel {
+    max-height: calc(100% - 2rem - 44px - 0.5rem);
+  }
+
+  #app:has(.debug-overlay:not([hidden])) .stick-panel {
+    max-height: calc(100% - 16rem - 44px - 0.5rem);
+  }
+}
+
+/* Narrow screens: the settings column spans the top and the simulation controls the bottom, so
+   the Help button takes the top-right corner and the column makes room beside it. */
+@media (max-width: 40rem) {
+  .help-button {
+    top: 1rem;
+    bottom: auto;
+  }
+
+  .panel-stack {
+    right: calc(1rem + 44px + 0.5rem);
+  }
+}
+
+.help-dialog {
+  width: min(34rem, calc(100vw - 2rem));
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border: none;
+  border-radius: 0.75rem;
+  background: Canvas;
+  color: CanvasText;
+  box-shadow: 0 4px 24px rgb(0 0 0 / 35%);
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  overflow: hidden;
+}
+
+.help-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.help-dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.help-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.75rem 1.25rem 1.25rem;
+}
+
+.help-header {
+  position: sticky;
+  top: -0.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin: -0.75rem -1.25rem 0;
+  padding: 0.5rem 0.5rem 0.25rem 1.25rem;
+  background: Canvas;
+}
+
+.help-header h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.help-close {
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: inherit;
+  font-size: 1.75rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.help-close:hover {
+  background: color-mix(in srgb, CanvasText 10%, transparent);
+}
+
+.help-dialog h3 {
+  margin: 1rem 0 0.5rem;
+  font-size: 1rem;
+}
+
+.help-dialog p {
+  margin: 0.5rem 0;
+}
+
+.help-starts {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.help-start {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, CanvasText 4%, Canvas);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.help-start:hover {
+  border-color: color-mix(in srgb, CanvasText 60%, transparent);
+}
+
+.help-start-label {
+  font-weight: 600;
+}
+
+.help-start-description {
+  font-size: 0.875rem;
+  opacity: 0.8;
+}
+
+.help-howto {
+  border-top: 1px solid color-mix(in srgb, CanvasText 15%, transparent);
+}
+
+.help-howto summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.help-howto summary::before {
+  content: '▸';
+  margin-inline-end: 0.5rem;
+}
+
+.help-howto[open] summary::before {
+  content: '▾';
+}
+
+.help-footer-note {
+  opacity: 0.8;
+  font-size: 0.875rem;
+}
+
+.help-done {
+  min-height: 44px;
+  padding: 0 1.25rem;
+  font: inherit;
+  font-weight: 600;
+}
+
+.scene-hint:empty {
+  display: none;
+}

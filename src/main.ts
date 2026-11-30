@@ -3,6 +3,7 @@ import { hasSharedScene } from './app/share-link';
 import { nowSeconds, startFrameDriver } from './app/frame-driver';
 import { loadPhysics, type SimModule } from './physics-loader';
 import {
+  OVERLAP_STICK_COLOR,
   SELECTED_STICK_COLOR,
   STICK_COLOR,
   createScene,
@@ -95,7 +96,7 @@ const builder = createBuilder({
   playbackChanged: () => simControls.refresh(),
   onError: (error) => failPhysics('the simulation stopped after an error', error),
   definition: () => stickPanel.applied,
-  colors: { stick: STICK_COLOR, selected: SELECTED_STICK_COLOR },
+  colors: { stick: STICK_COLOR, selected: SELECTED_STICK_COLOR, overlap: OVERLAP_STICK_COLOR },
 });
 hook.builder = builder.hook;
 const triggers = bindTriggerPanel({

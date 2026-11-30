@@ -127,6 +127,16 @@ export interface BuilderTestHook {
   readonly woven: boolean;
   /** A woven scene's crossings (#78): stick ids, and which one is over. */
   readonly crossings: readonly { readonly a: string; readonly b: string; readonly over: string }[];
+  /**
+   * Pairs of sticks that start inside each other (#49): ids, depth (cm), and the stick Raise
+   * lifts (absent in a woven scene).
+   */
+  readonly overlaps: readonly {
+    readonly a: string;
+    readonly b: string;
+    readonly depth: number;
+    readonly raise: string | undefined;
+  }[];
   /** The scene description being built. */
   readonly sticks: readonly {
     readonly id: string;

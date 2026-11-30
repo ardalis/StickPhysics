@@ -134,13 +134,31 @@ export interface DebugOverlayHandle {
 
 /**
  * Builds the overlay in `root`. `onVisibilityChange` lets the app turn off costly measurements
- * (contact counting) while nobody is looking.
+ * (contact counting) while nobody is looking. With `onClose`, the overlay gets a Close button
+ * (#117), shown on phones only (mobile.css), where the overlay's toggle is in the closed drawer;
+ * `onClose` turns the overlay off the way its toggle does.
  */
 export function createDebugOverlay(
   root: HTMLElement,
   onVisibilityChange?: (visible: boolean) => void,
+  onClose?: () => void,
 ): DebugOverlayHandle {
   const list = document.createElement('dl');
+  // Close after the readout: its place on screen (the overlay's top-right corner) and in the
+  // reading and focus order.
+  const children: HTMLElement[] = [list];
+  if (onClose) {
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'debug-overlay-close';
+    close.setAttribute('aria-label', 'Close debug overlay');
+    const mark = document.createElement('span');
+    mark.setAttribute('aria-hidden', 'true');
+    mark.textContent = '✕';
+    close.append(mark);
+    close.addEventListener('click', onClose);
+    children.push(close);
+  }
   const cells = new Map<string, HTMLElement>();
   for (const row of formatOverlayRows(undefined, undefined)) {
     const term = document.createElement('dt');
@@ -151,7 +169,7 @@ export function createDebugOverlay(
     cells.set(row.id, value);
     list.append(term, value);
   }
-  root.replaceChildren(list);
+  root.replaceChildren(...children);
 
   let sinceUpdate = Infinity;
   const handle: DebugOverlayHandle = {

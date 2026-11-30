@@ -1,8 +1,43 @@
+import { execFileSync } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { defineConfig, devices } from '@playwright/test';
 
-const PORT = 4173;
+// Every run serves its own build on its own port (#45). Several worktrees run e2e on one machine
+// at once; with a fixed port and server reuse, a run would silently test another checkout's build.
+//
+// - `E2E_PORT` if set. Otherwise 4173 on CI (one run per runner). Otherwise a free port from the
+//   OS. Playwright loads this file in the runner and again in each worker, so the runner stores
+//   the port it picked in `process.env.E2E_PORT`, and the workers (which inherit the runner's
+//   environment) read that instead of picking their own.
+// - No server reuse unless `E2E_REUSE_SERVER=1`, which needs an explicit `E2E_PORT`. Without
+//   reuse, a port that is already taken fails the run before any test starts.
+// - Either way, e2e/support/global-setup.ts checks that the served page's build id matches this
+//   checkout's dist/index.html, and fails the run if it does not.
+const REUSE_SERVER = process.env.E2E_REUSE_SERVER === '1';
+if (REUSE_SERVER && !process.env.E2E_PORT) {
+  throw new Error(
+    'E2E_REUSE_SERVER=1 needs E2E_PORT: the port of the `npm run preview` server to reuse.',
+  );
+}
+process.env.E2E_PORT ??= process.env.CI ? '4173' : String(freePort());
+const PORT = Number(process.env.E2E_PORT);
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65_535) {
+  throw new Error(`E2E_PORT must be a TCP port number, not '${process.env.E2E_PORT}'.`);
+}
 const BASE_URL = `http://localhost:${PORT}/StickPhysics/`;
+
+/**
+ * Asks the OS for an unused port. The config is loaded synchronously, so this runs a short child
+ * Node process that listens on port 0 and prints the port it got. Another process could take the
+ * port before `vite preview` binds it; `--strictPort` and `reuseExistingServer: false` then make
+ * the run fail instead of testing that process.
+ */
+function freePort(): number {
+  const script =
+    "const s = require('node:net').createServer();" +
+    "s.listen(0, 'localhost', () => { process.stdout.write(String(s.address().port)); s.close(); });";
+  return Number(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }));
+}
 
 // Headless Chromium draws WebGL in software (SwiftShader), and the scene redraws every frame, so
 // each worker's GPU process keeps about 2 logical CPUs busy. Playwright's default (half the
@@ -22,6 +57,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   ...(!process.env.CI && { workers: LOCAL_WORKERS }),
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
+  globalSetup: './e2e/support/global-setup.ts',
   use: {
     baseURL: BASE_URL,
     trace: 'on-first-retry',
@@ -30,7 +66,7 @@ export default defineConfig({
   webServer: {
     command: `npm run build && npm run preview -- --port ${PORT} --strictPort`,
     url: BASE_URL,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: REUSE_SERVER,
     timeout: 120_000,
   },
 });

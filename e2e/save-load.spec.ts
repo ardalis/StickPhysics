@@ -71,7 +71,7 @@ test('export a file, then import it into a fresh page', async ({ page }, testInf
   await (await download).saveAs(file);
   expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({
     format: 'stick-physics-scene',
-    version: 3,
+    version: 4,
   });
 
   await page.reload();

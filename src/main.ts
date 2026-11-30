@@ -25,6 +25,7 @@ import { GROUND_COLORS, bindControls } from './ui/controls';
 import { createDebugOverlay } from './ui/debug-overlay';
 import { bindSceneControls } from './ui/scene-controls';
 import { bindSceneFilePanel } from './ui/scene-file-panel';
+import { bindPressLayoutEditor } from './ui/press-layout-editor';
 import { bindSimControls } from './ui/sim-controls';
 import { bindStickPanel } from './ui/stick-panel';
 import { bindTriggerPanel } from './ui/trigger-panel';
@@ -115,6 +116,10 @@ const sceneControls = bindSceneControls({
   onRemovePressPoint: (index) => removePressPoint(index),
   shortcutsEnabled: () => simControls.shortcutsEnabled,
 });
+const pressLayout = bindPressLayoutEditor({
+  // The running scene's preset: the select stays on a preset that failed to build.
+  rebuild: () => loadScene(scene?.preset ?? sceneControls.preset, stickPanel.applied),
+});
 const stickPanel = bindStickPanel({
   onApply: (definition) => loadScene(sceneControls.preset, definition),
 });
@@ -124,6 +129,7 @@ const sceneFile = bindSceneFilePanel({
     stick: stickPanel.applied,
     settings: { surface: controls.surface, gravitySI: controls.gravitySI },
     description: builder.description,
+    pressLayout: pressLayout.layout,
   }),
   apply: applyConfiguration,
 });
@@ -216,6 +222,7 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
       surface: controls.surface,
       gravitySI: controls.gravitySI,
       description: builder.description,
+      pressLayout: pressLayout.layoutFor(stick),
     });
     const d = demo;
     controller = new physics.SimController(d.world, {
@@ -263,6 +270,7 @@ function loadScene(preset: ScenePreset, stick: StickDefinition): string | undefi
   stickPanel.enable();
   sceneFile.enable();
   sceneControls.showPressPoints(demo.pressPoints?.list());
+  pressLayout.sceneBuilt(demo.stickDefinition);
   const isBuilder = preset === 'builder';
   const stickViews = new Map<string, StickViewHandle>();
   try {
@@ -303,11 +311,13 @@ function applyConfiguration(c: SceneConfiguration): string | undefined {
     settings: { surface: controls.surface, gravitySI: controls.gravitySI },
   };
   const unload = builder.load(c.description);
+  const unloadLayout = pressLayout.load(c.pressLayout);
   show(c);
   const error = loadScene(c.preset, c.stick);
   if (error === undefined) return undefined;
   // The scene that was running keeps running (`loadScene` only swaps a scene that built).
   unload();
+  unloadLayout();
   show(before);
   return error;
 }
@@ -359,6 +369,7 @@ function failPhysics(what: string, error: unknown): void {
   builder.disable();
   triggers.disable();
   sceneFile.disable();
+  pressLayout.disable();
   hook.physics = 'error';
   controls.showError(`Sorry, ${what}. Reload the page to try again.`);
 }
@@ -428,6 +439,8 @@ function simHook(demo: DemoScene, controller: SimController): SimTestHook {
         name: p.name,
         index: p.index,
         side: p.side,
+        x: p.x,
+        depth: p.depth,
         position: p.position,
         forceN: p.forceN,
         touching: p.touching,

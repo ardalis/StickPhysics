@@ -32,7 +32,7 @@ settle at ζ = 0.5 and then hold at ζ = 0.05):
 ## Phase 1: integrate the root-cause fix
 
 - [x] Claim #61 (assignee, `agent-assigned`, comment)
-- [ ] Merge `origin/main` once PR #74 lands
+- [x] Merge `origin/main` once PR #74 lands
 - [x] Confirm the weave holds at play damping with #74 (reproduce the numbers posted on #61)
 
 ## Phase 2: hold at play damping (tests first)
@@ -78,8 +78,8 @@ Review findings (fresh-context agent):
 
 ## Phase 5: verification and PR
 
-- [ ] `npm run verify` passes (typecheck, lint, format, unit tests, build)
-- [ ] Merge `origin/main` again, push, and open a PR with `Closes #61` (do not merge it)
+- [x] `npm run verify` passes (typecheck, lint, format, unit tests, build)
+- [x] Merge `origin/main` again, push, and open a PR with `Closes #61` (do not merge it)
 
 ## Automated tests
 

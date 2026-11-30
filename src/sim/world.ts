@@ -333,6 +333,7 @@ export class PhysicsWorld {
   private groupFilter: JoltGroupFilterTable | undefined;
   private nextGroupId = 1;
   private readonly substepListeners = new Set<SubstepListener>();
+  private readonly stepListeners = new Set<() => void>();
   /** Reused by {@link integrateSkippedRotations}; destroyed in {@link dispose}. */
   private readonly rotationTemp: InstanceType<JoltModule['Quat']>;
   private readonly snapshots = new Set<WorldSnapshot>();
@@ -538,6 +539,7 @@ export class PhysicsWorld {
     }
     this.frames++;
     this.assertFiniteBodies();
+    for (const listener of this.stepListeners) listener();
   }
 
   /**
@@ -638,6 +640,15 @@ export class PhysicsWorld {
     return () => this.substepListeners.delete(listener);
   }
 
+  /**
+   * Calls `listener` after every fixed frame {@link step} completes (e.g. to sample the bodies
+   * once per frame, whatever the display rate). Returns a function that removes it.
+   */
+  onAfterStep(listener: () => void): () => void {
+    this.stepListeners.add(listener);
+    return () => this.stepListeners.delete(listener);
+  }
+
   /** Adds an axis-aligned (or rotated) box with the ADR 001 body defaults. */
   addBox(spec: BoxSpec): SimBody {
     this.assertAlive();
@@ -717,6 +728,7 @@ export class PhysicsWorld {
     for (const body of this.bodies) body.markRemoved();
     this.bodies.clear();
     this.substepListeners.clear();
+    this.stepListeners.clear();
     this.jolt.destroy(this.joltInterface);
     this.jolt.destroy(this.rotationTemp);
     // Bodies released their references with the interface; this frees the filter.

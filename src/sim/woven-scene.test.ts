@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { basketWeaveDescription } from './woven-scenes';
 import { DemoScene } from './demo-scene';
-import { DEFAULT_REST_SPEED, EquilibriumDetector } from './equilibrium';
+import { DEFAULT_REST_SPEED, DEFAULT_SETTLE_TIME, EquilibriumDetector } from './equilibrium';
 import {
   addStick,
   isWoven,
@@ -14,11 +14,12 @@ import {
   updateStick,
   type SceneDescription,
 } from './scene-description';
-import { SceneSettler, WEAVE_SETTLE_SECONDS } from './scene-settler';
+import { SceneSettler, settleUntilEquilibrium } from './scene-settler';
 import { SimController } from './sim-controller';
 import { STICK_PRESETS } from './stick-definition';
 import { STICK_SIM_TUNING } from './stick-mapping';
 import { energyToSim } from './units';
+import { WEAVE_TENSION_SECONDS } from './weave-loader';
 
 const BASKET = basketWeaveDescription(STICK_PRESETS.standard);
 /** The tensioned basket weave stores ≈ 118 mJ (`weave.test.ts`). */
@@ -143,17 +144,13 @@ describe('SceneSettler with a weave', () => {
     (_label, spacing, jitter) => {
       const scene = build(perturbed(BASKET, spacing, jitter));
       const sticks = scene.sticks.map((s) => s.stick);
-      const settler = new SceneSettler(scene.world, sticks, undefined, scene.builderWeave);
+      const settler = new SceneSettler(scene.world, sticks, { weave: scene.builderWeave });
       expect(settler.startSettle()).toBe(true);
       expect(sticks.every((s) => !s.held)).toBe(true);
-      let finished = 0;
-      for (let i = 0; i < Math.round(MAX_SETTLE / scene.world.frameDt); i++) {
-        scene.world.step();
-        if (settler.update()) finished++;
-        if (settler.phase === 'settled') break;
-      }
-      expect(finished).toBe(1); // measured 1.8–4.5 s on this set
-      expect(settler.progress).toBe(1);
+      const outcome = settleUntilEquilibrium(settler);
+      expect(outcome.settled).toBe(true);
+      expect(outcome.seconds).toBeLessThan(MAX_SETTLE);
+      expect(settler.phase).toBe('settled');
       expect(scene.builderWeave!.tensioned).toBe(true);
       expect(sticks.every((s) => s.dampingRatio === STICK_SIM_TUNING.playDampingRatio)).toBe(true);
 
@@ -172,19 +169,29 @@ describe('SceneSettler with a weave', () => {
     120_000,
   );
 
-  it('keeps the progress bar short of done while a weave is still settling', () => {
+  it('does not count rest until the weave is fully loaded', () => {
+    // With a rest speed nothing exceeds, only the loading gate holds settling back: it ends one
+    // settle time (0.5 s) after the 0.5 s tension ramp, not at the 0.5 s minimum.
     const scene = build(BASKET);
     const settler = new SceneSettler(
       scene.world,
       scene.sticks.map((s) => s.stick),
-      0.1,
-      scene.builderWeave,
+      { weave: scene.builderWeave, minSeconds: 0.1, equilibrium: { restSpeed: 1e9 } },
     );
-    settler.startSettle();
-    for (let i = 0; i < 48; i++) scene.world.step(); // 0.2 s: past the time scale, not at rest
-    expect(settler.update()).toBe(false);
-    expect(settler.phase).toBe('settling');
-    expect(settler.progress).toBe(0.99);
+    const outcome = settleUntilEquilibrium(settler);
+    expect(outcome.settled).toBe(true);
+    expect(outcome.seconds).toBeGreaterThanOrEqual(WEAVE_TENSION_SECONDS + DEFAULT_SETTLE_TIME);
+    expect(outcome.seconds).toBeLessThan(
+      WEAVE_TENSION_SECONDS + DEFAULT_SETTLE_TIME + 2 * scene.world.frameDt,
+    );
+  });
+
+  it('rejects a time limit too short to load the weave and rest', () => {
+    const scene = build(BASKET);
+    const sticks = scene.sticks.map((s) => s.stick);
+    expect(
+      () => new SceneSettler(scene.world, sticks, { weave: scene.builderWeave, maxSeconds: 0.9 }),
+    ).toThrow(RangeError);
   });
 
   it(
@@ -195,7 +202,7 @@ describe('SceneSettler with a weave', () => {
       const sticks = scene.sticks.map((s) => s.stick);
       const controller = new SimController(scene.world, { paused: true, countContacts: false });
       controllers.push(controller);
-      const settler = new SceneSettler(scene.world, sticks, undefined, scene.builderWeave);
+      const settler = new SceneSettler(scene.world, sticks, { weave: scene.builderWeave });
       settler.bind(controller);
       const step = (seconds: number) => {
         for (let i = 0; i < Math.round(seconds / scene.world.frameDt); i++) {
@@ -216,7 +223,8 @@ describe('SceneSettler with a weave', () => {
       step(0.25);
       expect(energy(scene)).toBe(loadedAt);
 
-      step(WEAVE_SETTLE_SECONDS);
+      while (settler.phase === 'settling') step(0.25); // ends by MAX_SETTLE_SECONDS at the latest
+      expect(settler.outcome?.settled).toBe(true);
       expect(settler.phase).toBe('settled');
       const settledEnergy = energy(scene);
       expect(settledEnergy).toBeGreaterThan(TENSIONED);

@@ -64,14 +64,22 @@ test.afterEach(() => {
 });
 
 test('a playing scene draws, a paused one goes idle, and the overlay says so', async ({ page }) => {
-  // The demo starts playing; a falling stick draws every frame (at rest it would not, #58).
-  const start = await frames(page);
-  await page.getByRole('button', { name: 'Reset simulation' }).click();
-  await expect.poll(() => frames(page)).toBeGreaterThan(start + 5);
-
+  // The demo starts playing; a falling stick draws every frame (at rest it would not, #58). At 1×
+  // the fall lasts well under a second, which CI's software WebGL spends on as few as 4 slow draws
+  // (#114); at 0.05× it lasts about 2.8 s of wall time, and slow motion draws every display frame.
+  const slider = page.getByRole('slider', { name: 'Time scale' });
+  await slider.fill('0.05');
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.sim!.timeScale))
+    .toBeCloseTo(0.05, 9);
+  // The overlay goes up before the fall, so its frame rate is read while the stick still falls:
+  // after the landing it would rightly say "idle" (#114).
   await page.getByRole('checkbox', { name: 'Show debug overlay' }).check();
   const fps = page.getByRole('region', { name: 'Debug overlay' }).locator('[data-stat="fps"]');
+  const start = await frames(page);
+  await page.getByRole('button', { name: 'Reset simulation' }).click();
   await expect(fps).toHaveText(/^\d+$/);
+  await expect.poll(() => frames(page)).toBeGreaterThan(start + 5);
 
   await page.getByRole('button', { name: 'Pause' }).click();
   await expectIdle(page);

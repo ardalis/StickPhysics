@@ -194,6 +194,8 @@ test('the debug overlay shows FPS, bodies, contacts and energy', async ({ page }
 
   await page.getByRole('checkbox', { name: 'Show debug overlay' }).check();
   await expect(overlay).toBeVisible();
+  // Its own Close is for phones only (#117); here the toggle and D are at hand.
+  await expect(overlay.getByRole('button', { name: 'Close debug overlay' })).toBeHidden();
   const stat = (id: string) => overlay.locator(`[data-stat="${id}"]`);
   await expect(stat('fps')).toHaveText(/^\d+$/);
   await expect(stat('bodies')).toHaveText('10'); // ground + the demo stick's 9 segments

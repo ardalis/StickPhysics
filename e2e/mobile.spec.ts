@@ -294,12 +294,21 @@ async function multiTouch(page: Page) {
     cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
 }
 
-/** Turns the Poke tool on and returns the screen point of the middle of the first stick. */
+/**
+ * Turns the Poke tool on and returns the screen point of the middle of the first stick, once it
+ * rests: under CI load the demo stick may still be settling onto the ground after the page loads,
+ * and a finger aimed at a moving stick lands where it was.
+ */
 async function pokeOnAndAim(page: Page) {
   await page.getByRole('button', { name: 'Poke', exact: true }).tap();
   await expect
     .poll(() => page.evaluate(() => window.__stickPhysics!.triggers!.pokeToolOn))
     .toBe(true);
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.sim!.kineticEnergy), {
+      timeout: 30_000,
+    })
+    .toBeLessThan(1e-3);
   return page.evaluate(() => {
     const h = window.__stickPhysics!;
     const name = h.sim!.bodies[0]!.name.split('/')[0]!;
@@ -377,6 +386,118 @@ test('@mobile with Poke on, a one-finger drag from a stick aims a poke and keeps
   expect(after.distance).toBeCloseTo(before.distance, 6);
   const dot = after.x * before.x + after.y * before.y + after.z * before.z;
   expect(dot).toBeGreaterThan(0.999999);
+});
+
+test('@mobile a tap just outside a press point still releases it (#117)', async ({ page }) => {
+  test.setTimeout(HELD_TIMEOUT_MS + 30_000);
+  await openPanel(page, 'Scene');
+  await page.getByRole('combobox', { name: 'Scene' }).selectOption({ label: 'Three-point bend' });
+  await closeButton(page).tap();
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const s = window.__stickPhysics!.sim!;
+          return s.preset === 'three-point-bend' && s.pressRampComplete;
+        }),
+      { timeout: HELD_TIMEOUT_MS },
+    )
+    .toBe(true);
+
+  // Below the left support on screen, clear of its 1 cm pick capsule (its axis runs across the
+  // stick, along z) by 10 px: a mouse there misses it; a finger is within the 22 px touch radius.
+  await settledCameraView(page);
+  const tap = await page.evaluate(() => {
+    const h = window.__stickPhysics!;
+    const p = h.sim!.pressPoints[0]!.position;
+    const c = h.camera!.project(p);
+    const down = (d: { x?: number; y?: number; z?: number }) =>
+      Math.abs(
+        h.camera!.project({ x: p.x + (d.x ?? 0), y: p.y + (d.y ?? 0), z: p.z + (d.z ?? 0) }).y -
+          c.y,
+      );
+    // Pick radius 1 cm, press point half length 0.8 cm (sim units are cm). A sphere's screen
+    // reach is the length of its projected radius, over all three axes.
+    const reach = Math.hypot(down({ x: 1 }), down({ y: 1 }), down({ z: 1 })) + down({ z: 0.8 });
+    return { x: c.x, y: c.y + reach + 10 };
+  });
+  const removed = () =>
+    page.evaluate(() => window.__stickPhysics!.sim!.pressPoints.map((p) => p.removed));
+  // A mouse click there misses: the test really aims outside the exact pick.
+  await page.mouse.click(tap.x, tap.y);
+  await page.waitForTimeout(500);
+  expect(await removed()).toEqual([false, false, false]);
+  await page.touchscreen.tap(tap.x, tap.y);
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.sim!.pressPoints.map((p) => p.removed)))
+    .toEqual([true, false, false]);
+});
+
+test('@mobile a touch drag that starts just outside the turn ring turns the stick (#117)', async ({
+  page,
+}) => {
+  await openPanel(page, 'Scene');
+  await page.getByRole('combobox', { name: 'Scene' }).selectOption({ label: 'Stick bomb builder' });
+  await page.getByRole('button', { name: 'Add stick' }).tap();
+  const builder = () => page.evaluate(() => window.__stickPhysics!.builder!);
+  await expect.poll(async () => (await builder()).selectedId).toBe('stick-1');
+  await closeButton(page).tap();
+  const before = await settledCameraView(page);
+  const start = (await builder()).sticks[0]!.pose;
+
+  // The turn ring (radius 1.15 × the 5.7 cm half length, pick tube 0.09 ×) at its +z point, the
+  // front of the ring seen from the camera (at +x, +z) and clear of the tilt arc (in the z = 0
+  // plane): below it on screen is outside the ring. Start 10 px clear of the pick tube, a miss for
+  // a mouse and within a finger's 22 px, and drag sideways along the ring.
+  const from = await page.evaluate((pose) => {
+    const h = window.__stickPhysics!;
+    const r = 1.15 * 5.7;
+    const tube = 0.09 * 5.7;
+    const p = { x: pose.x, y: pose.height, z: pose.z + r };
+    const c = h.camera!.project(p);
+    const below = (q: { x: number; y: number; z: number }) =>
+      Math.abs(h.camera!.project(q).y - c.y);
+    // The tube's cross-section there is a circle in the y-z plane: its reach is a vector length.
+    const down = Math.hypot(below({ ...p, y: p.y - tube }), below({ ...p, z: p.z + tube }));
+    return { x: c.x, y: c.y + down + 10 };
+  }, start);
+  const touch = await multiTouch(page);
+  await touch('touchStart', [{ ...from, id: 1 }]);
+  for (let step = 1; step <= 8; step++) {
+    await touch('touchMove', [{ x: from.x + step * 8, y: from.y, id: 1 }]);
+  }
+  await touch('touchEnd', []);
+
+  await expect
+    .poll(async () => Math.abs((await builder()).sticks[0]!.pose.yaw - start.yaw))
+    .toBeGreaterThan(0.05);
+  const after = await settledCameraView(page);
+  const dot = after.x * before.x + after.y * before.y + after.z * before.z;
+  expect(dot).toBeGreaterThan(0.999999);
+});
+
+test('@mobile the debug overlay has its own 44 px Close (#117)', async ({ page }) => {
+  await openPanel(page, 'Playback');
+  const toggle = page.getByRole('checkbox', { name: 'Show debug overlay' });
+  await toggle.check();
+  await closeButton(page).tap();
+  const overlay = page.getByRole('region', { name: 'Debug overlay' });
+  await expect(overlay).toBeVisible();
+
+  const close = overlay.getByRole('button', { name: 'Close debug overlay' });
+  await expect(close).toBeInViewport();
+  const box = (await close.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  const help = page.getByRole('button', { name: 'Help', exact: true });
+  expect(overlaps(box, (await help.boundingBox())!)).toBe(false);
+  expect(overlaps(box, (await page.locator('#quick-bar').boundingBox())!)).toBe(false);
+
+  await close.tap();
+  await expect(overlay).toBeHidden();
+  await expect(canvas(page)).toBeFocused();
+  await openPanel(page, 'Playback');
+  await expect(toggle).not.toBeChecked();
 });
 
 /** Whether two boxes overlap. */

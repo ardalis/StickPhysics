@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { waitForSim } from './support/sim';
+import { waitForSim, waitForSynced } from './support/sim';
 
 // Phone layout and touch (#111). Runs only in the `mobile-*` projects (playwright.config.ts),
 // which emulate phones with touch; the desktop project ignores this file. Kept small on purpose:
@@ -294,12 +294,9 @@ test('@mobile a pinch that starts on a stick never pokes it, and a later tap sti
   // screen. Still and short, the first finger's press and release would poke without the guard.
   await touch('touchEnd', [first]);
   await touch('touchEnd', []);
-  // Let any poke reach the worker and come back before checking that none happened.
-  await page.waitForTimeout(500);
-  expect(await page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke)).toBeUndefined();
+  await expectNoPoke(page);
   const rod = await page.evaluate(() => window.__stickPhysics!.render!.pokeRod);
   expect(rod.strikes).toBe(0);
-  expect(rod.phase).toBe('hidden');
 
   // Every finger was forgotten: a one-finger tap pokes as usual (aimed again, in case it moved).
   const again = await page.evaluate((name) => {
@@ -311,6 +308,24 @@ test('@mobile a pinch that starts on a stick never pokes it, and a later tap sti
     .poll(() => page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke?.stick))
     .toBe(target.name);
 });
+
+/**
+ * Checks that no poke happened, once none can still be on its way (#134). `lastPoke` is set only
+ * when the physics worker replies. Since #125 a pointer's poke is sent when the rod's strike
+ * reaches the stick, a display frame or more after the release, not on the release itself. So wait
+ * first for the rod to be hidden: every strike sends its poke (or is called off) before it ends
+ * there. Then wait for the worker to have answered every command sent so far. A fixed wait could
+ * end before a slow worker replied and miss a poke.
+ */
+async function expectNoPoke(page: Page) {
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.render!.pokeRod.phase), {
+      message: 'the poke rod went away (no strike still to land)',
+    })
+    .toBe('hidden');
+  await waitForSynced(page);
+  expect(await page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke)).toBeUndefined();
+}
 
 /** The camera's distance from its orbit target and its unit view direction. */
 async function cameraView(page: Page) {
@@ -402,8 +417,7 @@ test('@mobile with Poke on, a pinch that starts on a stick zooms without rotatin
   const dot = after.x * before.x + after.y * before.y + after.z * before.z;
   expect(dot).toBeGreaterThan(0.9999);
   // And the pinch never poked.
-  await page.waitForTimeout(500);
-  expect(await page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke)).toBeUndefined();
+  await expectNoPoke(page);
 });
 
 test('@mobile with Poke on, a one-finger drag from a stick aims a poke and keeps the camera still', async ({

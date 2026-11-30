@@ -39,6 +39,13 @@ export interface StickPanelHandle {
    * the caller rebuilds once for everything it loads). Discards unapplied edits.
    */
   setApplied(definition: StickDefinition): void;
+  /**
+   * Shows `running` as the applied stick (the one the running scene was built with) after a load
+   * was refused (#128). Values typed since stay in the fields to be fixed, as after a refused Apply.
+   */
+  showRunning(running: StickDefinition): void;
+  /** The simulation refused to build the stick last applied (#128): says why. */
+  refused(message: string): void;
 }
 
 const CUSTOM = 'custom';
@@ -209,6 +216,21 @@ export function bindStickPanel(options: StickPanelOptions): StickPanelHandle {
     setApplied(definition) {
       show(definition);
       status.textContent = '';
+    },
+    showRunning(running) {
+      if (edited.size === 0) {
+        show(running);
+        return;
+      }
+      // Keep what was typed: only the applied stick, the preset select and "not applied yet".
+      applied = running;
+      const presetId = presetIdOf(running);
+      customOption.hidden = presetId !== undefined;
+      presetSelect.value = presetId ?? CUSTOM;
+      showPending();
+    },
+    refused(message) {
+      status.textContent = `The stick was not applied: ${message}. The ${applied.name.toLowerCase()} stick is back.`;
     },
   };
 }

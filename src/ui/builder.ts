@@ -732,7 +732,10 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     load(description) {
       fieldRun = undefined;
       gizmoDrag = undefined;
-      const before = { selectedId, status, rebuildPending };
+      // The rebuild that follows is the load's, not an edit's: a refusal takes the load back
+      // (`main.ts`), never an earlier edit (#128).
+      const before = { selectedId, status, rebuildPending, lastRevert };
+      lastRevert = undefined;
       // The rebuild that follows builds the loaded description, so a pending edit's is not due.
       rebuildPending = false;
       const changed = JSON.stringify(description) !== JSON.stringify(history.present);
@@ -745,7 +748,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       render();
       return () => {
         if (changed) history.discard();
-        ({ selectedId, status, rebuildPending } = before);
+        ({ selectedId, status, rebuildPending, lastRevert } = before);
         render();
       };
     },

@@ -86,6 +86,11 @@ export class SimController {
     return this.running;
   }
 
+  /** Simulated time, s (the world's). */
+  get time(): number {
+    return this.world.time;
+  }
+
   play(): void {
     if (this.running) return;
     this.running = true;

@@ -23,6 +23,15 @@ export interface SimTestHook {
   /** Effective simulated seconds per wall-clock second (see `FixedStepLoop.simSpeed`). */
   readonly simSpeed: number;
   readonly timeScale: number;
+  readonly playing: boolean;
+  /** Sim time of the saved state that Reset returns to, s; undefined if none. */
+  readonly savedTime: number | undefined;
+  /** All bodies, static ground included. */
+  readonly bodyCount: number;
+  /** Touching shape pairs in the last substep. */
+  readonly contactCount: number | undefined;
+  /** Total kinetic energy, sim units (kg·cm²/s²). */
+  readonly kineticEnergy: number;
   readonly gravitySI: number;
   readonly surface: SurfaceId;
   /** The ground body's Jolt coefficient (not the pair value; see `sim/ground.ts`). */

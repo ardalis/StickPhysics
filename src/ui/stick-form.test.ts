@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STICK_PRESETS, stickDefinitionToSI } from '../sim/stick-definition';
+import { STICK_PRESETS, stickDefinitionToSI, type StickDefinition } from '../sim/stick-definition';
 import { mapStickToSim } from '../sim/stick-mapping';
 import {
   STICK_FIELDS,
@@ -9,6 +9,7 @@ import {
   presetIdOf,
   readStickForm,
   summarizeStick,
+  type StickFieldKey,
 } from './stick-form';
 
 const { standard, jumbo, mini } = STICK_PRESETS;
@@ -31,19 +32,24 @@ describe('stick form fields', () => {
   });
 });
 
+/** Reads the form as if the user typed `typed` into the fields filled from `base`. */
+function typeInto(base: StickDefinition, typed: Partial<Record<StickFieldKey, string>>) {
+  const values = { ...formValuesFor(base), ...typed };
+  return readStickForm(values, base, new Set(Object.keys(typed) as StickFieldKey[]));
+}
+
 describe('readStickForm', () => {
-  it('returns the preset itself when nothing changed', () => {
+  it('returns the applied stick itself when nothing was edited', () => {
     for (const preset of [standard, jumbo, mini]) {
-      const result = readStickForm(formValuesFor(preset), preset);
+      const result = typeInto(preset, {});
       expect(result.errors).toEqual({});
       expect(result.definition).toBe(preset);
       expect(presetIdOf(result.definition!)).toBeDefined();
     }
   });
 
-  it('applies edited values on top of the preset as a custom stick', () => {
-    const values = { ...formValuesFor(jumbo), lengthMm: ' 130 ', youngsModulusGPa: '10.5' };
-    const { definition, errors } = readStickForm(values, jumbo);
+  it('applies edited values on top of the applied stick as a custom stick', () => {
+    const { definition, errors } = typeInto(jumbo, { lengthMm: ' 130 ', youngsModulusGPa: '10.5' });
     expect(errors).toEqual({});
     expect(definition).toMatchObject({
       name: 'Custom',
@@ -54,42 +60,58 @@ describe('readStickForm', () => {
     expect(presetIdOf(definition!)).toBeUndefined();
   });
 
+  it('gives back the preset when the edits make one', () => {
+    const custom = typeInto(standard, { lengthMm: '130' }).definition!;
+    expect(typeInto(custom, { lengthMm: '114' }).definition).toBe(standard);
+  });
+
   it('keeps the ends round when only the width changes', () => {
-    const values = { ...formValuesFor(standard), widthMm: '6' };
-    expect(readStickForm(values, standard).definition?.endRadiusMm).toBe(3);
-    const explicit = { ...values, endRadiusMm: '1' };
-    expect(readStickForm(explicit, standard).definition?.endRadiusMm).toBe(1);
+    expect(typeInto(standard, { widthMm: '6' }).definition?.endRadiusMm).toBe(3);
+    expect(typeInto(standard, { widthMm: '6', endRadiusMm: '1' }).definition?.endRadiusMm).toBe(1);
+  });
+
+  it('keeps round ends round across successive width edits of a custom stick', () => {
+    const wide = typeInto(standard, { widthMm: '12' }).definition!;
+    expect(wide.endRadiusMm).toBe(6);
+    // Back to the preset's width, and on to another: the untouched end radius follows.
+    expect(typeInto(wide, { widthMm: '10' }).definition).toBe(standard);
+    expect(typeInto(wide, { widthMm: '14' }).definition?.endRadiusMm).toBe(7);
+  });
+
+  it('keeps an end radius the user typed, even if it equals the current one', () => {
+    const def = typeInto(standard, { widthMm: '12', endRadiusMm: '5' }).definition;
+    expect(def).toMatchObject({ widthMm: 12, endRadiusMm: 5 });
   });
 
   it('asks for a number in empty or non-numeric fields', () => {
-    const values = { ...formValuesFor(standard), lengthMm: '', densityKgPerM3: 'abc' };
-    const { definition, errors } = readStickForm(values, standard);
+    const { definition, errors } = typeInto(standard, { lengthMm: '', densityKgPerM3: 'abc' });
     expect(definition).toBeUndefined();
     expect(errors).toEqual({ lengthMm: 'Enter a number.', densityKgPerM3: 'Enter a number.' });
   });
 
   it('puts stickDefinitionErrors messages next to the field they are about', () => {
-    const values = {
-      ...formValuesFor(standard),
+    const { definition, errors } = typeInto(standard, {
       lengthMm: '-5',
       thicknessMm: '12', // thicker than the 10 mm width
       kineticFriction: '0.5', // above μs = 0.4
       restitution: '1.5',
-    };
-    const { definition, errors } = readStickForm(values, standard);
+    });
     expect(definition).toBeUndefined();
     expect(errors.lengthMm).toBe('Length must be more than 0.');
     expect(errors.thicknessMm).toBe(
       'Thickness must not exceed width (the stick bends about its thin axis).',
     );
+    expect(errors.widthMm).toBeUndefined(); // not edited
     expect(errors.kineticFriction).toBe('Kinetic friction μk must be between 0 and 0.4.');
     expect(errors.restitution).toBe('Restitution must be between 0 and 1.');
   });
 
-  it('reports a field that fails a cross-field rule', () => {
-    const values = { ...formValuesFor(standard), lengthMm: '8' }; // shorter than the 2 × 5 mm ends
-    expect(readStickForm(values, standard).errors).toEqual({
-      endRadiusMm: 'End radius must be at most half of length.',
+  it('shows a cross-field error on the field the user edited', () => {
+    expect(typeInto(standard, { lengthMm: '8' }).errors).toEqual({
+      lengthMm: 'End radius must be at most half of length.', // the 2 × 5 mm ends no longer fit
+    });
+    expect(typeInto(standard, { widthMm: '1.5' }).errors).toEqual({
+      widthMm: 'Thickness must not exceed width (the stick bends about its thin axis).',
     });
   });
 });

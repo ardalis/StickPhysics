@@ -3,6 +3,7 @@ import {
   PRESET_IDS,
   STICK_FIELD_GROUPS,
   STICK_FIELDS,
+  formMatches,
   formValuesFor,
   isPresetId,
   presetIdOf,
@@ -57,6 +58,7 @@ export function bindStickPanel(options: StickPanelOptions): StickPanelHandle {
 
   const customOption = new Option('Custom', CUSTOM);
   customOption.hidden = true;
+  customOption.disabled = true; // Safari ignores `hidden` on options; Custom comes from Apply only
   presetSelect.replaceChildren(
     ...PRESET_IDS.map((id) => new Option(STICK_PRESETS[id].name, id)),
     customOption,
@@ -65,9 +67,11 @@ export function bindStickPanel(options: StickPanelOptions): StickPanelHandle {
   const inputs = buildFields(fieldsHost);
   const controls = [presetSelect, applyButton, revertButton, ...Object.values(inputs)];
 
+  /** The stick the simulation runs; the fields are edits of it. */
   let applied: StickDefinition = DEFAULT_STICK;
-  /** The preset the fields' values are edits of. */
-  let base: StickDefinition = DEFAULT_STICK;
+  /** Fields the user has typed in since they were last filled. Only these become overrides. */
+  const edited = new Set<StickFieldKey>();
+  const read = () => readStickForm(readValues(), applied, edited);
 
   const readValues = (): StickFormValues =>
     Object.fromEntries(STICK_FIELDS.map((f) => [f.key, inputs[f.key].value])) as Record<
@@ -78,6 +82,7 @@ export function bindStickPanel(options: StickPanelOptions): StickPanelHandle {
   const fill = (def: StickDefinition) => {
     const values = formValuesFor(def);
     for (const { key } of STICK_FIELDS) inputs[key].value = values[key];
+    edited.clear();
     showErrors({});
   };
 
@@ -103,9 +108,7 @@ export function bindStickPanel(options: StickPanelOptions): StickPanelHandle {
   };
 
   const showPending = () => {
-    const values = readValues();
-    const appliedValues = formValuesFor(applied);
-    pending.hidden = STICK_FIELDS.every((f) => values[f.key].trim() === appliedValues[f.key]);
+    pending.hidden = formMatches(readValues(), applied);
   };
 
   const apply = (def: StickDefinition): boolean => {
@@ -125,20 +128,16 @@ export function bindStickPanel(options: StickPanelOptions): StickPanelHandle {
     return true;
   };
 
+  // Picking a preset is an explicit choice of stick, so it replaces any unapplied edits.
   presetSelect.addEventListener('change', () => {
     const id = presetSelect.value;
     if (!isPresetId(id)) return;
-    const previousBase = base;
-    base = STICK_PRESETS[id];
-    if (!apply(base)) {
-      base = previousBase;
-      presetSelect.value = presetIdOf(applied) ?? CUSTOM;
-    }
+    if (!apply(STICK_PRESETS[id])) presetSelect.value = presetIdOf(applied) ?? CUSTOM;
   });
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    const { definition, errors } = readStickForm(readValues(), base);
+    const { definition, errors } = read();
     showErrors(errors);
     if (!definition) {
       const first = STICK_FIELDS.find((f) => errors[f.key] !== undefined);
@@ -163,7 +162,8 @@ export function bindStickPanel(options: StickPanelOptions): StickPanelHandle {
     // fixed value clears its error at once. New messages appear only on Apply: showing them on
     // blur would shift the Apply button under a pointer that is on its way to click it.
     input.addEventListener('input', () => {
-      const { definition, errors } = readStickForm(readValues(), base);
+      edited.add(key);
+      const { definition, errors } = read();
       preview(definition ?? applied);
       showPending();
       const shown = STICK_FIELDS.filter(

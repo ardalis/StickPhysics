@@ -70,7 +70,10 @@ export const fieldName = (field: StickField): string =>
 export type StickFormValues = Readonly<Record<StickFieldKey, string>>;
 
 export interface StickFormResult {
-  /** The definition to apply: `base` itself if nothing changed. Undefined if anything is invalid. */
+  /**
+   * The definition to apply: `base` itself if nothing was edited, the matching preset if the
+   * edits make one, else a custom stick. Undefined if anything is invalid.
+   */
   readonly definition: StickDefinition | undefined;
   /** One message per invalid field. */
   readonly errors: Readonly<Partial<Record<StickFieldKey, string>>>;
@@ -85,29 +88,52 @@ export function formValuesFor(def: StickDefinition): StickFormValues {
 }
 
 /**
- * Reads the fields' text as a custom stick based on `base` (the preset the user started from).
- * Only fields whose value differs from `base` become overrides for `createStickDefinition`, so
- * a new width with an untouched end radius keeps the ends fully round.
+ * Reads the fields' text as edits of `base` (the applied stick). Only the `edited` fields become
+ * overrides for `createStickDefinition(overrides, base)`, so a new width with an untouched end
+ * radius keeps round ends round, and a value the user typed is kept even if it equals `base`'s.
  */
-export function readStickForm(values: StickFormValues, base: StickDefinition): StickFormResult {
+export function readStickForm(
+  values: StickFormValues,
+  base: StickDefinition,
+  edited: ReadonlySet<StickFieldKey>,
+): StickFormResult {
   const errors: Partial<Record<StickFieldKey, string>> = {};
   const overrides: Partial<Record<StickFieldKey, number>> = {};
   for (const { key } of STICK_FIELDS) {
     const value = parseNumber(values[key]);
     if (value === undefined) errors[key] = 'Enter a number.';
-    else if (value !== base[key]) overrides[key] = value;
+    else if (edited.has(key)) overrides[key] = value;
   }
 
   const candidate = mergeStickDefinition(overrides, base);
   for (const message of stickDefinitionErrors(candidate)) {
-    const key = STICK_FIELDS.find((f) => message.startsWith(`${f.key} `))?.key;
-    // Every message names its property first; an unparsable field already has its own message.
-    if (key && errors[key] === undefined) errors[key] = humanizeError(message);
+    // A message names its property first, and a cross-field rule names the other one too
+    // ("thicknessMm must not exceed widthMm"): show it on the field(s) the user edited.
+    const named = STICK_FIELDS.filter((f) => new RegExp(`\\b${f.key}\\b`).test(message));
+    const editedNamed = named.filter((f) => edited.has(f.key));
+    const targets = editedNamed.length > 0 ? editedNamed : named.slice(0, 1);
+    for (const { key } of targets) {
+      // An unparsable field keeps its own message.
+      if (errors[key] === undefined) errors[key] = humanizeError(message);
+    }
   }
 
   if (Object.keys(errors).length > 0) return { definition: undefined, errors };
   if (Object.keys(overrides).length === 0) return { definition: base, errors };
-  return { definition: createStickDefinition(overrides, base), errors };
+  const definition = createStickDefinition(overrides, base);
+  return { definition: matchingPreset(definition) ?? definition, errors };
+}
+
+/** The preset with exactly `def`'s values, if there is one. */
+export function matchingPreset(def: StickDefinition): StickDefinition | undefined {
+  return PRESET_IDS.map((id) => STICK_PRESETS[id]).find((preset) =>
+    STICK_FIELDS.every((f) => preset[f.key] === def[f.key]),
+  );
+}
+
+/** Whether the fields' text describes `def` (numerically: "130.0" matches 130). */
+export function formMatches(values: StickFormValues, def: StickDefinition): boolean {
+  return STICK_FIELDS.every((f) => parseNumber(values[f.key]) === def[f.key]);
 }
 
 /**

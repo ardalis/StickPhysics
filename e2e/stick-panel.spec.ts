@@ -45,6 +45,9 @@ test('selecting each preset rebuilds the stick with it', async ({ page }) => {
   await expect(preset).toBeEnabled();
   await expect(preset).toHaveValue('standard');
   const panel = page.getByRole('region', { name: 'Stick' });
+  // A saved state cannot fit a rebuilt stick: applying one drops it, and Reset goes to its start.
+  await page.getByRole('button', { name: 'Save state' }).click();
+  await expect(page.locator('#reset-target')).toHaveText(/^Reset returns to the state saved/);
 
   for (const [id, name, dims] of [
     ['jumbo', 'Jumbo', '150 × 18 × 1.8 mm'],
@@ -59,6 +62,8 @@ test('selecting each preset rebuilds the stick with it', async ({ page }) => {
     expect(state.builtWidth).toBeCloseTo(state.stick.widthMm / 10, 4);
     expect(state.frameCount).toBe(0); // a fresh scene
     expect(state.playing).toBe(false); // play/pause carries over
+    expect(await page.evaluate(() => window.__stickPhysics!.sim!.savedTime)).toBeUndefined();
+    await expect(page.locator('#reset-target')).toHaveText('Reset returns to the start.');
     await expect(panel.locator('#stick-dimensions')).toHaveText(dims);
     // The fields (inside the closed "Edit values" disclosure) now hold the preset's values.
     await expect(page.locator('#stick-lengthMm')).toHaveValue(String(state.stick.lengthMm));
@@ -68,7 +73,7 @@ test('selecting each preset rebuilds the stick with it', async ({ page }) => {
 test('an edited value applies as a custom stick; an invalid one shows an error', async ({
   page,
 }) => {
-  await page.getByText('Edit values').click();
+  await page.getByText('Edit values').press('Enter'); // the disclosure opens from the keyboard
   const length = page.getByRole('spinbutton', { name: 'Length (mm)' });
   await length.fill('130');
   await expect(page.getByText('Changes not applied yet.')).toBeVisible();

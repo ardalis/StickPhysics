@@ -290,8 +290,21 @@ body,
   gap: 0.375rem;
 }
 
+/* Empty, the status line takes no space but stays rendered, so screen readers keep watching it
+   as a live region and announce the next message. */
 .stick-status:empty {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+/* Wide screens: leave room for the debug overlay below the stick panel while it shows. */
+@media (min-width: 40.0625rem) {
+  #app:has(.debug-overlay:not([hidden])) .stick-panel {
+    max-height: calc(100% - 16rem);
+  }
 }
 
 /* Narrow screens: the scene settings and stick panels share one column at the top, above the

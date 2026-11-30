@@ -119,8 +119,8 @@ loadPhysics(hook)
   .catch((error: unknown) => failPhysics('the physics engine failed to start', error));
 
 /**
- * Builds the demo scene with `stick` and swaps it in for the current one (#24). The new scene is
- * built first, so if that throws the old one keeps running. A rebuild changes the bodies, so no
+ * Builds the demo scene with `stick` and swaps it in for the current one (#24). The new scene,
+ * controller and views are built first, so if any of that throws the old one keeps running. A rebuild changes the bodies, so no
  * snapshot carries over: Reset goes to the new start. Play/pause and the time scale carry over.
  */
 function startScene(physics: SimModule, stick: StickDefinition): void {
@@ -145,10 +145,22 @@ function startScene(physics: SimModule, stick: StickDefinition): void {
     demo.dispose();
     throw error;
   }
+  const newViews: (StickViewHandle | undefined)[] = [];
+  try {
+    for (const s of demo.sticks) {
+      newViews.push(view?.addStickView(s.stick, s.stick.params, STICK_COLOR));
+    }
+  } catch (error) {
+    for (const v of newViews) v?.remove();
+    controller.dispose();
+    demo.dispose();
+    throw error;
+  }
+  // Everything new exists: retire the old scene. Nothing below throws.
   sim?.dispose();
   for (const v of stickViews) v?.remove();
   scene?.dispose();
-  stickViews = demo.sticks.map((s) => view?.addStickView(s.stick, s.stick.params, STICK_COLOR));
+  stickViews = newViews;
   scene = demo;
   sim = controller;
   hook.sim = simHook(demo, controller);

@@ -20,27 +20,36 @@ Depends on #8 (data model, merged) and #7 (scene/UI shell, merged).
 - **Presets apply on selection.** Picking Standard, Jumbo or Mini fills the fields and rebuilds
   at once. Edited fields apply with the Apply button (or Enter in a field); Revert refills the
   fields from the applied stick. An applied edit shows "Custom" in the preset list.
-- **Overrides are the fields that differ from the selected preset**, passed to
-  `createStickDefinition(overrides, base)`. So a changed width with an untouched end radius keeps
-  the ends fully round, as the data model intends. A small non-throwing
+- **Overrides are the fields the user typed in** since the fields were last filled, passed to
+  `createStickDefinition(overrides, applied)` (the applied stick is the base). So a changed width
+  with an untouched end radius keeps the ends fully round, as the data model intends, and an
+  end radius the user typed is kept even if it equals the current one. If the edits add up to a
+  preset's exact values, the preset is applied (and selected). A small non-throwing
   `mergeStickDefinition` is split out of `createStickDefinition` so the form can validate a
-  candidate with `stickDefinitionErrors` without try/catch.
+  candidate with `stickDefinitionErrors` without try/catch. (Changed after review; the first
+  version diffed against the preset, which mishandled the end radius.)
 - **Validation messages** come from `stickDefinitionErrors`, with property names replaced by
   the field labels ("Thickness must not exceed width …"), shown next to the field each one is
-  about (`aria-invalid`, `aria-describedby`). An empty or non-numeric field says "Enter a
-  number." An invalid form is never applied.
+  about (`aria-invalid`, `aria-describedby`); a two-field rule goes on the field the user
+  edited. An empty or non-numeric field says "Enter a number." An invalid form is never
+  applied. Messages appear on Apply (focus moves to the first invalid field) and clear as soon as
+  the value is fixed; they do not appear on blur, which would shift the Apply button under the
+  pointer on its way to click it.
 - **Live derived values** (mass, EI, segments) update while typing when the values are valid.
   A to-scale top view of the stick (SVG, birch colour) is the panel's one visual flourish: it
   makes the difference between presets visible at a glance.
 - **Layout.** The panel sits top-right, like the existing settings panel (same `.panel` look).
-  The debug overlay moves to bottom-right so they don't overlap. The custom fields sit in a
-  `<details>` disclosure ("Edit values") so the panel stays small over the 3D view.
+  The debug overlay moves to bottom-right so they don't overlap (the stick panel leaves room
+  for it while it shows). The custom fields sit in a `<details>` disclosure ("Edit values") so
+  the panel stays small over the 3D view. On narrow screens the scene settings and stick panels
+  stack in one scrolling column (a `.panel-stack` wrapper, `display: contents` when wide).
 - **Test hook** gains `sim.stick` (the applied definition plus segment count) so e2e can see
   what was applied without reading pixels.
 - **Renderer:** `addStickView` returns a handle with `remove()` so a rebuild can drop the old
   mesh and free its geometry. (Kept minimal; #31 is reworking the mesh internals.)
 - **Out of scope:** a custom stick with extreme values may be unstable at the fixed timestep
-  (very small, very stiff). Warning about or limiting such values is a separate issue.
+  (very small, very stiff), and the data model has no upper bounds. Filed as #41 (sub-issue of
+  story #1).
 
 ## Phase 1 — Sim and render support
 
@@ -72,16 +81,37 @@ Depends on #8 (data model, merged) and #7 (scene/UI shell, merged).
 
 ## Phase 4 — Independent review
 
-- [ ] Separate agent reviews the full diff: correctness, acceptance criteria, tests, security,
+- [x] Separate agent reviews the full diff: correctness, acceptance criteria, tests, security,
       performance, accessibility.
-- [ ] Address all significant findings (or record why not, below).
+- [x] Address all significant findings (or record why not, below).
 
 ## Phase 5 — Verification
 
-- [ ] `npm run verify` passes.
-- [ ] `npm run test:e2e` passes.
-- [ ] Push, open PR with `Closes #24`.
+- [x] `npm run verify` passes.
+- [x] `npm run test:e2e` passes.
+- [x] Push, open PR with `Closes #24`.
 
 ## Review notes
 
-(filled in after the review)
+Independent review (fresh agent) found 2 medium, 6 low and 3 nits. Every acceptance item was
+covered; security fine (all text via `textContent`).
+
+- **Fixed — end-radius overrides (medium).** Overrides diffed against the preset, so successive
+  width edits of a custom stick broke round ends, and a typed end radius equal to the preset's
+  was dropped. Now overrides are the edited fields on top of the applied stick; unit tests cover
+  all three cases.
+- **Deferred — no upper bounds (medium).** Belongs in the data model; filed #41.
+- **Fixed — swap failure path (low).** The new stick views are now built before the old scene
+  is disposed; a failure there disposes the new controller and scene and keeps the old one.
+- **Fixed — live region hidden while empty (low).** The status line now collapses visually but
+  stays rendered.
+- **Not changed — picking a preset discards unapplied edits (low).** Choosing a preset is an
+  explicit choice of stick; a confirmation would make the common case slower. Documented in code.
+- **Fixed — cross-field error on an unedited field (low).** Shown on the edited field.
+- **Fixed — overlay overlap (low).** Stick panel leaves room for the overlay while it shows;
+  checked by screenshot at 680×720 and 390×844.
+- **Fixed — test gaps (low).** e2e now checks a rebuild drops the saved state, and opens "Edit
+  values" with the keyboard. The `onApply` error path is not e2e-tested (no way to make a valid
+  definition fail to build from the UI); its logic is small and reviewed.
+- **Fixed — nits.** Pending check compares numbers; the Custom option is also `disabled` (Safari
+  ignores `hidden` on options). Per-keystroke cost judged fine by the reviewer.

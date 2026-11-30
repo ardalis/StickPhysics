@@ -118,7 +118,7 @@ test('Settle releases the sticks, then saves the settled state for Reset', async
     page.getByRole('status').filter({ hasText: /^Settled after \d+\.\d s\./ }),
   ).toBeVisible();
   await expect(page.getByText(/^Settling…/)).toBeHidden();
-  // It ended at rest, after the minimum and well before the 10 s cap.
+  // It ended at rest, after the minimum and well before the 20 s cap.
   const seconds = (await builder(page)).settleSeconds;
   expect(seconds).toBeGreaterThanOrEqual(0.5);
   expect(seconds).toBeLessThan(10);

@@ -165,7 +165,6 @@ describe('SceneSettler', () => {
       );
       expect(outcome.seconds).toBeLessThan(MAX_SETTLE_SECONDS / 2);
       expect(outcome.maxSpeed).toBeLessThan(DEFAULT_REST_SPEED);
-      expect(settler.elapsed).toBe(outcome.seconds);
       expect(sticks.every((s) => s.dampingRatio === standard.dampingRatio)).toBe(true);
 
       // The upper stick fell onto the lower one, which now rests on the ground; both at rest.

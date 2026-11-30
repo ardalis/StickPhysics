@@ -12,44 +12,48 @@ and mini sticks reach about 4e-10. #21 set the jumbo bound to 1e-6 instead of
 
 ## Outcome
 
-**The residual comes from the solver, there is no robust fix, and it does not matter for
-gameplay.** The jumbo bound stays at 1e-6, now with the mechanism documented, and the test gains
-a check on how much the stick actually moves.
+**Found and fixed.** Jolt skips a body's rotation step whenever |ω|·h ≤ 1e-6 rad
+(`Body::AddRotationStep`), while its linear velocity still integrates. At 3840 Hz that drops
+every spin under 3.84 mrad/s, and a resting stick's segments turn relative to each other at
+1–2.6 mrad/s. `PhysicsWorld.step` now applies the skipped rotation itself after each substep. The
+jumbo cantilever comes to rest (KE ratio at most 2.5e-12, was up to 2.6e-7), the test goes back
+to `RESIDUAL_KE_RATIO` for every preset, and it gains a check that the tip stops moving (under
+1 µm in 0.5 s; measured at most 0.03 µm).
 
-The leftover "kinetic energy" has two parts:
+How the cutoff produced each symptom the issue lists:
 
-1. **Phantom velocity: velocity that never becomes motion.** At rest, Jolt's velocity solve hands
-   the segments a steady velocity (about 1–2.6 mrad/s of relative spin at each hinge, tip
-   0.01–0.05 cm/s). The joints' anchor velocities agree with each other to under 0.005 µm/s, so it
-   satisfies the velocity constraints. But integrating it opens the joints by about 0.004 µm per
-   substep, roughly one float32 ulp of the segments' positions (4.8e-7 cm at 4–8 cm), and the
-   position solve (Baumgarte) then moves the bodies back. In many configurations the two cancel
-   **bit for bit**: the positions do not change at all from frame to frame while
-   `linearVelocity()` reads 0.1 mm/s. Turning the position steps off for one frame moves the tip
-   by exactly v·dt (1.010 µm expected, 1.011 µm measured), which shows the position solve is what
-   cancels it. The phantom part is present for every preset (it is the standard stick's whole
-   4e-10 ratio) and does not decay, since the hinge damping only sees it as a constant velocity
-   the position solve keeps undoing.
+1. **Velocity that never becomes motion.** At rest, the segments keep a small relative spin about
+   the hinge axis. Its rotation is dropped, but the matching linear velocity still moves the
+   segment centres, so every substep the joints open a little (spin × half-segment × h ≈
+   1.6 mrad/s × 0.83 cm × 2.6e-4 s = 0.0035 µm) and the position (Baumgarte) solve closes them
+   again. Often the two cancel **bit for bit**: the positions stay the same from frame to frame
+   while `linearVelocity()` reads 0.1 mm/s. That velocity was the whole residual of the standard
+   and mini sticks (≈ 4e-10). Hinge damping cannot remove it, because the hinge angles it would
+   act on never change.
 2. **A µm-scale limit cycle on long sticks.** When the cancellation is not exact (jumbo, or a
-   standard-section stick lengthened to 150 mm, at 3840 Hz with 2 position steps), the leftover
-   drives the first bending mode: the tip moves about 5 µm peak to peak at about 20 Hz,
-   indefinitely, with the same amplitude for any load, ζ (0.05–1) and N (7–11). It is a fixed
-   absolute size (set by the per-substep error, not by the load), so its share of the load's work
-   grows as the load shrinks. As the issue measured, it grows with the substep rate: the tip's
-   peak displacement per substep is about the same at both rates (peak speed × h = 0.12 µm at
-   3840 Hz, 0.15 µm at 7680 Hz), so the velocity it implies grows as 1/h.
+   standard-section stick lengthened to 150 mm), the leftover drives the first bending mode: the
+   tip moves about 5 µm peak to peak at about 20 Hz, indefinitely. The cutoff is a dead zone, a
+   nonlinearity that can sustain small oscillations a linear damper would remove, and the
+   amplitude is about the same for any load, ζ (0.05–1) and N (7–11).
+3. **Growth with the substep rate.** The cutoff in angular velocity is 1e-6/h: 1.92 mrad/s at
+   1920 Hz (mostly below the segments' spin, so it integrates and the stick is quiet),
+   3.84 mrad/s at 3840 Hz, 7.68 mrad/s at 7680 Hz (more of the spin dropped, more jitter).
+4. **Not float position precision.** Moving the setup to x + 1000 cm changes nothing, because the
+   cutoff is on ω·h, not on position.
 
-Why long sticks: the same per-joint error, summed over a longer lever, moves the tip further,
-and the per-joint rotation errors add up along the chain. Not the stiffness: a standard stick
-widened or thinned stays quiet, as the issue found.
+Why long sticks: the same per-joint opening, summed over a longer lever, moves the tip further.
+Not the stiffness: a standard stick widened or thinned stays quiet, as the issue found.
 
-Does it matter for gameplay? No. 5 µm at the tip of a 150 mm stick is 3e-5 of its length,
-hundreds of times smaller than a screen pixel at any zoom that shows the whole stick (about
-0.1–0.3 mm per pixel). A held bomb does not visibly jitter. Sleeping (#13) would also stop it once
-a bomb settles, but #13 should know that a kinetic-energy or velocity threshold sees the phantom
-velocity: a settled jumbo stick reads 0.1–0.5 mm/s at the tip. Jolt's default
-`mPointVelocitySleepThreshold` is 0.03, which in our sim units is 0.03 cm/s = 0.3 mm/s, right in
-that range, so with the default a settled jumbo stick might never sleep.
+Did it matter for gameplay? The motion did not: 5 µm at the tip is a fraction of a pixel at any
+zoom that shows the whole stick (about 0.1–0.3 mm per pixel). But the cutoff applies to every
+body, not only cantilevers: before the fix, any body turning slower than 3.84 mrad/s did not turn
+at all, which matters for slow creep and settling. It also matters for sleeping (#13): Jolt's
+default `mPointVelocitySleepThreshold` is 0.03, which in sim units is 0.3 mm/s, and settled jumbo
+sticks read 0.1–0.5 mm/s at the tip before the fix.
+
+The independent review found the cutoff (see Phase 3). The first version of this plan concluded
+"a solver tug of war with no robust fix"; its measurements below are right, but they show the
+effect, not the cause.
 
 ## Experiments
 
@@ -65,7 +69,7 @@ steps, Baumgarte β = 0.2 (Jolt's default).
 | Variant                  | KE ratio at 1.5 s | mean (1.5–3 s) | max     | tip path, 1.5 s | tip y range | verdict                         |
 | ------------------------ | ----------------- | -------------- | ------- | --------------- | ----------- | ------------------------------- |
 | **baseline jumbo**       | 9.3e-8            | 8.0e-8         | 2.6e-7  | 299 µm          | 5.1 µm      | jitters                         |
-| standard (114 mm)        | 4.2e-10           | 4.2e-10        | 4.2e-10 | 0               | 0           | frozen (phantom only)           |
+| standard (114 mm)        | 4.2e-10           | 4.2e-10        | 4.2e-10 | 0               | 0           | frozen (unintegrated spin only) |
 | standard section, 150 mm | 1.4e-7            | 6.2e-8         | 2.0e-7  | 270 µm          | 5.4 µm      | jitters (length, not stiffness) |
 | mini                     | 3.3e-10           | 3.3e-10        | 3.3e-10 | 0               | 0           | frozen                          |
 
@@ -79,18 +83,16 @@ although the ulp at x = 1000 cm is 128× the ulp at the stick's own coordinates:
 | x + 100 cm                       | 7.9e-8 | 2.4e-7 | 5.6 µm      |
 | x + 1000 cm                      | 7.8e-8 | 2.6e-7 | 5.6 µm      |
 
-(y + 100 cm changes the pattern, 135 of 360 frames frozen, but not the size: the motion is in y,
-so that offset coarsens the coordinate that moves.)
+(y + 100 cm changes the pattern, 135 of 360 frames frozen, but not the size.)
 
 **The clamp: ruled out.** A dynamic clamp segment with 1e9× the mass and inertia instead of a
 kinematic one: mean 7.5e-8, max 2.5e-7, 7.7 µm range. Same as the kinematic clamp.
 
 **The load: ruled out.** No load at all, with the stick bent by giving each hinge a target angle
 of −0.005 rad instead: 3.8e-11 J mean, 5.7 µm range, the same absolute energy. With no load and
-a straight stick (target 0) everything is exactly 0: there is nothing to round.
+a straight stick (target 0) everything is exactly 0.
 
-**The inertia scale: changes it, not the cause.** Bend inertia × 20: 5.9e-9, frozen. Like the
-substep rate, it changes the per-substep velocity a given position error implies.
+**The inertia scale: changes it, not the cause.** Bend inertia × 20: 5.9e-9, frozen.
 
 **Velocity iterations: ruled out.** 10, 20 and 40 velocity steps give the same numbers (mean
 8.2e-8, 8.0e-8, 8.0e-8), so it is not an unconverged velocity solve.
@@ -103,8 +105,8 @@ substep rate, it changes the per-substep velocity a given position error implies
 | 16 (3840 Hz) | 8.0e-8  | 2.6e-7  | 299 µm   | 5.1 µm      |
 | 32 (7680 Hz) | 5.8e-7  | 1.4e-6  | 847 µm   | 8.0 µm      |
 
-**Position correction: the mechanism.** Baumgarte β and the position-step count decide whether
-the velocity and position solves cancel exactly (frozen) or leak into the limit cycle:
+**Position correction.** Baumgarte β and the position-step count decide whether the dropped
+rotation and the position solve cancel exactly (frozen) or leak into the limit cycle:
 
 | β (3840 Hz, 2 position steps) | mean   | tip path                          | tip y range |
 | ----------------------------- | ------ | --------------------------------- | ----------- |
@@ -125,55 +127,101 @@ the velocity and position solves cancel exactly (frozen) or leak into the limit 
 | 8              | 5.5e-8 | 0        | 0 (frozen)                                   |
 | 16             | 2.9e-8 | 0        | 0 (frozen)                                   |
 
-Note that the frozen rows still have a KE ratio of 3e-9 to 6e-8: that is the phantom velocity,
-which the position solve undoes every substep.
+The frozen rows still have a KE ratio of 3e-9 to 6e-8: velocity the position solve undoes every
+substep.
 
-The decisive check (16 position steps, frozen state): with the position steps switched off for one
-frame, the tip moves 1.011 µm against the v·dt = 1.010 µm its velocity implies, and the joint
-gaps grow from 0.07–0.13 µm to 0.13–0.26 µm. With them on, nothing moves. At the same time the
-anchors' relative velocity across every joint is under 0.005 µm/s, while the hinges spin
-relative to each other at 0.2–1.7 mrad/s. So the integration itself opens the joints by about
-0.004 µm per substep, about one float32 ulp of the segment positions, and the position solve
-closes them again.
+With 16 position steps (frozen state), switching the position steps off for one frame moves the
+tip 1.011 µm against the v·dt = 1.010 µm its velocity implies, and the joint gaps grow from
+0.07–0.13 µm to 0.13–0.26 µm. The anchors' relative velocity across every joint is under
+0.005 µm/s while the hinges spin relative to each other at 0.2–1.7 mrad/s, and the hinge angles do
+not change at all. So integration opens the joints even though the velocities satisfy them: the
+spin is not being integrated.
 
-### Candidate fixes, and why none is applied
+### The cause: Jolt's rotation cutoff
+
+A free box in zero gravity, given a spin ω about z and stepped for 1 s, then its rotation angle
+read back:
+
+| Substep rate | ω (mrad/s) | ω·h       | angle after 1 s |
+| ------------ | ---------- | --------- | --------------- |
+| 1920 Hz      | 1.0, 1.8   | ≤ 9.4e-7  | 0               |
+| 1920 Hz      | 3.6–8.0    | ≥ 1.9e-6  | ω·t (correct)   |
+| 3840 Hz      | 1.0–3.6    | ≤ 9.4e-7  | 0               |
+| 3840 Hz      | 4.0–8.0    | ≥ 1.04e-6 | ω·t             |
+| 7680 Hz      | 1.0–7.5    | ≤ 9.8e-7  | 0               |
+| 7680 Hz      | 8.0        | 1.04e-6   | ω·t             |
+
+The angular velocity is unchanged after 1 s: Jolt keeps reporting the spin and never applies it.
+
+### The fix, and its effect
+
+After each substep, `PhysicsWorld.step` rotates every dynamic body with 0 < |ω|·h ≤ 1e-6 by
+ω·h, as Jolt's `AddRotationStep` would (`q ← Δq·q`, renormalized), through
+`BodyInterface.SetRotation`. Faster bodies are left to Jolt, with a 1e-5 relative margin below
+the cutoff so float rounding of |ω| cannot apply a rotation twice. It runs after that substep's
+position solve instead of before it, which makes no measurable difference at under a µrad per
+substep.
+
+Cantilever, default settings (jumbo unless named), with the fix:
+
+| Variant                 | KE ratio mean | max     | tip y range |
+| ----------------------- | ------------- | ------- | ----------- |
+| baseline (was 8.0e-8)   | 9.0e-13       | 2.5e-12 | 0.02 µm     |
+| N = 7                   | 2.3e-14       | 1.2e-13 | 0           |
+| N = 11                  | 7.3e-12       | 1.6e-11 | 0.02 µm     |
+| ζ = 0.05                | 6.8e-13       | 2.0e-12 | 0.02 µm     |
+| ζ = 1                   | 1.0e-12       | 2.9e-12 | 0.01 µm     |
+| 0.1 N load              | 1.3e-12       | 3.3e-12 | 0           |
+| no load, −0.02 rad bend | 3.5e-13       | 3.5e-13 | 0           |
+| 1920 Hz                 | 9.3e-12       | 2.1e-11 | 0.03 µm     |
+| 7680 Hz (was 5.8e-7)    | 4.4e-14       | 4.4e-14 | 0           |
+| standard (was 4.2e-10)  | 7.3e-12       | 1.6e-11 | 0.02 µm     |
+| mini (was 3.3e-10)      | 1.9e-12       | 4.8e-12 | 0.01 µm     |
+
+Applying the rotation twice (the harness's own copy on top of the world's) made the mini stick
+blow up, which is why the margin below the cutoff matters.
+
+Cost: with 10 standard sticks stacked on a slab, one simulated second took 5.4–5.6 s wall with
+the fix and 5.1–5.4 s without (Node, single thread), about 5%, mostly the `SetRotation` call for
+each resting body every substep.
+
+### Solver-setting fixes tried first (rejected)
 
 Each was run on the jumbo cantilever with N = 7 and 11, ζ = 0.05 and 1, a 0.1 N load, a no-load
 bend of −0.02 rad per hinge, and at 7680 Hz:
 
-| Fix               | Result                                                                          | Why not                                                                                                                                                                                                                |
-| ----------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| β = 0.1 globally  | frozen in 5 of 7, but **10 µm** with the −0.02 rad bend                         | not robust, and β also corrects every contact                                                                                                                                                                          |
-| β = 0.05 globally | quiet in 6 of 7, but **18 µm** at ζ = 0.05 (the play setting); 18 µm at 7680 Hz | not robust; slower contact correction                                                                                                                                                                                  |
-| 8 position steps  | frozen in 6 of 8, 4.8 µm at N = 11 and 6.0 µm at 7680 Hz                        | not robust                                                                                                                                                                                                             |
-| 16 position steps | frozen in all 8                                                                 | 8× the position iterations for every island (contacts included, since a constraint's override applies to its whole island); the KE ratio stays at 3e-8 to 1.8e-7 (phantom), so the test bound could not tighten anyway |
-| Bend inertia × 20 | frozen at the default settings                                                  | already ADR 002's ceiling for stiff sticks; adds spin inertia to every stick                                                                                                                                           |
-| 1920 Hz substeps  | frozen                                                                          | ADR 001/002 need 3840 Hz for the stiff joints                                                                                                                                                                          |
+| Fix               | Result                                                                          | Why not                                                                                                                                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| β = 0.1 globally  | frozen in 5 of 7, but **10 µm** with the −0.02 rad bend                         | not robust, and β also corrects every contact                                                                                                                                                                                   |
+| β = 0.05 globally | quiet in 6 of 7, but **18 µm** at ζ = 0.05 (the play setting); 18 µm at 7680 Hz | not robust; slower contact correction                                                                                                                                                                                           |
+| 8 position steps  | frozen in 6 of 8, 4.8 µm at N = 11 and 6.0 µm at 7680 Hz                        | not robust                                                                                                                                                                                                                      |
+| 16 position steps | frozen in all 8                                                                 | 8× the position iterations for every island (contacts included, since a constraint's override applies to its whole island); the KE ratio stays at 3e-8 to 1.8e-7 (the dropped spin), so the test bound could not tighten anyway |
+| Bend inertia × 20 | frozen at the default settings                                                  | already ADR 002's ceiling for stiff sticks; adds spin inertia to every stick                                                                                                                                                    |
+| 1920 Hz substeps  | frozen                                                                          | ADR 001/002 need 3840 Hz for the stiff joints                                                                                                                                                                                   |
 
-None removes the phantom velocity, so none would let the KE bound go back to 1e-8, and the ones
-that stop the real motion everywhere cost performance for a 5 µm effect. The double-precision
-Jolt build would be the clean test of the precision part, but `jolt-physics` 1.1.2 does not ship
-one.
+None of these removes the dropped spin, so none let the KE bound go back to 1e-8. 16 position
+steps stop the motion in every case tried but cost far more than the fix above.
 
 ## Decision
 
-- Keep the jumbo cantilever's KE bound at 1e-6 (≈ 4× over the 2.6e-7 peak) and rewrite its
-  comment to state the mechanism.
-- Add what gameplay cares about to the cantilever test: after it settles, the tip moves less
-  than 25 µm (0.0025 cm) over another 0.5 s, for every preset. Measured: 5.1 µm (jumbo), 0
-  (standard, mini). 25 µm leaves about 5× margin and is still several times below anything
-  visible. It fails for a stick that is still moving or drifting: with the position steps off, the
-  tip drifts 145 µm in 1.5 s.
-- Record the finding in ADR 001's consequences (next to the penetration-slop floor) and next to
-  the position-step setting in `world.ts`.
-- Comment on #13 that a settled jumbo stick reports a phantom tip velocity of 0.1–0.5 mm/s, which
-  straddles Jolt's default sleep threshold in sim units (0.3 mm/s), so its sleep threshold needs
-  to sit above it.
+- Apply the rotation Jolt skips (`JOLT_MIN_ROTATION_STEP`, `integrateSkippedRotations` in
+  `world.ts`) for every dynamic body, since the cutoff is not specific to sticks.
+- `stick-validation.test.ts`: drop the per-preset `cantileverResidualKe` (jumbo 1e-6) and use
+  `RESIDUAL_KE_RATIO` for every preset; add `CANTILEVER_REST_MOTION`: the tip's y range over
+  0.5 s after settling stays under 1 µm, as in the drop-and-rest test. Measured at most 0.03 µm;
+  before the fix the jumbo stick measured 5 µm, which fails it.
+- `world.test.ts`: a free box spinning at 1, 3, 5 and 100 mrad/s turns by ω·t in 1 s, either side
+  of the 3.84 mrad/s cutoff. Without the fix, 1 and 3 mrad/s fail (no rotation at all).
+- ADR 001: a "Negative" consequence noting the cutoff and the workaround, so an engine upgrade
+  re-checks it.
+- Comment on #13: the cutoff, and that settled sticks no longer report a spurious 0.1–0.5 mm/s.
 
 ## Assumptions
 
-- "Does it matter for gameplay" is judged by visible motion. Under 25 µm on screen is far
-  below a pixel. Rendering reads positions only, never velocities.
+- Jolt's cutoff is 1e-6 on |ω·h| (`Body::AddRotationStep`, `jolt-physics` 1.1.2). It was measured
+  above rather than read from the source, since the package ships only the WASM. If an upgrade
+  removes the cutoff, the fix would rotate slow bodies twice: `world.test.ts` then fails (a
+  doubled rotation misses ω·t by 100%).
 - No `stick-body.ts` change (coordination with #13).
 
 ## Phases
@@ -183,32 +231,39 @@ one.
 - [x] Build a scratch harness (cantilever setup, many variants) and measure each candidate from
       the issue.
 - [x] Separate actual motion (position changes) from solver velocity.
-- [x] Find the stage that cancels the phantom velocity (position steps off for one frame).
-- [x] Try the candidate fixes across N, ζ, load, bend and substep rate.
+- [x] Find the stage that cancels the velocity (position steps off for one frame).
+- [x] Try solver-setting fixes across N, ζ, load, bend and substep rate.
+- [x] Find the cause: Jolt's rotation cutoff (from the review), confirmed with a free box.
 
-### Phase 2: Document and test
+### Phase 2: Fix and test
 
-- [x] `stick-validation.test.ts`: rewrite the jumbo `cantileverResidualKe` comment with the
-      mechanism; add the tip-motion check (`CANTILEVER_REST_MOTION`) for every preset.
-- [x] `world.ts`: a comment by `numPositionSteps` on why it stays at 2 (#34).
-- [x] ADR 001: a "Negative" consequence on the rest-jitter floor of long sticks.
+- [x] `world.ts`: apply the skipped rotation after every substep.
+- [x] `world.test.ts`: slow-rotation test either side of the cutoff (fails without the fix).
+- [x] `stick-validation.test.ts`: every preset back to `RESIDUAL_KE_RATIO`; add the tip-motion
+      check (jumbo fails it without the fix).
+- [x] ADR 001: consequence bullet.
+- [x] Measure the cost (≈ 5% with 10 stacked sticks).
 - [x] Delete the scratch harness.
 
 ### Automated tests
 
-- Unit/physics (Vitest, `src/sim/stick-validation.test.ts`): the cantilever test checks that
-  the tip moves less than 25 µm in 0.5 s after settling, for standard, jumbo and mini, in addition
-  to the existing deflection and KE checks. No e2e: nothing in the UI changes.
+- Unit/physics (Vitest): `src/sim/world.test.ts` (slow rotation, 4 cases) and
+  `src/sim/stick-validation.test.ts` (cantilever KE back to 1e-8 for every preset, plus tip motion
+  under 1 µm). The rest of the suite (rest stability, incline creep, release energy, press points,
+  builder settle) runs unchanged and passes with the fix. No e2e: nothing in the UI changes.
 
 ### Phase 3: Independent review
 
-- [ ] A separate agent (fresh context) reviews the full diff against #34's tasks: are the
-      conclusions supported by the numbers, is the new check meaningful and not flaky, any
-      security, performance or accessibility concerns.
+- [x] A separate agent (fresh context) reviewed the first version (documentation only). It found
+      that Jolt skips rotation steps under 1e-6 rad, confirmed it with a probe, and showed it
+      explained every measurement better than the float-precision story. Its other findings (the
+      16-position-step wording, the pixel claims, the weak failure example for the motion check)
+      applied to text this version replaces.
+- [ ] A second review of the fix.
 - [ ] Address all significant findings, or record here why not.
 
 ### Phase 4: Verify and ship
 
 - [ ] `npm run verify` passes.
 - [ ] Merge `origin/main`, push `fix/34-cantilever-jitter`, open a PR with `Closes #34`.
-- [ ] Comment on #13 with the phantom-velocity finding.
+- [ ] Comment on #13 with the finding.

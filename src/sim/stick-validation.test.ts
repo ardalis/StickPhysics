@@ -33,14 +33,15 @@ import { PhysicsWorld } from './world';
 // stiffness: a k off by 2× would miss by 50%.
 const BEAM_THEORY_TOLERANCE = 0.1;
 // After settling under a constant load, the leftover kinetic energy relative to the load's work
-// F·δ/2. Measured ≤ 1e-10 for every preset; 1e-8 still means "at rest" by eight orders of
-// magnitude. An unstable configuration fails this with a ratio far above 1.
+// F·δ/2. Measured ≤ 1e-10 in the bend and ≤ 2e-11 in the cantilever for every preset; 1e-8
+// still means "at rest" by eight orders of magnitude. An unstable configuration fails this with
+// a ratio far above 1. (The jumbo cantilever needed 1e-6 until #34: see
+// `JOLT_MIN_ROTATION_STEP` in world.ts.)
 const RESIDUAL_KE_RATIO = 1e-8;
-// How far the cantilever tip may move during REST_WINDOW after settling, cm: 25 µm. Measured 5 µm
-// for jumbo (the steady limit cycle in `cantileverResidualKe`) and 0 for standard and mini. A
-// stick still moving or drifting fails it (with no position correction the tip drifts 145 µm in
-// 1.5 s), and 25 µm is still invisible: under a tenth of a pixel when the whole stick is on screen.
-const CANTILEVER_REST_MOTION = 0.0025;
+// The cantilever tip's y range during REST_WINDOW after settling, cm: 1 µm, as in the rest test
+// below. Measured ≤ 0.03 µm for every preset. Before #34 the jumbo tip kept a 5 µm limit cycle,
+// which fails this; a stick still settling or drifting fails it too.
+const CANTILEVER_REST_MOTION = 1e-4;
 const REST_WINDOW = 0.5; // s
 // Load ramp-in time and settle time (s), as in the spike.
 const LOAD_RAMP = 0.25;
@@ -59,27 +60,12 @@ interface LoadCase {
   readonly spanMm: number;
   readonly bendN: number;
   readonly tipN: number;
-  /**
-   * Residual-KE bound for the zero-gravity cantilever (see `RESIDUAL_KE_RATIO`). The jumbo stick
-   * needs 1e-6: it measures up to 2.6e-7 (#34; ≈ 4× margin), the same absolute energy (≈ 1e-10 J)
-   * for any load, ζ (0.05–1) or N (7–11), and also on a standard-section stick lengthened to
-   * 150 mm. The cause is the solver, not an unstable mode. At rest, the velocity solve leaves the
-   * segments a steady velocity; integrating it opens the joints by about one float32 ulp per
-   * substep, and the position (Baumgarte) solve moves them back. Often the two cancel bit for bit,
-   * so the reported velocity never becomes motion: that "phantom" velocity is all of the standard
-   * and mini sticks' ≈ 4e-10. On a long lever the cancellation leaks into the first bending mode,
-   * a steady limit cycle of ≈ 5 µm at the tip, which grows with the substep rate (the same
-   * per-substep error at a smaller h). No solver setting removes it robustly (Baumgarte, position
-   * steps, inertia scale: see docs/plans/2026-11-29-issue-034-cantilever-jitter.md), and 5 µm is
-   * far below a pixel, so the motion check below (`CANTILEVER_REST_MOTION`) is what guards rest.
-   */
-  readonly cantileverResidualKe: number;
 }
 
 const LOAD_CASES: Readonly<Record<StickPresetId, LoadCase>> = {
-  standard: { spanMm: 100, bendN: 10, tipN: 0.5, cantileverResidualKe: RESIDUAL_KE_RATIO },
-  jumbo: { spanMm: 130, bendN: 7.5, tipN: 0.35, cantileverResidualKe: 1e-6 },
-  mini: { spanMm: 55, bendN: 8, tipN: 0.4, cantileverResidualKe: RESIDUAL_KE_RATIO },
+  standard: { spanMm: 100, bendN: 10, tipN: 0.5 },
+  jumbo: { spanMm: 130, bendN: 7.5, tipN: 0.35 },
+  mini: { spanMm: 55, bendN: 8, tipN: 0.4 },
 };
 
 const PRESETS = (Object.keys(STICK_PRESETS) as StickPresetId[]).map((id) => ({
@@ -185,9 +171,9 @@ describe.each(PRESETS)('segmented stick: beam theory ($id stick)', (preset) => {
 
     expect(Math.abs(deflection - expected) / expected).toBeLessThan(BEAM_THEORY_TOLERANCE);
     const loadWork = energyToSim((tipN * expected) / 2);
-    expect(solverKineticEnergy(stick) / loadWork).toBeLessThan(preset.cantileverResidualKe);
+    expect(solverKineticEnergy(stick) / loadWork).toBeLessThan(RESIDUAL_KE_RATIO);
 
-    // At rest in position, not only in solver velocity (#34): the tip stays within a few µm.
+    // At rest in position too, not only in solver velocity (#34).
     let low = Infinity;
     let high = -Infinity;
     const frames = Math.round(REST_WINDOW / world.frameDt);

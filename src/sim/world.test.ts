@@ -9,6 +9,7 @@ import { GRAVITY_SIM, lengthToSim } from './units';
 import {
   DEFAULT_PHYSICS_SETTINGS,
   FRAME_DT,
+  JOLT_MIN_ROTATION_STEP,
   PhysicsWorld,
   SUBSTEPS,
   type BoxSpec,
@@ -117,6 +118,32 @@ describe('PhysicsWorld.step', () => {
     world.step();
     expect(count).toBe(8);
     expect(world.substepDt).toBe(FRAME_DT / 8);
+  });
+});
+
+describe('slow rotation (#34)', () => {
+  // Jolt alone leaves a body spinning at |ω|·h ≤ 1e-6 rad per substep unrotated; the world
+  // applies that rotation itself. A free box in zero gravity must turn by ω·t either side of the
+  // cutoff (3.84 mrad/s at 3840 Hz). 1e-4 relative covers float32 quaternion rounding over 3840
+  // substeps; a skipped rotation misses by 100%, a doubled one by 100% too.
+  const ROTATION_TOLERANCE = 1e-4;
+
+  it.each([1e-3, 3e-3, 5e-3, 0.1])('turns a box spinning at %f rad/s by ω·t in 1 s', (omega) => {
+    const world = createWorld({ gravity: vec3(0, 0, 0) });
+    expect(JOLT_MIN_ROTATION_STEP / world.substepDt).toBeCloseTo(3.84e-3, 5);
+    const box = world.addBox({ ...smallBox(0), mass: 1 });
+    withTemps(world.jolt, (t) =>
+      world.bodyInterface.SetLinearAndAngularVelocity(
+        box.jolt.GetID(),
+        t.vec3(vec3(0, 0, 0)),
+        t.vec3(vec3(0, 0, omega)),
+      ),
+    );
+
+    stepFor(world, 1);
+
+    const q = box.rotation();
+    expect(relativeError(2 * Math.atan2(q.z, q.w), omega)).toBeLessThan(ROTATION_TOLERANCE);
   });
 });
 

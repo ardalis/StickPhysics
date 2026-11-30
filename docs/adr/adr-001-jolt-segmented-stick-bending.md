@@ -329,14 +329,15 @@ reused or `Jolt.destroy`ed, so `src/sim` should wrap it (see Consequences).
 - **Contacts sit in the penetration slop.** At 15 kHz a resting stick settles 0.1 mm (the
   0.01 cm slop) into its support. This is invisible at stick scale but sets a floor for contact-based
   measurements.
-- **Solver velocity is not a clean rest measure.** At rest, the velocity and position (Baumgarte)
-  solves can settle into a tug of war: the segments keep a steady velocity that the position solve
-  undoes every substep, so it never moves them (a settled jumbo stick can report 0.1–0.5 mm/s at
-  its tip). On long sticks (150 mm) the cancellation is not exact and leaves a ≈ 5 µm limit cycle
-  at the tip that grows with the substep rate. Neither Baumgarte nor more position steps remove it
-  in every setup ([#34](https://github.com/ardalis/StickPhysics/issues/34),
-  [plan](../plans/2026-11-29-issue-034-cantilever-jitter.md)). It is far below a pixel, but rest
-  tests should check motion in position, and sleep thresholds (#13) must sit above it.
+- **Jolt drops slow rotations.** It skips a body's rotation step when |ω|·h ≤ 1e-6 rad, so at
+  3840 Hz nothing spinning slower than 3.84 mrad/s turns, while its linear velocity still
+  integrates. A resting stick's segments spin that slowly relative to each other, so they never
+  came to rest: their joints opened every substep, and on 150 mm sticks a ≈ 5 µm limit cycle at
+  the tip never decayed. `PhysicsWorld.step` now applies the skipped rotation itself, at about 5%
+  of the step cost with many resting bodies
+  ([#34](https://github.com/ardalis/StickPhysics/issues/34),
+  [plan](../plans/2026-11-29-issue-034-cantilever-jitter.md)). Re-check the cutoff when upgrading
+  `jolt-physics` (`world.test.ts` fails if it changes).
 
 ## Open Issues
 

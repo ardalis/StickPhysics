@@ -17,7 +17,11 @@ labeled `story` and the tasks that implement them are their sub-issues.
   It must pass before any PR is opened. (Defined by the scaffolding issue; if it does not exist
   yet, that issue is the first one to implement.)
 - `npm run dev` — local dev server
-- `npm run test:e2e` — Playwright tests
+- `npm run test:e2e` — Playwright tests. Each local run builds and serves its own `dist` on a
+  free port, so parallel worktrees never share a server (#45). `E2E_PORT` pins the port; reusing
+  a running `npm run preview` needs `E2E_REUSE_SERVER=1` plus its `E2E_PORT`. The run fails if
+  the served page's build id (`<meta name="stickphysics-build">`) differs from this checkout's
+  `dist/index.html`.
 
 ## Working on issues
 

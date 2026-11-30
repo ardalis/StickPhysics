@@ -536,12 +536,12 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     if (!a || !enabled || !active || a.settler.phase !== 'building' || !selectedId) return;
     const scene = history.present;
     const stick = scene.sticks.find((s) => s.id === selectedId);
-    const built = a.scene.sticks.find((s) => s.name === selectedId);
-    if (!stick?.held || !built) return;
+    if (!stick?.held || !a.scene.sticks.some((s) => s.name === selectedId)) return;
     const id = stick.id;
+    const view = a.views.get(id);
     let shown: GizmoPose | undefined;
     return {
-      source: built.stick,
+      ...(view ? { view } : {}),
       pose: gizmoPoseOf(scene, stick),
       halfLength: stickHalfLength(stick.definition),
       // The weave sets a woven stick's height and tilt (#14).

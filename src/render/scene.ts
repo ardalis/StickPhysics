@@ -642,6 +642,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   // After the pick hover above has set its cursor.
   canvas.addEventListener('pointermove', onPokeHover);
 
+  /** Each stick view by the handle `addStickView` returned (the gizmo's target names it). */
+  const stickViewOfHandle = new WeakMap<object, StickView>();
   // The builder's drag gizmo (#46). Registered after the pick and poke hovers, so its cursor wins.
   const gizmo = createGizmo({
     scene,
@@ -651,7 +653,10 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     raycaster,
     setRay,
     requestRender,
-    meshOf: (source) => stickViews.find((v) => v.source === source)?.mesh,
+    meshOf: (handle) => {
+      const view = stickViewOfHandle.get(handle);
+      return view && stickViews.includes(view) ? view.mesh : undefined;
+    },
     stickMeshes: () => stickViews.map((v) => v.mesh),
     blocked: () => pokeHandler !== undefined,
     cancelClick: () => {
@@ -786,7 +791,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       // That read used the last draw's frame number; the first real draw snaps again at its own.
       view.interpolator.snap();
       requestRender();
-      return {
+      const handle: StickViewHandle = {
         setColor(c) {
           // The material stays white; the vertex colours carry the stick colour. The next
           // draw repaints them (`syncViews`).
@@ -796,6 +801,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
           requestRender();
         },
       };
+      stickViewOfHandle.set(handle, view);
+      return handle;
     },
     addPressPointView(read, shape, onPick) {
       const group = new THREE.Group();

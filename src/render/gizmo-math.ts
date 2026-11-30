@@ -27,8 +27,8 @@ export interface GizmoPose {
 
 /** What the gizmo is on (`SceneHandle.setGizmo`). */
 export interface GizmoTarget {
-  /** The stick view's source (as passed to `addStickView`): its mesh moves with the drag. */
-  readonly source?: object;
+  /** The stick's view (the handle `addStickView` returned): its mesh moves with the drag. */
+  readonly view?: object;
   /** Where the stick was built. */
   readonly pose: GizmoPose;
   /** Half the stick's length, cm: sizes the rings. */

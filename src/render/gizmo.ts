@@ -38,8 +38,8 @@ export interface GizmoContext {
   /** Aims `raycaster` through the pointer. */
   setRay(event: PointerEvent): void;
   requestRender(): void;
-  /** The mesh of the stick view with this source, if one is shown. */
-  meshOf(source: object): THREE.Mesh | undefined;
+  /** The mesh of this stick view (an `addStickView` handle), if it is still shown. */
+  meshOf(view: object): THREE.Mesh | undefined;
   /** Every stick mesh, to tell which stick is in front. */
   stickMeshes(): THREE.Object3D[];
   /** Whether another tool owns presses on the sticks now (the poke tool). */
@@ -341,7 +341,7 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
     const knob = first(parts.map((p) => p.knob));
     if (knob) return { handle: knob.part.handle };
     const stick =
-      target.handles.includes('move') && target.source ? ctx.meshOf(target.source) : undefined;
+      target.handles.includes('move') && target.view ? ctx.meshOf(target.view) : undefined;
     const front = raycaster.intersectObjects(ctx.stickMeshes(), false)[0];
     if (stick && front?.object === stick) return { handle: 'move', point: front.point.clone() };
     const ring = first(parts.map((p) => p.pick));
@@ -454,7 +454,7 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
     } catch {
       // Not capturable (e.g. a synthetic event): pointerup on the canvas still ends it.
     }
-    const m = target.source ? ctx.meshOf(target.source) : undefined;
+    const m = target.view ? ctx.meshOf(target.view) : undefined;
     builtInverse.copy(poseMatrix(target.pose, scratchMatrix)).invert();
     drag = {
       handle: hit.handle,

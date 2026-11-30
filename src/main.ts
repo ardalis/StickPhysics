@@ -103,8 +103,9 @@ loadPhysics(hook)
     const controller = new physics.SimController(demo.world, {
       loop: { budgetSeconds: STEP_BUDGET_SECONDS, now: nowSeconds },
       countContacts: overlay.visible,
+      elasticEnergySource: () => demo.sticks.reduce((sum, s) => sum + s.stick.elasticEnergy(), 0),
     });
-    for (const b of demo.bodies) view?.addBoxView(b.body, b.halfExtents, STICK_COLOR);
+    for (const s of demo.sticks) view?.addStickView(s.stick, s.stick.params, STICK_COLOR);
     scene = demo;
     sim = controller;
     hook.sim = simHook(demo, controller);

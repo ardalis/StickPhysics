@@ -1,10 +1,19 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { getJolt } from './jolt';
-import { readVec3 } from './jolt-memory';
+import { readVec3, withTemps } from './jolt-memory';
+import { createStick } from './stick-body';
+import { DEFAULT_STICK } from './stick-definition';
 import { vec3 } from './math';
 import { relativeError, stepFor, stepUntil } from './testing/helpers';
 import { GRAVITY_SIM, lengthToSim } from './units';
-import { DEFAULT_PHYSICS_SETTINGS, FRAME_DT, PhysicsWorld, SUBSTEPS, type BoxSpec } from './world';
+import {
+  DEFAULT_PHYSICS_SETTINGS,
+  FRAME_DT,
+  PhysicsWorld,
+  SUBSTEPS,
+  type BoxSpec,
+  type SimBody,
+} from './world';
 
 // Semi-implicit Euler with n substeps overshoots the exact free-fall distance by a factor of
 // about (1 + 1/n): crossing time ~0.1% early at 0.14 s (n ≈ 548), distance ~0.26% long at 0.1 s
@@ -261,5 +270,77 @@ describe('body lifetime', () => {
 
     expect(body.isRemoved).toBe(true);
     expect(() => world.step()).toThrow(/dispose/);
+  });
+});
+
+describe('constraints and chain collision groups', () => {
+  const hinge = (world: PhysicsWorld, a: SimBody, b: SimBody) =>
+    withTemps(world.jolt, (t) => {
+      const s = t.keep(new world.jolt.HingeConstraintSettings());
+      s.mPoint1 = t.rvec3(vec3(0.5, 0, 0));
+      s.mPoint2 = t.rvec3(vec3(0.5, 0, 0));
+      return world.addConstraint(s.Create(a.jolt, b.jolt), [a, b]);
+    });
+
+  it('owns added constraints and removes them with either body', () => {
+    const world = createWorld();
+    const a = world.addBox(smallBox(0));
+    const b = world.addBox({ ...smallBox(0), position: vec3(1, 0, 0) });
+    const c = world.addBox({ ...smallBox(0), position: vec3(2, 0, 0) });
+    const ab = hinge(world, a, b);
+    const bc = hinge(world, b, c);
+    expect(world.constraintCount).toBe(2);
+
+    world.removeBody(a);
+    expect(ab.isRemoved).toBe(true);
+    expect(bc.isRemoved).toBe(false);
+    expect(world.constraintCount).toBe(1);
+
+    world.removeConstraint(bc);
+    expect(world.constraintCount).toBe(0);
+    expect(() => world.removeConstraint(bc)).toThrow(/not in this world/);
+    expect(() => bc.jolt).toThrow(/removed/);
+    world.step();
+  });
+
+  it('rejects a constraint on a body from another world', () => {
+    const world = createWorld();
+    const other = createWorld();
+    const a = world.addBox(smallBox(0));
+    const a2 = world.addBox({ ...smallBox(0), position: vec3(1, 0, 0) });
+    const b = other.addBox(smallBox(0));
+    const constraint = withTemps(world.jolt, (t) =>
+      t.keep(new world.jolt.HingeConstraintSettings()).Create(a.jolt, a2.jolt),
+    );
+    // Rejected and freed (not leaked, not added).
+    expect(() => world.addConstraint(constraint, [a, b])).toThrow(/not in this world/);
+    expect(world.constraintCount).toBe(0);
+  });
+
+  it('hands out unique collision groups and one shared chain filter', () => {
+    const world = createWorld();
+    const first = world.allocateCollisionGroup();
+    expect(world.allocateCollisionGroup()).not.toBe(first);
+    expect(world.chainGroupFilter).toBe(world.chainGroupFilter);
+    expect(world.chainGroupFilter.IsCollisionEnabled(0, 1)).toBe(false);
+    expect(world.chainGroupFilter.IsCollisionEnabled(0, 2)).toBe(true);
+  });
+
+  it('building and removing sticks, and disposing worlds with them, does not leak', () => {
+    const jolt = getJolt();
+    const freeMemory = () => jolt.JoltInterface.prototype.sGetFreeMemory();
+    const cycle = () => {
+      const world = new PhysicsWorld();
+      for (let i = 0; i < 10; i++) createStick(world, DEFAULT_STICK, { position: vec3(0, i, 0) });
+      createStick(world, DEFAULT_STICK, { position: vec3(0, 20, 0) }).remove();
+      world.step();
+      world.dispose(); // with sticks (constraints, group filter) still in it
+    };
+
+    cycle();
+    const before = freeMemory();
+    for (let i = 0; i < 5; i++) cycle();
+
+    expect(before - freeMemory()).toBeLessThan(16 * 1024);
   });
 });

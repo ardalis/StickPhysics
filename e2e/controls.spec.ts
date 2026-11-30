@@ -179,12 +179,12 @@ test('the debug overlay shows FPS, bodies, contacts and energy', async ({ page }
   await expect(overlay).toBeVisible();
   const stat = (id: string) => overlay.locator(`[data-stat="${id}"]`);
   await expect(stat('fps')).toHaveText(/^\d+$/);
-  await expect(stat('bodies')).toHaveText('2'); // ground + placeholder box
+  await expect(stat('bodies')).toHaveText('10'); // ground + the demo stick's 9 segments
   await expect(stat('time')).toHaveText(/^\d+\.\d{3} s$/);
   await expect(stat('kinetic')).toHaveText(/mJ$/);
-  await expect(stat('elastic')).toHaveText('n/a'); // until #9 supplies an energy source
-  // Once the box rests on the ground it touches it: one contact pair, no kinetic energy.
-  await expect(stat('contacts')).toHaveText('1', { timeout: 10_000 });
+  await expect(stat('elastic')).toHaveText(/mJ$/); // the demo stick's stored bending energy
+  // Once the stick rests on the ground its segments touch it: contacts, no kinetic energy.
+  await expect(stat('contacts')).toHaveText(/^[1-9]\d*$/, { timeout: 10_000 });
   await expect
     .poll(() => page.evaluate(() => window.__stickPhysics!.sim!.kineticEnergy), {
       timeout: 10_000,

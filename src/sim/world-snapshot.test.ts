@@ -48,8 +48,7 @@ function pendulum(world: PhysicsWorld) {
     settings.mPoint2 = t.rvec3(vec3(0, 20, 0));
     return settings.Create(anchor.jolt, bob.jolt);
   });
-  world.addConstraint(constraint);
-  return { bob, constraint };
+  return { bob, constraint: world.addConstraint(constraint, [anchor, bob]) };
 }
 
 const pose = (body: SimBody) => ({

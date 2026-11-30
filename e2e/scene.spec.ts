@@ -6,8 +6,9 @@ import { expect, test, type Page } from '@playwright/test';
 // Resting contacts sit within the penetration slop (0.01 cm); allow a little more.
 const REST_HEIGHT_TOLERANCE_CM = 0.02;
 const REST_SPEED_CM_PER_S = 0.05;
-// The browser sim runs at real time for one box, but CI machines may be slower: wait generously.
-const SETTLE_TIMEOUT_MS = 20_000;
+// One 9-segment stick runs at about 2× real time on a fast core (ADR 001); CI machines may be
+// several times slower, so wait generously.
+const SETTLE_TIMEOUT_MS = 30_000;
 
 async function waitForSim(page: Page) {
   await expect
@@ -16,11 +17,11 @@ async function waitForSim(page: Page) {
   await expect.poll(() => page.evaluate(() => window.__stickPhysics?.sim !== undefined)).toBe(true);
 }
 
-const placeholder = (page: Page) =>
+/** The stick's segments (the scene's bodies) and the sim clock. */
+const stick = (page: Page) =>
   page.evaluate(() => {
     const sim = window.__stickPhysics!.sim!;
-    const body = sim.bodies[0]!;
-    return { time: sim.time, simSpeed: sim.simSpeed, ...body };
+    return { time: sim.time, simSpeed: sim.simSpeed, segments: sim.bodies };
   });
 
 let errors: string[] = [];
@@ -39,31 +40,46 @@ test.afterEach(() => {
   expect(errors).toEqual([]);
 });
 
-test('the placeholder box falls onto the ground and comes to rest', async ({ page }) => {
-  const start = await placeholder(page);
-  expect(start.name).toBe('placeholder-box');
-  expect(start.spawnPosition.y).toBeGreaterThan(5);
+test('the segmented stick falls onto the ground and comes to rest', async ({ page }) => {
+  test.setTimeout(SETTLE_TIMEOUT_MS + 30_000);
+  const start = await stick(page);
+  expect(start.segments.map((b) => b.name)).toEqual(
+    Array.from({ length: 9 }, (_, i) => `stick/segment-${i}`),
+  );
+  expect(Math.min(...start.segments.map((b) => b.spawnPosition.y))).toBeGreaterThan(5);
 
   await expect
     .poll(
       async () => {
-        const b = await placeholder(page);
-        const speed = Math.hypot(b.linearVelocity.x, b.linearVelocity.y, b.linearVelocity.z);
+        const s = await stick(page);
         return (
-          b.time > 1 &&
-          Math.abs(b.position.y - b.halfExtents.y) < REST_HEIGHT_TOLERANCE_CM &&
-          speed < REST_SPEED_CM_PER_S
+          s.time > 1 &&
+          s.segments.every((b) => {
+            const v = b.linearVelocity;
+            return (
+              Math.abs(b.position.y - b.halfExtents.y) < REST_HEIGHT_TOLERANCE_CM &&
+              Math.hypot(v.x, v.y, v.z) < REST_SPEED_CM_PER_S
+            );
+          })
         );
       },
       { timeout: SETTLE_TIMEOUT_MS, intervals: [250] },
     )
     .toBe(true);
 
-  const rest = await placeholder(page);
-  expect(rest.position.y).toBeLessThan(rest.spawnPosition.y);
+  const rest = await stick(page);
+  // Still one stick: neighbouring segments stay a segment length apart (the hinges hold).
+  for (let i = 1; i < rest.segments.length; i++) {
+    const a = rest.segments[i - 1]!.position;
+    const b = rest.segments[i]!.position;
+    expect(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)).toBeCloseTo(
+      2 * rest.segments[i]!.halfExtents.x,
+      2,
+    );
+  }
   // The fixed-step loop is driven by the page: sim time keeps advancing at a measurable rate.
   expect(rest.simSpeed).toBeGreaterThan(0);
-  await expect.poll(async () => (await placeholder(page)).time).toBeGreaterThan(rest.time);
+  await expect.poll(async () => (await stick(page)).time).toBeGreaterThan(rest.time);
 });
 
 test('gravity and surface settings update the running simulation', async ({ page }) => {

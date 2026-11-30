@@ -20,7 +20,9 @@ export {
   PhysicsWorld,
   SimBody,
   WorldSnapshot,
+  SimConstraint,
   applyBodyDefaults,
+  MAX_CHAIN_LINKS,
   FRAME_DT,
   SUBSTEPS,
   OBJECT_LAYER_STATIC,
@@ -49,7 +51,6 @@ export {
   type SurfaceId,
   type SurfacePreset,
 } from './ground';
-export { DemoScene, PLACEHOLDER_BOX, type DemoSceneOptions, type SceneBody } from './demo-scene';
 export { kineticEnergy, totalKineticEnergy, type ElasticEnergySource } from './energy';
 export { ContactCounter } from './contacts';
 export {
@@ -61,3 +62,18 @@ export {
   type SimStats,
   type ResetTarget,
 } from './sim-controller';
+export {
+  DemoScene,
+  DEMO_STICK,
+  type DemoSceneOptions,
+  type SceneBody,
+  type SceneStick,
+} from './demo-scene';
+export {
+  SegmentedStick,
+  createStick,
+  jointAnglesFromRotations,
+  type CreateStickOptions,
+  type SegmentPose,
+  type StickPlacement,
+} from './stick-body';

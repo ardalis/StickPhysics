@@ -3,8 +3,8 @@ import { energyFromSim } from '../sim/units';
 
 /**
  * The debug overlay (#11): FPS, sim time and speed, body and contact counts, and total kinetic
- * and elastic energy. Elastic energy shows "n/a" until the stick model (#9) supplies an
- * `ElasticEnergySource` to the `SimController`.
+ * and elastic energy. Elastic energy shows "n/a" when no
+ * `ElasticEnergySource` is set on the `SimController`; the app sums its sticks' bending energy.
  *
  * Not a live region: values change several times a second and would flood a screen reader.
  * Screen-reader users can read it on demand. Updates are throttled to {@link UPDATE_SECONDS}.

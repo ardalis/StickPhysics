@@ -2,7 +2,7 @@
  * The app's scenes: a ground slab, gravity, and either one flexible stick, dropped onto the
  * ground (`'drop'`, the default) or held bent between three press points
  * (`'three-point-bend'`, #10), or a woven stick bomb loaded live (`'basket-weave'`, #15;
- * `'arrowhead'`, #121), or the
+ * `'arrowhead'`, #121; `'x-wing'`, #122), or the
  * sticks of a {@link SceneDescription} (`'builder'`, #12; woven descriptions, #14, are built as a
  * weave).
  *
@@ -31,6 +31,7 @@ import { DEFAULT_STICK, stickDefinitionToSI, type StickDefinition } from './stic
 import { STANDARD_GRAVITY_SI, accelerationFromSim, accelerationToSim } from './units';
 import {
   arrowheadDesign,
+  xWingDesign,
   buildWeave,
   createStickOnProfile,
   weaveDesignFromDescription,
@@ -113,7 +114,7 @@ export class DemoScene {
   readonly stickDefinition: StickDefinition;
   /** The press points holding the stick (three-point bend only). */
   readonly pressPoints: PressPoints | undefined;
-  /** Loads and arms the woven bomb (`basket-weave`, `arrowhead`); see {@link WeaveLoader}. */
+  /** Loads and arms the woven bomb (`basket-weave`, `arrowhead`, `x-wing`); see {@link WeaveLoader}. */
   readonly weave: WeaveLoader | undefined;
   /**
    * The weave of a woven builder scene (#14): built stress-free; the builder's Settle
@@ -233,19 +234,25 @@ export class DemoScene {
  * A built-in woven bomb for `definition` sticks: `wovenBombDesign`'s 3 × 3 layout
  * (`basket-weave`; `BASKET_WEAVE` for the standard stick: crossings three segment lengths apart,
  * each on a segment centre; a stick wider than its segments, such as jumbo, is woven on fewer,
- * longer ones, #99) or `arrowheadDesign`'s (`arrowhead`, #121). It is built bent and stress-free
- * at the settling damping ratio, with a {@link WeaveLoader} that tensions it and arms it at the
- * definition's play damping. The woven bomb is proven to arm and hold for the standard and jumbo
- * sticks under layout perturbations (`woven-bomb-*.test.ts`), the Arrowhead for the standard
- * stick (`arrowhead-bomb.test.ts`); other sticks get the same layout rule, and the loader reports
- * one that does not come to rest.
+ * longer ones, #99), `arrowheadDesign`'s (`arrowhead`, #121) or `xWingDesign`'s (`x-wing`,
+ * #122). It is built bent and stress-free at the settling damping ratio, with a
+ * {@link WeaveLoader} that tensions it and arms it at the definition's play damping. The woven
+ * bomb is proven to arm and hold for the standard and jumbo sticks under layout perturbations
+ * (`woven-bomb-*.test.ts`), the Arrowhead and the X-Wing for the standard stick
+ * (`arrowhead-bomb.test.ts`, `x-wing-bomb.test.ts`); other sticks get the same layout rule, and
+ * the loader reports one that does not come to rest.
  */
 function buildWovenBomb(
   world: PhysicsWorld,
   preset: WovenPreset,
   definition: StickDefinition,
 ): { sticks: SceneStick[]; loader: WeaveLoader } {
-  const design = preset === 'arrowhead' ? arrowheadDesign(definition) : wovenBombDesign(definition);
+  const design =
+    preset === 'arrowhead'
+      ? arrowheadDesign(definition)
+      : preset === 'x-wing'
+        ? xWingDesign(definition)
+        : wovenBombDesign(definition);
   const weave = buildWeave(world, design, {
     sim: {
       dampingRatio: STICK_SIM_TUNING.settlingDampingRatio,

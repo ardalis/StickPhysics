@@ -376,6 +376,65 @@ export function arrowheadDesign(definition: StickDefinition = DEFAULT_STICK): We
 }
 
 /**
+ * The X-Wing's layout (#122). Measured on the standard stick (L = 11.4 cm); see `xWingDesign`.
+ */
+export const X_WING_LAYOUT = Object.freeze({
+  /** Each X stick's angle from the vertical centre stick, rad (36°: a 72° X, taller than wide). */
+  halfAngle: (36 * Math.PI) / 180,
+  /** How far each bar is from the centre, measured along the centre stick, as a share of L. */
+  bars: 4.4 / 11.4,
+});
+
+/**
+ * The X-Wing bomb (#122) for `definition` sticks: three sticks stacked so they cross at their
+ * midpoints, two at ±36° to the vertical (`x-left`, whose top end leans left, and `x-right` over
+ * it), forming a tall X, and the `centre` stick vertical, on top of both. A bar is woven across
+ * the three sticks' tops (`top-bar`) and another across their bottoms (`bottom-bar`), each 4.4 cm
+ * from the centre along the centre stick on the standard stick, where they cross the X sticks
+ * 2.6 mm from their ends. The centre is at the origin, the top along −z. Build it with
+ * `wovenBombSegmentCount` segments per stick.
+ *
+ * Each bar goes under the X sticks and over the centre stick, so every stick weaves over and under
+ * in turn. With straight sticks the centre stick would have to be above both X sticks at the
+ * middle and, at both bars, at least two thicknesses below their average, which no small slide
+ * resolves (as for {@link arrowheadDesign}). With the bars over the X sticks instead, it relaxes to
+ * straight sticks.
+ *
+ * Measured with standard sticks (`x-wing-bomb.test.ts` and the plan,
+ * `docs/plans/2026-11-30-issue-122-x-wing-bomb.md`): it arms in about 3 s with about 117 mJ stored
+ * at a peak stress of 0.62 of birch's modulus of rupture, every load-bearing contact at ≤ 0.77 of
+ * its friction limit. Lowering the friction to 0.3× the predicted threshold can leave it caught in
+ * a second held state (about 72 mJ); at 0.05× it goes off completely. It holds at 7 m/s² gravity;
+ * at 3.71 and 1.62 m/s² it does not come to rest within the woven bomb's arming bound.
+ */
+export function xWingDesign(definition: StickDefinition = DEFAULT_STICK): WeaveDesign {
+  const { length } = mapStickToSim(definition);
+  const alpha = X_WING_LAYOUT.halfAngle;
+  const bar = X_WING_LAYOUT.bars * length;
+  const up = Math.PI / 2; // a heading along −z: each stick's +x end is its top
+  const sticks: WeaveStickSpec[] = [
+    { name: 'x-left', center: { x: 0, z: 0 }, heading: up + alpha },
+    { name: 'x-right', center: { x: 0, z: 0 }, heading: up - alpha },
+    { name: 'centre', center: { x: 0, z: 0 }, heading: up },
+    { name: 'top-bar', center: { x: 0, z: -bar }, heading: 0 },
+    { name: 'bottom-bar', center: { x: 0, z: bar }, heading: 0 },
+  ];
+  const [left, right, centre, top, bottom] = [0, 1, 2, 3, 4];
+  const crossings: WeaveCrossingSpec[] = [
+    { a: left, b: right, over: right },
+    { a: left, b: centre, over: centre },
+    { a: right, b: centre, over: centre },
+    { a: left, b: top, over: left },
+    { a: right, b: top, over: right },
+    { a: centre, b: top, over: top },
+    { a: left, b: bottom, over: left },
+    { a: right, b: bottom, over: right },
+    { a: centre, b: bottom, over: bottom },
+  ];
+  return { name: 'x-wing', sticks, crossings, definition };
+}
+
+/**
  * Finds the crossings of `design` (sticks of `sizes`, in design order) and plans the bent
  * heights:
  *

@@ -16,6 +16,7 @@ import {
 } from './settled-states';
 import { BAKED_SETTLED_STATES } from './settled-states.data';
 import { BAKED_BOMBS, bakeWovenBomb, type BakedBomb } from './settled-states-bake';
+import { WOVEN_PRESETS } from './scene-presets';
 import { STICK_PRESETS } from './stick-definition';
 import { impulseToSim } from './units';
 import { vec3 } from './math';
@@ -95,9 +96,9 @@ describe('settledStateKey', () => {
   });
 
   it('covers the preset: each built-in woven bomb has its own', () => {
-    const arrowhead = settledStateKey({ ...scene, preset: 'arrowhead' });
-    expect(arrowhead).toBeDefined();
-    expect(arrowhead).not.toBe(settledStateKey(scene));
+    const keys = WOVEN_PRESETS.map((preset) => settledStateKey({ ...scene, preset }));
+    for (const key of keys) expect(key).toBeDefined();
+    expect(new Set(keys).size).toBe(WOVEN_PRESETS.length);
   });
 
   it('is undefined for scenes that do not settle at load', () => {
@@ -212,6 +213,12 @@ describe('PhysicsWorld.serializeState', () => {
 // restored, its peak speed is 0.0091 cm/s as shipped, 1.75–1.81 cm/s with E ±1%, 4.9 with
 // E +5%, and 0.016 with density +1%.
 //
+// The X-Wing (#122), over ±1e-7 to ±3e-5 (11 runs): furthest segment ≤ 1.62 mm, stored energy
+// ≤ 0.063 %, arming time 2.47–4.06 s: the woven bombs' energy tolerance fits it, and its layout
+// tolerance is 2× its own spread (X_WING_LAYOUT_TOLERANCE). Restored, its peak
+// speed is 0.0062 cm/s as shipped, 0.81–0.94 cm/s with E ±1%, 14 with E +5%, and 0.012 with
+// density +1%.
+//
 // Position and arming time overlap: a weave rests anywhere inside its friction cones (the standard
 // bomb has two rest poses 1.2 mm apart) and they cannot tell a small physics change from noise.
 // Two checks do (ζ changes nothing: the bomb settles at the settling damping, so a shipped state
@@ -234,6 +241,8 @@ const ARROWHEAD_ENERGY_TOLERANCE = 0.015;
 const HOLD_FRAMES = 240;
 /** How far any segment may be from a fresh settle's, cm (2.5 mm): 2× the natural spread. */
 const LAYOUT_TOLERANCE = 0.25;
+/** The X-Wing's: 2× its natural spread (1.62 mm). */
+const X_WING_LAYOUT_TOLERANCE = 0.33;
 
 const bakedKey = ({ preset, stick }: BakedBomb) =>
   settledStateKey({
@@ -295,7 +304,7 @@ describe('the shipped settled states (settled-states.data.ts)', () => {
           const pb = positions(b);
           const worst = Math.max(...pa.map((v, i) => Math.abs(v - pb[i]!)));
           expect(worst, `${hint} (furthest segment apart: ${worst} cm)`).toBeLessThanOrEqual(
-            LAYOUT_TOLERANCE,
+            bomb.preset === 'x-wing' ? X_WING_LAYOUT_TOLERANCE : LAYOUT_TOLERANCE,
           );
           const peak = peakSpeed(a, HOLD_FRAMES);
           expect(peak, `${hint} (restored, it moved at ${peak} cm/s)`).toBeLessThan(

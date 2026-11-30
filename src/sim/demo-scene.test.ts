@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { DEMO_STICK, DemoScene } from './demo-scene';
+import { DEMO_STICK, DemoScene, THREE_POINT_BEND } from './demo-scene';
 import { SURFACES, combinedFriction } from './ground';
 import { withTemps } from './jolt-memory';
 import { vec3, type Vec3 } from './math';
@@ -190,5 +190,33 @@ describe('DemoScene', () => {
     expect(moon.gravitySI).toBe(0);
     expect(() => moon.setGravitySI(-1)).toThrow(RangeError);
     expect(() => moon.setGravitySI(Number.NaN)).toThrow(RangeError);
+  });
+});
+
+describe('DemoScene presets', () => {
+  it('drop (the default) has no press points', () => {
+    const scene = createScene();
+    expect(scene.preset).toBe('drop');
+    expect(scene.pressPoints).toBeUndefined();
+  });
+
+  it('three-point bend holds a straight, level stick between three press points', () => {
+    const scene = createScene({ preset: 'three-point-bend' });
+    expect(scene.preset).toBe('three-point-bend');
+    const stick = stickOf(scene);
+    for (const segment of stick.segments) {
+      expect(segment.position().y).toBeCloseTo(THREE_POINT_BEND.height, 6);
+    }
+    const press = scene.pressPoints!.list();
+    expect(press.map((p) => [p.name, p.side])).toEqual(
+      THREE_POINT_BEND.pressPoints.map((p) => [p.name, p.side]),
+    );
+    // Only the stick's segments are scene bodies; the press points are listed separately.
+    expect(scene.bodies).toHaveLength(stick.segments.length);
+    expect(scene.world.bodyCount).toBe(1 + stick.segments.length + press.length);
+  });
+
+  it('rejects an unknown preset', () => {
+    expect(() => new DemoScene({ preset: 'nope' as never })).toThrow(RangeError);
   });
 });

@@ -1,11 +1,12 @@
 import { FpsMeter } from './app/fps-meter';
 import { nowSeconds, startFrameDriver } from './app/frame-driver';
-import { loadPhysics } from './physics-loader';
+import { loadPhysics, type SimModule } from './physics-loader';
 import { STICK_COLOR, createScene, type SceneHandle } from './render/scene';
-import type { DemoScene, SimController } from './sim';
+import type { DemoScene, PressPointState, ScenePreset, SimController } from './sim';
 import { installTestHook, type SimTestHook } from './test-hook';
 import { GROUND_COLORS, bindControls } from './ui/controls';
 import { createDebugOverlay } from './ui/debug-overlay';
+import { bindSceneControls } from './ui/scene-controls';
 import { bindSimControls } from './ui/sim-controls';
 
 /**
@@ -15,6 +16,8 @@ import { bindSimControls } from './ui/sim-controls';
  * the page.
  */
 const STEP_BUDGET_SECONDS = 0.025;
+/** How often the panel's press point forces refresh, s. */
+const PANEL_REFRESH_SECONDS = 0.2;
 
 const hook = installTestHook();
 
@@ -38,6 +41,7 @@ try {
   canvas.replaceWith(message);
 }
 
+let physics: SimModule | undefined;
 let scene: DemoScene | undefined;
 let sim: SimController | undefined;
 
@@ -65,6 +69,11 @@ const simControls = bindSimControls({
   overlay,
   onError: (error) => failPhysics('the simulation stopped after an error', error),
 });
+const sceneControls = bindSceneControls({
+  onPresetChange: (preset) => loadScene(preset),
+  onRemovePressPoint: (index) => removePressPoint(index),
+  shortcutsEnabled: () => simControls.shortcutsEnabled,
+});
 const fps = new FpsMeter();
 if (view) {
   const v = view;
@@ -78,12 +87,15 @@ if (view) {
   };
 }
 
+let sincePanelRefresh = 0;
 startFrameDriver((dt) => {
   fps.record(dt);
   if (sim) {
     try {
       sim.advance(dt);
       overlay.update(dt, () => ({ stats: sim?.stats(), fps: fps.fps }));
+      sincePanelRefresh += dt;
+      if (sincePanelRefresh >= PANEL_REFRESH_SECONDS) refreshPanel();
     } catch (error) {
       // Stop stepping (the error would repeat every frame) and report it once.
       failPhysics('the simulation stopped after an error', error);
@@ -95,29 +107,103 @@ startFrameDriver((dt) => {
 });
 
 loadPhysics(hook)
-  .then((physics) => {
-    const demo = new physics.DemoScene({
+  .then((module) => {
+    physics = module;
+    loadScene(sceneControls.preset);
+    controls.enablePhysics();
+  })
+  .catch((error: unknown) => failPhysics('the physics engine failed to start', error));
+
+/**
+ * Builds the scene for `preset` with the current settings and swaps it in: a fresh world,
+ * controller and views. Choosing a preset (not Reset, which restores a snapshot of the same
+ * world, #11) is the only thing that rebuilds.
+ */
+function loadScene(preset: ScenePreset): void {
+  if (!physics) return;
+  let demo: DemoScene | undefined;
+  let controller: SimController | undefined;
+  try {
+    demo = new physics.DemoScene({
+      preset,
       surface: controls.surface,
       gravitySI: controls.gravitySI,
     });
-    const controller = new physics.SimController(demo.world, {
-      loop: { budgetSeconds: STEP_BUDGET_SECONDS, now: nowSeconds },
+    const d = demo;
+    controller = new physics.SimController(d.world, {
+      // A new scene keeps the user's playback choices (paused, slow motion).
+      paused: sim ? !sim.playing : false,
+      loop: {
+        budgetSeconds: STEP_BUDGET_SECONDS,
+        now: nowSeconds,
+        ...(sim && { timeScale: sim.timeScale }),
+      },
       countContacts: overlay.visible,
-      elasticEnergySource: () => demo.sticks.reduce((sum, s) => sum + s.stick.elasticEnergy(), 0),
+      elasticEnergySource: () => d.sticks.reduce((sum, s) => sum + s.stick.elasticEnergy(), 0),
     });
-    for (const s of demo.sticks) view?.addStickView(s.stick, s.stick.params, STICK_COLOR);
-    scene = demo;
-    sim = controller;
-    hook.sim = simHook(demo, controller);
-    controls.enablePhysics();
-    simControls.attach(controller);
-  })
-  .catch((error: unknown) => failPhysics('the physics engine failed to start', error));
+    // A restored snapshot says where the press points are; their JS-side state follows it.
+    const press = d.pressPoints;
+    if (press) controller.onReset(() => press.syncFromWorld());
+  } catch (error) {
+    controller?.dispose();
+    demo?.dispose();
+    if (!sim) {
+      failPhysics('the scene could not be built', error);
+    } else {
+      // Keep the scene that works; the select stays on the preset that failed to build.
+      console.error(`StickPhysics: the ${preset} scene could not be built`, error);
+    }
+    return;
+  }
+
+  sim?.dispose();
+  scene?.dispose();
+  view?.clearViews();
+  scene = demo;
+  sim = controller;
+  for (const s of demo.sticks) view?.addStickView(s.stick, s.stick.params, STICK_COLOR);
+  addPressPointViews(demo);
+  hook.sim = simHook(demo, controller);
+  simControls.attach(controller);
+  sceneControls.enable();
+  sceneControls.showPressPoints(demo.pressPoints?.list());
+}
+
+function addPressPointViews(demo: DemoScene): void {
+  const press = demo.pressPoints;
+  if (!press || !view || !physics) return;
+  const shape = { radius: physics.PRESS_POINT_RADIUS, halfLength: physics.PRESS_POINT_HALF_LENGTH };
+  // One list() per rendered state serves every press point view.
+  let cached: { key: string; states: PressPointState[] } | undefined;
+  const states = () => {
+    const key = `${demo.world.frameCount}:${press.version}`;
+    if (cached?.key !== key) cached = { key, states: press.list() };
+    return cached.states;
+  };
+  for (const p of press.list()) {
+    view.addPressPointView(
+      () => states()[p.index - 1]!,
+      shape,
+      () => removePressPoint(p.index),
+    );
+  }
+}
+
+/** Releases that side of the stick (Remove button, number key, or a click in the view). */
+function removePressPoint(index: number): void {
+  if (sim && scene?.pressPoints?.removeIndex(index)) refreshPanel();
+}
+
+function refreshPanel(): void {
+  sincePanelRefresh = 0;
+  sceneControls.updatePressPoints(scene?.pressPoints?.list());
+}
 
 function failPhysics(what: string, error: unknown): void {
   console.error(`StickPhysics: ${what}`, error);
   sim = undefined;
   simControls.disable();
+  sceneControls.disable();
   hook.physics = 'error';
   controls.showError(`Sorry, ${what}. Reload the page to try again.`);
 }
@@ -169,6 +255,23 @@ function simHook(demo: DemoScene, controller: SimController): SimTestHook {
         spawnPosition: b.spawnPosition,
         halfExtents: b.halfExtents,
       }));
+    },
+    get preset() {
+      return demo.preset;
+    },
+    get pressPoints() {
+      return (demo.pressPoints?.list() ?? []).map((p) => ({
+        name: p.name,
+        index: p.index,
+        side: p.side,
+        position: p.position,
+        forceN: p.forceN,
+        touching: p.touching,
+        removed: p.removed,
+      }));
+    },
+    get pressRampComplete() {
+      return demo.pressPoints?.rampComplete ?? true;
     },
   };
 }

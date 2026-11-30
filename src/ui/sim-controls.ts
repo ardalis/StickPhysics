@@ -34,6 +34,8 @@ export interface SimControlsHandle {
   attach(target: PlaybackTarget): void;
   /** Disables the playback controls (e.g. after a physics failure). The overlay toggle stays. */
   disable(): void;
+  /** Whether the user has keyboard shortcuts on; other panels' shortcuts follow it (#10). */
+  readonly shortcutsEnabled: boolean;
 }
 
 /** Remembers whether the user turned keyboard shortcuts off (per browser). */
@@ -212,6 +214,9 @@ export function bindSimControls(options: SimControlsOptions): SimControlsHandle 
       target = undefined;
       for (const control of playbackControls) control.disabled = true;
     },
+    get shortcutsEnabled() {
+      return shortcutsToggle.checked;
+    },
   };
 }
 
@@ -220,7 +225,7 @@ export function bindSimControls(options: SimControlsOptions): SimControlsHandle 
  * keys (typing "r" in the gravity field must not reset). On buttons, checkboxes and sliders,
  * Space keeps its native meaning (activate/toggle), so it is not handled twice.
  */
-function acceptsShortcut(target: EventTarget | null, key: string): boolean {
+export function acceptsShortcut(target: EventTarget | null, key: string): boolean {
   if (!(target instanceof HTMLElement)) return true;
   if (target.isContentEditable) return false;
   if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return false;

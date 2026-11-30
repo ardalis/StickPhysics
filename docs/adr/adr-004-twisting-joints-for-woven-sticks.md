@@ -7,6 +7,9 @@ weight: 4
 - **Status:** Proposed
 - **Amended:** 2026-11-29, [#61](https://github.com/ardalis/StickPhysics/issues/61): the hold is
   proven at the play damping ratio (see [Amendment](#amendment-hold-at-play-damping-61))
+- **Amended:** 2026-11-30, [#99](https://github.com/ardalis/StickPhysics/issues/99): a woven
+  stick's crossings must fit on one segment, so jumbo sticks are woven on 7 segments (see
+  [Amendment](#amendment-crossings-fit-on-one-segment-99))
 
 ## Context
 
@@ -264,7 +267,86 @@ the twist joints or the layout: ADR 001's
 runs every world with a weave at 0.05 (`WEAVE_PHYSICS_SETTINGS`). `BASKET_WEAVE` now settles in about 3.3 s (it was 1.9 s) and holds
 as before.
 
+## Amendment: Crossings Fit on One Segment (#99)
+
+The woven bomb with jumbo sticks (150 × 18 × 1.8 mm) never came to rest, at either Baumgarte
+setting: 0.23 cm/s after 15 s at 0.05 and 0.45 cm/s at 0.2, against a rest speed of 0.05 cm/s.
+Every measurement below is headless, on the table surface and the 10 m ground, at the settling
+ratio. The plan,
+[`docs/plans/2026-11-30-issue-099-jumbo-weave.md`](../plans/2026-11-30-issue-099-jumbo-weave.md),
+has the full tables.
+
+**What moves.** The outer columns' tip segments, next to an outer crossing, move up and down
+(0.15 cm/s) and roll about their own long axis at about 37 Hz (28 Hz at 0.2). The twist angles
+change by up to 0.024 mrad and the bend angles by no more than 0.005 mrad. The middle row's ground
+contacts stay steady, so this is not #84's whole-weave rocking. Kinetic energy stays at
+0.75–2 × 10⁻⁹ J for 15 s with no trend, and the stored energy stays put.
+
+**Why.** A jumbo stick is wider (18 mm) than its own segments (150 / 9 = 16.7 mm). The stick
+that crosses it therefore always covers a joint. Here each crossing splits into a loaded contact
+and lightly loaded slivers (0.04–0.5 N) on the next segment, at 0.65–0.9 of their friction limit:
+20 load-bearing contacts for 9 crossings. `BASKET_WEAVE`'s spacing rule exists to avoid this
+failure ("a crossing straddling a joint ... the free tips chattered"), and when the crossing is
+wider than a segment, spacing alone cannot keep it off a joint. Standard (10 mm on 12.7 mm
+segments) and mini (6 mm on 9.3 mm) sticks fit; jumbo does not. A crossing over a joint does not
+always chatter, though. On custom sticks, with the bomb as designed (one layout each, arm cap
+10 s, then 5 s at play damping):
+
+| Stick (L × w × t, mm) | At its default N             | On fewer segments (the rule's N) |
+| --------------------- | ---------------------------- | -------------------------------- |
+| 150 × 18 × 1.8, jumbo | N = 9: never at rest         | N = 7: arms at 1.0 s, holds      |
+| 150 × 18 × 2.2        | N = 9: never at rest         | N = 7: arms at 1.25 s, holds     |
+| 114 × 14 × 2          | N = 9: never at rest         | N = 7: arms at 1.19 s, holds     |
+| 114 × 16 × 2          | N = 9: arms at 1.77 s, holds | N = 7: arms at 1.13 s, holds     |
+| 150 × 20 × 1.8        | N = 9: arms at 1.35 s, holds | N = 7: arms at 1.00 s, holds     |
+| 114 × 25 × 2          | N = 9: arms, then 0.23 cm/s  | (nothing narrower fits)          |
+
+None did worse on fewer segments, and three of five came to rest only there.
+
+**Decision.** `wovenSegmentCount` (`stick-mapping.ts`) gives a woven stick its default segment
+count (ADR 002) if the widest stick that crosses it fits on one segment. If not, it gives the
+largest count below that, in steps of two, that it fits on, but no fewer than
+`MIN_TWIST_SEGMENT_COUNT` (5). If even that does not fit, the stick keeps its default count.
+`buildWeave` applies this to every stick unless the caller passes a segment count. The width is
+compared as for a square crossing, and the rule does not check where a crossing falls along the
+stick: a builder weave at an angle, or with crossings off segment centres, can still put a
+crossing over a joint. The woven bomb builds its sticks on `wovenBombSegmentCount`, which is that
+count if its outer crossings, 3 segments out, still land on the sticks (7 segments or more). If
+not, it uses the default count, as before #99: at 5 segments, 3 segments out is past the sticks'
+ends, and the bomb could not be built. It spaces its crossings 3 of those segments apart
+(`wovenBombSpacing`). Standard and mini sticks keep 9 and 7 segments at 38.0 mm and 27.9 mm, so
+nothing measured before changes. Jumbo sticks are woven on 7 segments (21.4 mm) at 64.3 mm. Only
+woven sticks change: every other jumbo scene keeps N = 9.
+
+| Jumbo bomb layout (20 perturbations: spacing 0, ±0.05, ±0.1 mm × jitter 0, ±1e-9, 1e-6) | Armed ≤ 8 s, then still for 5 s   | Stored    | Peak stress / rupture |
+| --------------------------------------------------------------------------------------- | --------------------------------- | --------- | --------------------- |
+| N = 9, 3 segments (50 mm), the old layout, as designed only                             | 0 (never at rest)                 | 75 mJ     | 0.35                  |
+| N = 9, 2 segments (33.3 mm), as designed only                                           | arms, at the friction limit (#14) | 408 mJ    | 0.97                  |
+| N = 7, 2 segments (42.9 mm)                                                             | 17 of 20                          | 100 mJ    | 0.36                  |
+| N = 5, 1 segment (30 mm)                                                                | 2 of 20                           | 357 mJ    | —                     |
+| **N = 7, 3 segments (64.3 mm), chosen**                                                 | **20 of 20 (all at 1.0 s)**       | **29 mJ** | **0.19**              |
+
+The 2-segment N = 7 layout stores more, but three of its twenty layouts fail. One arms only after
+9.1 s, and in two the overhanging column tips strike at about 0.4 cm/s during the hold. The chosen
+layout also arms on wood floor and carpet, at 1.62 and 24.79 m/s², and on 2 m and 20 m grounds.
+It releases at 0.3× the predicted holding threshold, and its peak KE is 37–40% of what it stores
+over the 20 layouts (the standard bomb's is 23–27%). Its tradeoffs:
+
+- It is a gentler bomb than the standard one: 29 mJ against 118 mJ. Its crossings sit 64.3 mm from
+  the centre, 10.7 mm from the end. The box segments have no rounded ends, so in the model the
+  crossing stick lies wholly on the stick. A real jumbo stick's rounded end starts 66 mm out, so
+  the outer 18 mm crossings would overlap it by about 7 mm. The mini bomb's crossings already sit
+  like this.
+- The weave stands on its middle row's two tips, as the standard one does. Those ground contacts
+  run at 0.98 of the table's friction limit (standard: 0.6), so the stability readout lists two
+  contacts near slipping. A ground contact that slides relieves the outward push, and the hold
+  tests show no creep (< 20 µm in 5 s).
+- A woven stick with fewer segments bends more coarsely. Mini sticks already use N = 7.
+
 ## Related Links
+
+- Issue [#99](https://github.com/ardalis/StickPhysics/issues/99) (jumbo weave), plan
+  [`docs/plans/2026-11-30-issue-099-jumbo-weave.md`](../plans/2026-11-30-issue-099-jumbo-weave.md)
 
 - Issue [#61](https://github.com/ardalis/StickPhysics/issues/61) (play-damping hold), plan
   [`docs/plans/2026-11-29-issue-061-woven-tip-flutter.md`](../plans/2026-11-29-issue-061-woven-tip-flutter.md);

@@ -131,8 +131,8 @@ describe("DemoScene 'builder' preset with a woven description", () => {
 describe('SceneSettler with a weave', () => {
   // As #15's `WeaveLoader`, Settle switches a weave to play damping only once it is at rest, and
   // a woven bomb at rest holds there (`woven-bomb-robustness.test.ts`). It is checked on the same
-  // perturbations as that test (±0.1 mm spacing, ±1e-9 jitter): how long coming to rest takes is
-  // chaotic, and on some other perturbations it never does (#84).
+  // perturbations as that test (±0.1 mm spacing, ±1e-9 jitter); the woven bomb's loader, which
+  // runs on this settler, is armed on #84's whole 20-layout set (`woven-bomb-arming-*.test.ts`).
   it.each([
     ['as designed', 0, 0],
     ['+0.1 mm spacing', 0.01, 0],

@@ -81,8 +81,11 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
   let scaleBeforeSlow: number | undefined;
   let shownNames: string | undefined;
 
-  /** A woven bomb still loading tensions at its own μ; the user's settings apply once armed. */
-  const loading = (scene: DemoScene) => scene.weave !== undefined && !scene.weave.armed;
+  /**
+   * A woven bomb still loading tensions at its own μ; the user's settings apply once loading has
+   * ended (armed, or given up as unsettled, #84).
+   */
+  const loading = (scene: DemoScene) => scene.weave?.phase === 'loading';
   const applySettings = (scene: DemoScene) => {
     const hold = loading(scene);
     scene.friction.copyFrom({
@@ -224,7 +227,12 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
           status.textContent = 'Reset: back to normal speed.';
         }
       });
-      const offArmed = scene.weave?.onArmed(() => applySettings(scene));
+      const offArmed = scene.weave?.onFinish((outcome) => {
+        applySettings(scene);
+        if (!outcome.settled) {
+          status.textContent = `The bomb did not come to rest within ${Math.round(outcome.seconds)} s, so it is not armed and may not hold.`;
+        }
+      });
       const offReset = () => {
         offResetListener();
         offArmed?.();

@@ -248,6 +248,14 @@ the sticks, and the largest stick KE is about 7% of what was stored. That energy
 catches gross gains: a ~1e-6 J flutter would hide under the collision losses. The KE at release
 is what rules the flutter out.
 
+## Amendment: Settling Time (#84)
+
+How long the basket weave took to come to rest was chaotic under tiny layout changes (1.3 s to
+never). The cause was Jolt's position correction, not the twist joints or the weave. ADR 001's
+[amendment](adr-001-jolt-segmented-stick-bending.md#amendment-softer-position-correction-84)
+lowers `mBaumgarte` to 0.05. `BASKET_WEAVE` now settles in about 3.3 s (it was 1.9 s) and holds
+as before.
+
 ## Related Links
 
 - Issue [#61](https://github.com/ardalis/StickPhysics/issues/61) (play-damping hold), plan

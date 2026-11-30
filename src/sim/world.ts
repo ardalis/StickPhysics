@@ -59,6 +59,8 @@ export const OBJECT_LAYER_MOVING = 1;
 export interface PhysicsSettings {
   readonly numVelocitySteps: number;
   readonly numPositionSteps: number;
+  /** Fraction of the penetration each position step corrects (Jolt's `mBaumgarte`, default 0.2). */
+  readonly baumgarte: number;
   readonly penetrationSlop: number;
   readonly speculativeContactDistance: number;
   readonly linearCastThreshold: number;
@@ -71,6 +73,10 @@ export interface PhysicsSettings {
 export const DEFAULT_PHYSICS_SETTINGS: PhysicsSettings = Object.freeze({
   numVelocitySteps: 20, // Jolt default 10; 20 brings release energy to ~100% of stored
   numPositionSteps: 2,
+  // Jolt's default is 0.2. At 0.2 the position correction at a woven bomb's heavily loaded
+  // crossings does net work on the weave while it rocks on the ground, so on some float paths it
+  // never came to rest (#84). 0.05 still closes a penetration within ~3 ms at 3840 Hz.
+  baumgarte: 0.05,
   penetrationSlop: 0.01, // 0.1 mm
   speculativeContactDistance: 0.1, // 1 mm
   linearCastThreshold: 0.1,
@@ -326,6 +332,7 @@ export class PhysicsWorld {
     const ps = this.system.GetPhysicsSettings();
     ps.mNumVelocitySteps = s.numVelocitySteps;
     ps.mNumPositionSteps = s.numPositionSteps;
+    ps.mBaumgarte = s.baumgarte;
     ps.mPenetrationSlop = s.penetrationSlop;
     ps.mSpeculativeContactDistance = s.speculativeContactDistance;
     ps.mLinearCastThreshold = s.linearCastThreshold;

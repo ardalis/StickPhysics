@@ -5,7 +5,7 @@ import { waitForSim } from './support/sim';
 // headless (`src/sim/explosion.test.ts`); these check the app wiring. Everything is read through
 // `window.__stickPhysics` (sim units: cm, s), never canvas pixels.
 
-/** Loading the bomb is ≈ 1.9 s of sim time, a few seconds of wall time; CI may be much slower. */
+/** Loading the bomb is ≈ 3.3 s of sim time (#84), a few seconds of wall time; CI may be much slower. */
 const ARM_TIMEOUT_MS = 90_000;
 /** The release itself takes a few frames of sim time. */
 const RELEASE_TIMEOUT_MS = 30_000;

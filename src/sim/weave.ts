@@ -151,6 +151,12 @@ export interface Weave {
 /** Degree of the planned centreline polynomials: enough for an S through four crossings. */
 export const PROFILE_DEGREE = 5;
 
+/**
+ * How long loading a weave takes, s of sim time: `Weave.tension`'s ramp, as #15's woven bomb
+ * (`WeaveLoader`) and the builder's woven Settle (`SceneSettler`) run it.
+ */
+export const WEAVE_TENSION_SECONDS = 0.5;
+
 /** Default crossing and ground clearance when a weave is built, cm (0.1 mm). */
 export const DEFAULT_WEAVE_CLEARANCE = 0.01;
 

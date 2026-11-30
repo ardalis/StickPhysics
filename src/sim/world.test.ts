@@ -48,6 +48,8 @@ describe('PhysicsWorld configuration', () => {
     expect(ps.mNumVelocitySteps).toBe(DEFAULT_PHYSICS_SETTINGS.numVelocitySteps);
     expect(ps.mNumVelocitySteps).toBe(20);
     expect(ps.mNumPositionSteps).toBe(2);
+    // Jolt's default is 0.2; 0.05 keeps a woven bomb from rocking for good (#84, ADR 001).
+    expect(ps.mBaumgarte).toBeCloseTo(0.05, 6);
     expect(ps.mPenetrationSlop).toBeCloseTo(0.01, 6);
     expect(ps.mSpeculativeContactDistance).toBeCloseTo(0.1, 6);
     expect(ps.mLinearCastThreshold).toBeCloseTo(0.1, 6);
@@ -63,6 +65,12 @@ describe('PhysicsWorld configuration', () => {
     const world = createWorld({ physicsSettings: { minVelocityForRestitution: 7 } });
 
     expect(world.system.GetPhysicsSettings().mMinVelocityForRestitution).toBeCloseTo(7, 6);
+  });
+
+  it('passes a Baumgarte override through to Jolt', () => {
+    const world = createWorld({ physicsSettings: { baumgarte: 0.2 } });
+
+    expect(world.system.GetPhysicsSettings().mBaumgarte).toBeCloseTo(0.2, 6);
   });
 
   it('applies the ADR 001 body defaults', () => {

@@ -21,8 +21,13 @@ import { BODY_DEFAULTS, PhysicsWorld } from './world';
 
 /** Loading ramp: the rest shapes straighten over this long, s. */
 const TENSION_TIME = 0.5;
-/** The weave must reach equilibrium within this long of starting to load, s. */
-const MAX_SETTLE_TIME = 3;
+/**
+ * The weave must reach equilibrium within this long of starting to load, s. Measured 3.3 s with
+ * ADR 001's Baumgarte amendment (#84): 1.2–4.1 s over the perturbation set and ground sizes in
+ * `woven-bomb-robustness.test.ts`. (Before it: 1.9 s here, but chaotic, and on some float paths
+ * never.)
+ */
+const MAX_SETTLE_TIME = 5;
 /** The `physics-testing` rule: a stability test simulates at least 5 s. */
 const HOLD_TIME = 5;
 /** The joints' damping ratio during the hold: the play ratio, not the settling one (#61). */

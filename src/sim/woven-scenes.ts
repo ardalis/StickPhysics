@@ -3,10 +3,9 @@
  * `DemoScene` builds as a weave and the builder's Settle loads.
  *
  * The app's one stick bomb preset is #15's woven bomb (`'basket-weave'`, `DemoScene`), built from
- * the same {@link basketWeave} layout and loaded live by `WeaveLoader`. How long a basket weave
- * takes to come to rest is chaotic (from 1.5 s to never, under ±0.1 mm or 1e-9 changes to the
- * layout); `docs/plans/2026-11-29-issue-14-bomb-presets.md` has the measurements, and #84 tracks
- * the cause.
+ * the same {@link basketWeave} layout and loaded live by `WeaveLoader`. It comes to rest within
+ * 1.2–4.1 s under ±0.1 mm or 1e-9 changes to the layout (#84; before ADR 001's Baumgarte
+ * amendment, from 1.5 s to never: `docs/plans/2026-11-30-issue-084-woven-settling.md`).
  *
  * Sim units (cm, rad), like the rest of the description.
  */

@@ -11,6 +11,7 @@
  * and degrees and converts at its boundary. No Jolt imports, so the UI can use this module
  * before the physics chunk loads.
  */
+import { bendErrors, bentMinimumHeight, isStraight, type BendPoint } from './bend-profile';
 import { multiplyQuat, quatFromAxisAngle, vec3, type Quat } from './math';
 import { mmToMetres, stickDefinitionErrors, type StickDefinition } from './stick-definition';
 import { lengthToSim } from './units';
@@ -30,6 +31,12 @@ export interface StickPose {
   readonly yaw: number;
   /** Tilt about the stick's width axis, rad: positive raises the stick's +x end. */
   readonly tilt: number;
+  /**
+   * The stick's starting bend (#47): points its centreline passes through, in the stick frame
+   * (`bend-profile.ts`), before the tilt and turn. Absent or empty: straight. A bent stick is
+   * built on that shape with straight rest angles, so it stores its bending energy from the start.
+   */
+  readonly bend?: readonly BendPoint[];
 }
 
 export interface SceneStickDescription {
@@ -74,10 +81,16 @@ export function stickRotation(pose: Pick<StickPose, 'yaw' | 'tilt'>): Quat {
 }
 
 /**
- * Lowest centre height at which a stick with this tilt clears the ground, cm: the box corner
- * reaches (L/2)·|sin θ| + (t/2)·cos θ below the centre.
+ * Lowest centre height at which a stick with this tilt (and bend) clears the ground, cm: for a
+ * straight stick the box corner reaches (L/2)·|sin θ| + (t/2)·cos θ below the centre; a bent one
+ * reaches as low as its bent outline does (`bentMinimumHeight`).
  */
-export function minimumHeight(definition: StickDefinition, tilt: number): number {
+export function minimumHeight(
+  definition: StickDefinition,
+  tilt: number,
+  bend?: readonly BendPoint[],
+): number {
+  if (!isStraight(bend)) return bentMinimumHeight(definition, tilt, bend!);
   const halfLength = lengthToSim(mmToMetres(definition.lengthMm)) / 2;
   const halfThickness = lengthToSim(mmToMetres(definition.thicknessMm)) / 2;
   return halfLength * Math.abs(Math.sin(tilt)) + halfThickness * Math.abs(Math.cos(tilt));
@@ -113,9 +126,7 @@ export function addStick(
   const stick: SceneStickDescription = Object.freeze({
     id,
     definition,
-    pose: Object.freeze({
-      ...(pose ?? restingPose(definition, 0, last ? last.pose.z + spacing : 0)),
-    }),
+    pose: freezePose(pose ?? restingPose(definition, 0, last ? last.pose.z + spacing : 0)),
     held: true,
   });
   return { scene: withSticks(scene, [...scene.sticks, stick]), id };
@@ -138,7 +149,7 @@ export function updateStick(
   const stick: SceneStickDescription = Object.freeze({
     id,
     definition: patch.definition ?? old.definition,
-    pose: Object.freeze({ ...old.pose, ...patch.pose }),
+    pose: freezePose({ ...old.pose, ...patch.pose }),
     held: patch.held ?? old.held,
   });
   const sticks = [...scene.sticks];
@@ -201,7 +212,7 @@ export function sceneDescriptionErrors(scene: SceneDescription): string[] {
 export function poseErrors(stick: Pick<SceneStickDescription, 'definition' | 'pose'>): string[] {
   const { pose } = stick;
   const errors: string[] = [];
-  const finite = (key: keyof StickPose) => {
+  const finite = (key: Exclude<keyof StickPose, 'bend'>) => {
     if (!Number.isFinite(pose[key])) errors.push(`${key} must be a finite number`);
     return Number.isFinite(pose[key]);
   };
@@ -212,6 +223,9 @@ export function poseErrors(stick: Pick<SceneStickDescription, 'definition' | 'po
     errors.push(`z must be within ±${MAX_HORIZONTAL_OFFSET} cm`);
   }
   finite('yaw');
+  const bend = pose.bend ?? [];
+  const bendProblems = bendErrors(stick.definition, bend);
+  errors.push(...bendProblems);
   const tiltOk = finite('tilt') && Math.abs(pose.tilt) <= MAX_TILT;
   if (Number.isFinite(pose.tilt) && !tiltOk) errors.push('tilt must be within ±90°');
   if (finite('height')) {
@@ -219,12 +233,23 @@ export function poseErrors(stick: Pick<SceneStickDescription, 'definition' | 'po
       errors.push(`height must be at most ${MAX_START_HEIGHT} cm`);
     } else if (
       tiltOk &&
-      pose.height < minimumHeight(stick.definition, pose.tilt) - GROUND_TOLERANCE
+      bendProblems.length === 0 &&
+      pose.height < minimumHeight(stick.definition, pose.tilt, bend) - GROUND_TOLERANCE
     ) {
       errors.push('the stick would start inside the ground: raise it or reduce the tilt');
     }
   }
   return errors;
+}
+
+/** A frozen copy of `pose`, its bend points too; a straight bend is left out. */
+function freezePose(pose: StickPose): StickPose {
+  const { bend, ...rest } = pose;
+  if (isStraight(bend)) return Object.freeze(rest);
+  return Object.freeze({
+    ...rest,
+    bend: Object.freeze(bend!.map((p) => Object.freeze({ at: p.at, offset: p.offset }))),
+  });
 }
 
 function indexOf(scene: SceneDescription, id: string): number {

@@ -87,6 +87,17 @@ describe('scene description', () => {
     });
   });
 
+  it('keeps a bend frozen and leaves a straight one out (#47)', () => {
+    const bend = [{ at: 1, offset: 0.1 }];
+    let scene = updateStick(sceneWith(1), 'stick-1', { pose: { bend } });
+    const pose = scene.sticks[0]!.pose;
+    expect(pose.bend).toEqual(bend);
+    expect(pose.bend).not.toBe(bend);
+    expect(Object.isFrozen(pose.bend) && Object.isFrozen(pose.bend![0])).toBe(true);
+    scene = updateStick(scene, 'stick-1', { pose: { bend: [] } });
+    expect('bend' in scene.sticks[0]!.pose).toBe(false);
+  });
+
   it('holds or releases every stick', () => {
     const released = setAllHeld(sceneWith(2), false);
     expect(released.sticks.every((s) => !s.held)).toBe(true);
@@ -151,6 +162,22 @@ describe('scene description', () => {
       expect(errorsFor({ height: 101 })).toEqual(['height must be at most 100 cm']);
       expect(errorsFor({ tilt: 2, height: 50 })).toEqual(['tilt must be within ±90°']);
       expect(errorsFor({ yaw: Number.NaN })).toEqual(['yaw must be a finite number']);
+    });
+
+    it('checks a bend (#47): its points, and the ground under the bent shape', () => {
+      const bend = [
+        { at: -HALF_LENGTH, offset: -0.3 },
+        { at: 0, offset: 0 },
+        { at: HALF_LENGTH, offset: -0.3 },
+      ];
+      // An arch reaches 3 mm below its centre at the ends: resting height is not enough.
+      expect(errorsFor({ bend })).toEqual([
+        'the stick would start inside the ground: raise it or reduce the tilt',
+      ]);
+      expect(errorsFor({ bend, height: minimumHeight(standard, 0, bend) })).toEqual([]);
+      expect(errorsFor({ bend: [{ at: 9, offset: 0 }] })).toEqual([
+        'bend point 1 must be on the stick',
+      ]);
     });
 
     it('rejects duplicate ids, bad definitions, too many sticks and other versions', () => {

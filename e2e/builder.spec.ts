@@ -130,3 +130,55 @@ test('Settle releases the sticks, then saves the settled state for Reset', async
   await expect.poll(async () => (await builder(page)).phase).toBe('building');
   await expect(page.getByRole('button', { name: 'Settle' })).toBeVisible();
 });
+
+test('bend a stick with bend points (#47)', async ({ page }) => {
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await page.getByRole('button', { name: 'Add stick' }).click();
+  await expect.poll(() => stickIds(page)).toEqual(['stick-1']);
+  const bend = page.getByRole('group', { name: 'Bend' });
+  const addPoint = bend.getByRole('button', { name: 'Add bend point' });
+  // Centre, then the two ends: a straight line through them until an offset changes.
+  for (let i = 0; i < 3; i++) await addPoint.click();
+  await expect(page.getByRole('status').filter({ hasText: 'Added bend point 3' })).toBeVisible();
+  await expect(bend.getByRole('spinbutton', { name: 'Bend point 2 along (mm)' })).toHaveValue(
+    '-57',
+  );
+  const lift = await page.getByRole('spinbutton', { name: 'Lift (mm)' }).inputValue();
+
+  // Raise the middle 4 mm: typed, then nudged 0.1 mm up and back.
+  const offset = bend.getByRole('spinbutton', { name: 'Bend point 1 offset (mm)' });
+  await offset.fill('4');
+  await offset.press('ArrowUp');
+  await offset.press('ArrowDown');
+  await expect(offset).toHaveValue('4');
+  await expect
+    .poll(async () => (await builder(page)).sticks[0]!.pose.bend?.[0]?.offset ?? 0)
+    .toBeCloseTo(0.4, 9);
+  const points = (await builder(page)).sticks[0]!.pose.bend!;
+  expect(points.map((p) => p.at)).toEqual([0, -5.7, 5.7]);
+  expect(points.slice(1).map((p) => p.offset)).toEqual([0, 0]);
+  // Bending keeps the lift (the stick still rests on the ground).
+  await expect(page.getByRole('spinbutton', { name: 'Lift (mm)' })).toHaveValue(lift);
+
+  // The world is rebuilt bent: the middle segment sits about 4 mm above the end ones.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const ys = window
+          .__stickPhysics!.sim!.bodies.filter((b) => b.name.startsWith('stick-1/'))
+          .map((b) => b.position.y);
+        return ys[4]! - ys[0]!;
+      }),
+    )
+    .toBeGreaterThan(0.3);
+
+  // A bend that would snap the stick is refused, and says why.
+  await offset.fill('12');
+  await expect(page.locator('#builder-status')).toContainText('a real stick would snap');
+  await offset.fill('4');
+
+  // Removing a point leaves two: a straight stick again.
+  await bend.getByRole('button', { name: 'Remove bend point 1' }).click();
+  await expect.poll(async () => (await builder(page)).sticks[0]!.pose.bend).toHaveLength(2);
+  await expect(bend.getByRole('spinbutton', { name: 'Bend point 3 along (mm)' })).toBeHidden();
+});

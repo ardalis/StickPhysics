@@ -118,6 +118,8 @@ export interface BuilderTestHook {
   readonly settleSeconds: number;
   readonly selectedId: string | undefined;
   readonly canUndo: boolean;
+  /** Whether gizmo drags in the 3D view snap to the drag grid (#46). */
+  readonly snapDrags: boolean;
   readonly canRedo: boolean;
   /** Whether the scene is woven (#14): it lists crossings. */
   readonly woven: boolean;

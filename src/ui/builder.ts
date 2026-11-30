@@ -12,20 +12,29 @@
  * Overlaps (#49): sticks that start inside each other are listed, with a Raise button, and drawn
  * in a warning colour; Settle then warns once and needs a second press ("Settle anyway").
  *
+ * Drag gizmos (#46): the selected stick, while held and building, gets handles in the 3D view
+ * (`render/gizmo.ts`). A drag commits on every pointer move as one coalesced undo step, without
+ * rebuilding; the release rebuilds once, and Escape takes the drag back. Snapping to the drag grid
+ * (`gizmo-drag.ts`) is on unless the Build panel's "Snap drags" is off or Shift is held.
+ *
  * Keyboard: Delete removes the selected stick; Ctrl/⌘ + Z undoes, Ctrl/⌘ + Shift + Z or
  * Ctrl + Y redoes. They are not single-character shortcuts (WCAG 2.1.4), and they are left to
  * text fields when one has focus.
  */
+import type { GizmoDrag, GizmoPose, GizmoTarget } from '../render/gizmo-math';
+import { stickHalfLength } from '../sim/bend-profile';
 import type { DemoScene } from '../sim/demo-scene';
 import {
   EMPTY_SCENE,
   addStick,
   duplicateStick,
   isWoven,
+  minimumHeight,
   removeStick,
   sceneDescriptionErrors,
   updateStick,
   type SceneDescription,
+  type SceneStickDescription,
 } from '../sim/scene-description';
 import {
   crossingChanges,
@@ -46,6 +55,7 @@ import type { StickDefinition } from '../sim/stick-definition';
 import type { BuilderTestHook } from '../test-hook';
 import { addBendPointPatch, bendPatch, posePatch, removeBendPointPatch } from './builder-format';
 import { bindBuilderPanel, stickLabel, type CrossingView } from './builder-panel';
+import { GIZMO_SNAP, gizmoDragMessage, gizmoPosePatch } from './gizmo-drag';
 import { settleOutcomeMessage } from './settle-format';
 import { acceptsShortcut } from './sim-controls';
 
@@ -84,6 +94,8 @@ export interface BuilderOptions {
    * panel is still applying it.
    */
   definition(): StickDefinition;
+  /** Shows the drag gizmo (#46) on a stick in the 3D view, or hides it (no view: omit). */
+  setGizmo?(target: GizmoTarget | undefined): void;
   /** Stick colours in the 3D view; `overlap` marks a stick inside another (#49). */
   readonly colors: { readonly stick: number; readonly selected: number; readonly overlap: number };
 }
@@ -129,6 +141,22 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
   let lastRebuildAt = -Infinity;
   /** The description Settle last warned about overlaps in: a second press settles it (#49). */
   let settleWarnedFor: SceneDescription | undefined;
+  /** Whether gizmo drags snap to the drag grid (the Build panel's "Snap drags", #46). */
+  let snapDrags = true;
+  /**
+   * The gizmo drag under way (#46), from its first move: the description and stick before it,
+   * whether a field edit's rebuild was already due, and whether it has changed the description.
+   */
+  let gizmoDrag:
+    | {
+        readonly id: string;
+        readonly handle: GizmoDrag['handle'];
+        readonly before: SceneDescription;
+        readonly start: SceneStickDescription;
+        readonly rebuildWasPending: boolean;
+        pushed: boolean;
+      }
+    | undefined;
   /** {@link sceneOverlaps} of each description asked about (descriptions are immutable). */
   const overlapMemo = new WeakMap<SceneDescription, readonly StickOverlap[]>();
   const overlapsOf = (scene: SceneDescription): readonly StickOverlap[] => {
@@ -418,6 +446,11 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
         );
       }),
     onFieldDone: () => endFieldRun(),
+    onSnapChange: (on) => {
+      snapDrags = on;
+      refreshGizmo();
+      render();
+    },
     onUndo: () => run(undo),
     onRedo: () => run(redo),
     onSettle: () => run(settle),
@@ -487,6 +520,101 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
             : options.colors.stick,
       );
     }
+    refreshGizmo();
+  }
+
+  /** Where the gizmo sits on `stick`: a woven stick lies flat at its turn (the weave bends it). */
+  function gizmoPoseOf(scene: SceneDescription, stick: SceneStickDescription): GizmoPose {
+    const { x, z, yaw } = stick.pose;
+    if (isWoven(scene)) return { x, y: minimumHeight(stick.definition, 0), z, yaw, tilt: 0 };
+    return { x, y: stick.pose.height, z, yaw, tilt: stick.pose.tilt };
+  }
+
+  /** The gizmo for the selected stick, if it has one: held, and the builder building. */
+  function gizmoTarget(): GizmoTarget | undefined {
+    const a = attached;
+    if (!a || !enabled || !active || a.settler.phase !== 'building' || !selectedId) return;
+    const scene = history.present;
+    const stick = scene.sticks.find((s) => s.id === selectedId);
+    const built = a.scene.sticks.find((s) => s.name === selectedId);
+    if (!stick?.held || !built) return;
+    const id = stick.id;
+    let shown: GizmoPose | undefined;
+    return {
+      source: built.stick,
+      pose: gizmoPoseOf(scene, stick),
+      halfLength: stickHalfLength(stick.definition),
+      // The weave sets a woven stick's height and tilt (#14).
+      handles: isWoven(scene) ? ['move', 'turn'] : ['move', 'lift', 'turn', 'tilt'],
+      ...(snapDrags ? { snapAngle: (GIZMO_SNAP.angleDeg * Math.PI) / 180 } : {}),
+      drag: (drag, free) => {
+        shown = undefined;
+        run(() => (shown = gizmoDragTo(id, drag, free)));
+        return shown;
+      },
+      end: (commit) => run(() => endGizmoDrag(commit)),
+    };
+  }
+
+  function refreshGizmo(): void {
+    if (!gizmoDrag) options.setGizmo?.(gizmoTarget());
+  }
+
+  /** A gizmo drag moved: commits the stick's new pose (one undo step), rebuilt on release. */
+  function gizmoDragTo(id: string, drag: GizmoDrag, free: boolean): GizmoPose | undefined {
+    if (!gizmoDrag) {
+      const start = history.present.sticks.find((s) => s.id === id);
+      if (!start) return undefined;
+      endFieldRun(); // the drag is its own undo step
+      gizmoDrag = {
+        id,
+        handle: drag.handle,
+        before: history.present,
+        start,
+        rebuildWasPending: rebuildPending,
+        pushed: false,
+      };
+    }
+    const patch = gizmoPosePatch(gizmoDrag.start, drag, snapDrags && !free);
+    const was = history.present;
+    // No message while dragging: the fields show the values, and the release announces them.
+    commit(updateStick(was, id, { pose: patch }), '', `${id}:gizmo`);
+    if (history.present === was) return undefined; // refused
+    gizmoDrag.pushed = true;
+    const stick = history.present.sticks.find((s) => s.id === id);
+    return stick && gizmoPoseOf(history.present, stick);
+  }
+
+  /** The gizmo drag is over: rebuild once for it, or (cancelled) take it back. */
+  function endGizmoDrag(commitDrag: boolean): void {
+    const drag = gizmoDrag;
+    gizmoDrag = undefined;
+    if (!drag?.pushed) {
+      refreshGizmo();
+      return;
+    }
+    if (!commitDrag) {
+      // Nothing was rebuilt during the drag, so the world still has the stick where it was.
+      history.discard();
+      fieldRun = undefined;
+      rebuildPending = drag.rebuildWasPending;
+      status = 'Drag cancelled.';
+      paintSelection();
+      render();
+      return;
+    }
+    endFieldRun();
+    const present = history.present;
+    const stick = present.sticks.find((s) => s.id === drag.id);
+    let message = stick ? gizmoDragMessage(stickLabel(drag.id), drag.handle, stick) : '';
+    if (isWoven(drag.before) && !isWoven(present)) {
+      message += ' No sticks cross now, so the scene is no longer woven.';
+    } else if (!isWoven(drag.before) && isWoven(present)) {
+      message += ' Sticks cross again: the scene is woven.';
+    }
+    status = withOverlapNews(drag.before, present, message);
+    // Rebuilding re-attaches the scene, which puts the gizmo on the rebuilt stick.
+    if (rebuildNow(() => history.discard())) render();
   }
 
   function render(): void {
@@ -504,12 +632,13 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       crossings: crossingViews(history.present),
       overlaps: overlapsOf(history.present),
       settleConfirm: settleWarnedFor !== undefined && settleWarnedFor === history.present,
+      snapDrags,
     });
   }
 
   document.addEventListener('keydown', (event) => {
     if (!active || !enabled || !attached || !options.shortcutsEnabled()) return;
-    if (event.defaultPrevented || event.altKey || event.repeat) return;
+    if (event.defaultPrevented || event.altKey || event.repeat || gizmoDrag) return;
     if (!acceptsShortcut(event.target, event.key)) return;
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
@@ -533,6 +662,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     setActive(value) {
       active = value;
       panel.show(value);
+      refreshGizmo();
       render();
     },
     attach(next) {
@@ -573,7 +703,9 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       };
     },
     update() {
-      if (rebuildPending && performance.now() / 1000 - lastRebuildAt >= FIELD_REBUILD_INTERVAL) {
+      // A gizmo drag rebuilds once, on release.
+      const due = performance.now() / 1000 - lastRebuildAt >= FIELD_REBUILD_INTERVAL;
+      if (rebuildPending && !gizmoDrag && due) {
         run(() => {
           if (rebuildNow(() => history.discard())) render();
         });
@@ -607,6 +739,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     },
     disable() {
       enabled = false;
+      refreshGizmo();
       render();
     },
     hook: {
@@ -627,6 +760,9 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       },
       get woven() {
         return isWoven(history.present);
+      },
+      get snapDrags() {
+        return snapDrags;
       },
       get overlaps() {
         return overlapsOf(history.present).map(({ a, b, depth, raise }) => ({

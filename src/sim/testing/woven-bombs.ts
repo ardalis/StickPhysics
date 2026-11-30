@@ -2,10 +2,12 @@
 // as `DemoScene` builds it and loaded by `WeaveLoader`, with its layout perturbed by amounts far
 // below anything a user could see. A preset must not arm or hold only for one exact float
 // sequence. Headless; sim units (cm, kg, s).
-import { addGround, SURFACES, groundFrictionFor } from '../ground';
-import { DEFAULT_STICK, stickDefinitionToSI } from '../stick-definition';
-import { STICK_SIM_TUNING, mapStickToSim } from '../stick-mapping';
-import { basketWeave, buildWeave, type Weave, type WeaveDesign } from '../weave';
+import { addGround, SURFACES, groundFrictionFor, type SurfaceId } from '../ground';
+import { vec3 } from '../math';
+import { DEFAULT_STICK, stickDefinitionToSI, type StickDefinition } from '../stick-definition';
+import { STICK_SIM_TUNING } from '../stick-mapping';
+import { accelerationToSim, energyToSim } from '../units';
+import { buildWeave, wovenBombDesign, type Weave, type WeaveDesign } from '../weave';
 import { WeaveLoader } from '../weave-loader';
 import { PhysicsWorld } from '../world';
 
@@ -15,6 +17,12 @@ import { PhysicsWorld } from '../world';
  * 20 m grounds. Before it, 1.3–10.8 s or never, depending on the float path.
  */
 export const WOVEN_BOMB_MAX_ARM_TIME = 8;
+
+/**
+ * Least stored energy of an armed jumbo woven bomb (#99), sim units: 20 mJ. Measured 28.6–28.9 mJ
+ * (the standard bomb: ≈ 118 mJ; its crossings are nearer the sticks' middles).
+ */
+export const JUMBO_MIN_STORED = energyToSim(0.02);
 
 /** One layout perturbation: spacing change, cm, added to every crossing offset; relative jitter. */
 export interface WeavePerturbation {
@@ -43,14 +51,17 @@ export function weavePerturbation(spacing: number, jitter: number): WeavePerturb
 }
 
 /**
- * `BASKET_WEAVE`'s layout (as `DemoScene`'s woven bomb builds it) with every non-zero centre
- * coordinate moved `spacing` cm further out, then each stick's x, z and yaw scaled by
- * 1 + jitter·cᵢ (cᵢ in [−1, 1], a fixed different value per stick) plus small offsets of the
- * same order, so no two sticks move alike.
+ * The woven bomb's layout for `definition` (`wovenBombDesign`, as `DemoScene` builds it;
+ * `BASKET_WEAVE` for the default, standard stick) with every non-zero centre coordinate moved
+ * `spacing` cm further out, then each stick's x, z and yaw scaled by 1 + jitter·cᵢ (cᵢ in
+ * [−1, 1], a fixed different value per stick) plus small offsets of the same order, so no two
+ * sticks move alike.
  */
-export function perturbedBasketWeave({ spacing, jitter }: WeavePerturbation): WeaveDesign {
-  const segment = mapStickToSim(DEFAULT_STICK).segmentLength;
-  const design = { ...basketWeave('basket-3x3', 3, 3 * segment), definition: DEFAULT_STICK };
+export function perturbedBasketWeave(
+  { spacing, jitter }: WeavePerturbation,
+  definition: StickDefinition = DEFAULT_STICK,
+): WeaveDesign {
+  const design = wovenBombDesign(definition);
   const out = (v: number) => (v === 0 ? 0 : Math.sign(v) * (Math.abs(v) + spacing));
   return {
     ...design,
@@ -76,29 +87,42 @@ export interface LoadedWovenBomb {
   readonly armedAfter: number;
 }
 
+/** Where a woven bomb is loaded: the app's defaults unless given. */
+export interface WovenBombGround {
+  /** cm from the centre to each edge. Default: the app's 10 m slab. */
+  readonly groundHalfSize?: number;
+  /** Default `'table'`. */
+  readonly surface?: SurfaceId;
+  /** m/s², down. Default 9.81. */
+  readonly gravitySI?: number;
+}
+
 /**
- * Builds `design` on the table surface as `DemoScene`'s `buildWovenBomb` does (optionally on a
- * ground slab of another size, cm from the centre to each edge), and steps until the loader arms
- * or {@link WOVEN_BOMB_MAX_ARM_TIME} runs out. The caller disposes `world`.
+ * Builds `design` (its sticks are `design.definition`, default the standard stick) as
+ * `DemoScene`'s `buildWovenBomb` does, on the table surface and the app's ground unless told
+ * otherwise, and steps until the loader arms or {@link WOVEN_BOMB_MAX_ARM_TIME} runs out. The
+ * caller disposes `world`.
  */
-export function loadWovenBomb(
-  design: WeaveDesign,
-  options: { groundHalfSize?: number } = {},
-): LoadedWovenBomb {
-  const world = new PhysicsWorld();
+export function loadWovenBomb(design: WeaveDesign, options: WovenBombGround = {}): LoadedWovenBomb {
+  const definition = design.definition ?? DEFAULT_STICK;
+  const world = new PhysicsWorld(
+    options.gravitySI === undefined
+      ? {}
+      : { gravity: vec3(0, -accelerationToSim(options.gravitySI), 0) },
+  );
   try {
     const ground = addGround(
       world,
       options.groundHalfSize === undefined ? {} : { halfSize: options.groundHalfSize },
     );
     ground.friction = groundFrictionFor(
-      SURFACES.table.stickPairFriction,
-      stickDefinitionToSI(DEFAULT_STICK).staticFriction,
+      SURFACES[options.surface ?? 'table'].stickPairFriction,
+      stickDefinitionToSI(definition).staticFriction,
     );
     const weave = buildWeave(world, design, {
       sim: { dampingRatio: STICK_SIM_TUNING.settlingDampingRatio },
     });
-    const loader = new WeaveLoader(world, weave, { playDampingRatio: DEFAULT_STICK.dampingRatio });
+    const loader = new WeaveLoader(world, weave, { playDampingRatio: definition.dampingRatio });
     const maxFrames = Math.round(WOVEN_BOMB_MAX_ARM_TIME / world.frameDt);
     for (let i = 0; i < maxFrames && loader.phase === 'loading'; i++) world.step();
     const armedAfter = loader.armed ? world.time : Number.POSITIVE_INFINITY;

@@ -23,6 +23,11 @@
  * segments (a very short or stiff custom stick) gets hinges here too, since on twisting joints it
  * lost most of its stored energy when released (#86).
  *
+ * A woven stick narrower than a segment of the sticks it crosses keeps its default segment
+ * count; one that is not (a jumbo stick's 18 mm on another jumbo's 16.7 mm segments) gets fewer,
+ * so each crossing fits on one segment (`wovenSegmentCount`, #99): a crossing over a joint
+ * chattered at the friction limit and never came to rest.
+ *
  * Headless; sim units (cm, kg, s). #14's presets build on {@link BASKET_WEAVE}.
  */
 import { withTemps } from './jolt-memory';
@@ -44,7 +49,7 @@ import {
   type SegmentedStick,
 } from './stick-body';
 import { DEFAULT_STICK, type StickDefinition } from './stick-definition';
-import { mapStickToSim, type StickSimOptions } from './stick-mapping';
+import { mapStickToSim, wovenSegmentCount, type StickSimOptions } from './stick-mapping';
 import type { PhysicsSettings, PhysicsWorld } from './world';
 
 /** One stick of a weave, in plan view (the ground is the x–z plane, y up). */
@@ -111,7 +116,9 @@ export interface WeaveStickSize {
 export interface BuildWeaveOptions {
   /**
    * Passed to every stick's `mapStickToSim`. `torsion` defaults to true here (see the module
-   * comment); pass `{ torsion: false }` for ADR 001's hinges.
+   * comment); pass `{ torsion: false }` for ADR 001's hinges. `segmentCount` defaults to each
+   * stick's `wovenSegmentCount` for the widest stick it crosses (#99); a count given here applies
+   * to every stick.
    */
   readonly sim?: StickSimOptions;
   /** Gap at every crossing's closest corner when built, cm. Default {@link DEFAULT_WEAVE_CLEARANCE}. */
@@ -213,6 +220,51 @@ export function basketWeave(name: string, count: number, spacing: number): Weave
     }
   }
   return { name, sticks, crossings };
+}
+
+/**
+ * Each stick's segment count where it differs from its default: {@link wovenSegmentCount} for the
+ * widest stick it crosses in `design` (#99). Undefined where the default stands.
+ */
+function wovenSegmentCounts(
+  design: WeaveDesign,
+  definitions: readonly StickDefinition[],
+): (number | undefined)[] {
+  const widths = definitions.map((d) => mapStickToSim(d).segmentHalfExtents.z * 2);
+  const widest = definitions.map(() => 0);
+  for (const { a, b } of design.crossings) {
+    if (widths[a] === undefined || widths[b] === undefined) continue; // planWeave reports it
+    widest[a] = Math.max(widest[a]!, widths[b]);
+    widest[b] = Math.max(widest[b]!, widths[a]);
+  }
+  return definitions.map((d, i) => {
+    const n = wovenSegmentCount(d, widest[i]!);
+    return n === mapStickToSim(d).segmentCount ? undefined : n;
+  });
+}
+
+/** The woven bomb's crossing spacing, in segment lengths of its sticks as woven (#13, #99). */
+export const WOVEN_BOMB_CROSSING_SEGMENTS = 3;
+
+/**
+ * The woven bomb's crossing spacing for `definition` sticks, cm (#15, #99):
+ * {@link WOVEN_BOMB_CROSSING_SEGMENTS} segment lengths at the segment count {@link buildWeave}
+ * gives the stick, so each crossing lands on the middle of a segment of both sticks: 38.1 mm for
+ * the standard stick (9 segments), 27.9 mm for mini (7), and 64.3 mm for jumbo, which is woven on
+ * 7 segments instead of 9 (`wovenSegmentCount`).
+ */
+export function wovenBombSpacing(definition: StickDefinition): number {
+  const params = mapStickToSim(definition);
+  const segmentCount = wovenSegmentCount(definition, params.segmentHalfExtents.z * 2);
+  return (WOVEN_BOMB_CROSSING_SEGMENTS * params.length) / segmentCount;
+}
+
+/**
+ * #15's woven bomb for `definition` sticks: a 3 × 3 {@link basketWeave} at
+ * {@link wovenBombSpacing}. For the standard stick it is {@link BASKET_WEAVE}.
+ */
+export function wovenBombDesign(definition: StickDefinition): WeaveDesign {
+  return { ...basketWeave('basket-3x3', 3, wovenBombSpacing(definition)), definition };
 }
 
 /**
@@ -337,17 +389,20 @@ export function buildWeave(
   options: BuildWeaveOptions = {},
 ): Weave {
   const sim: StickSimOptions = { ...options.sim, torsion: options.sim?.torsion ?? true };
+  const definitions = design.sticks.map((s) => s.definition ?? design.definition ?? DEFAULT_STICK);
+  const segmentCounts = wovenSegmentCounts(design, definitions);
   const sticks: SegmentedStick[] = [];
   try {
-    for (const spec of design.sticks) {
+    design.sticks.forEach((spec, i) => {
+      const segmentCount = sim.segmentCount ?? segmentCounts[i];
       sticks.push(
-        createStick(world, spec.definition ?? design.definition ?? DEFAULT_STICK, {
+        createStick(world, definitions[i]!, {
           position: vec3(spec.center.x, 0, spec.center.z),
           rotation: headingRotation(spec.heading),
-          sim,
+          sim: segmentCount === undefined ? sim : { ...sim, segmentCount },
         }),
       );
-    }
+    });
     const plan = planWeave(
       design,
       sticks.map((s) => ({

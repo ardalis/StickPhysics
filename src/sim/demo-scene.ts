@@ -27,17 +27,17 @@ import {
   type SceneDescription,
 } from './scene-description';
 import { DEFAULT_PRESET, isScenePreset, type ScenePreset } from './scene-presets';
-import { mapStickToSim, STICK_SIM_TUNING, type StickSimOptions } from './stick-mapping';
+import { STICK_SIM_TUNING, type StickSimOptions } from './stick-mapping';
 import { WeaveLoader } from './weave-loader';
 import { StickFriction } from './friction-control';
 import { createStick, type SegmentedStick } from './stick-body';
 import { DEFAULT_STICK, stickDefinitionToSI, type StickDefinition } from './stick-definition';
 import { STANDARD_GRAVITY_SI, accelerationFromSim, accelerationToSim } from './units';
 import {
-  basketWeave,
   buildWeave,
   createStickOnProfile,
   weaveDesignFromDescription,
+  wovenBombDesign,
   type Weave,
 } from './weave';
 import { PhysicsWorld, type SimBody, type WorldOptions } from './world';
@@ -233,17 +233,19 @@ export class DemoScene {
 }
 
 /**
- * `BASKET_WEAVE`'s layout for `definition` (crossings three segment lengths apart, so each lands
- * on a segment centre), built bent and stress-free at the settling damping ratio, with a
- * {@link WeaveLoader} that tensions it and arms it at the definition's play damping. Proven to hold
- * for the standard stick (`weave.test.ts`); other sticks get the same layout scaled to them.
+ * `wovenBombDesign`'s layout for `definition` (`BASKET_WEAVE` for the standard stick: crossings
+ * three segment lengths apart, each on a segment centre; a stick wider than its segments, such as
+ * jumbo, is woven on fewer, longer ones, #99), built bent and
+ * stress-free at the settling damping ratio, with a {@link WeaveLoader} that tensions it and arms
+ * it at the definition's play damping. Proven to arm and hold for the standard and jumbo sticks
+ * under layout perturbations (`woven-bomb-*.test.ts`); custom sticks get the same rule, and the
+ * loader reports one that does not come to rest.
  */
 function buildWovenBomb(
   world: PhysicsWorld,
   definition: StickDefinition,
 ): { sticks: SceneStick[]; loader: WeaveLoader } {
-  const segmentLength = mapStickToSim(definition).segmentLength;
-  const design = { ...basketWeave('basket-3x3', 3, 3 * segmentLength), definition };
+  const design = wovenBombDesign(definition);
   const weave = buildWeave(world, design, {
     sim: { dampingRatio: STICK_SIM_TUNING.settlingDampingRatio },
   });

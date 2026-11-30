@@ -201,6 +201,11 @@ N alone.
 
 ## Future Considerations
 
+- Woven sticks may get fewer segments than this rule picks, so that a crossing fits on one
+  segment ([ADR 004's #99 amendment](adr-004-twisting-joints-for-woven-sticks.md#amendment-crossings-fit-on-one-segment-99)):
+  jumbo sticks are woven on N = 7. Fewer segments only lower the joint frequency, so the ceiling
+  still holds.
+
 - `largeSceneSegmentCount` (N = 7 at 1920 Hz) has the same problem at half the rate. When #17
   wires it in, apply the same ceiling with the reference measured at 1920 Hz.
 - If #17 moves physics to a worker with more headroom, a higher global rate would let mini use

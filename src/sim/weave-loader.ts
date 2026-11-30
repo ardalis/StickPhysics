@@ -9,8 +9,9 @@
  * definition ζ) or `unsettled` (still moving after {@link WEAVE_LOAD_MAX_SECONDS}; play damping,
  * nothing saved). Arming is therefore bounded, and a bomb that does not come to rest is
  * reported rather than waited on silently. Since #84's fix (ADR 001's Baumgarte amendment), the
- * standard basket weave arms within 1.2–4.1 s under every layout perturbation measured; with
- * jumbo sticks it does not come to rest (#99), and the Explosion panel says so.
+ * standard basket weave arms within 1.2–4.1 s under every layout perturbation measured, and
+ * since #99's layout rule (`wovenSegmentCount`) the jumbo one does too. A custom stick's bomb
+ * that does not come to rest is reported by the Explosion panel.
  *
  * Jolt snapshots hold neither the tension ramp (a JS substep listener) nor spring settings.
  * {@link WeaveLoader.bind} therefore records the loader's state with every save and re-applies

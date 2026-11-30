@@ -41,6 +41,12 @@ describe('formatOverlayRows', () => {
     expect(values(formatOverlayRows({ ...STATS, playing: false }, 30)).speed).toBe('paused');
   });
 
+  it('shows "idle" when nothing was drawn (render on demand, #44)', () => {
+    expect(values(formatOverlayRows(STATS, 0)).fps).toBe('idle');
+    expect(values(formatOverlayRows(undefined, 0)).fps).toBe('idle');
+    expect(values(formatOverlayRows(STATS, 2)).fps).toBe('2');
+  });
+
   it('shows dashes before the simulation starts', () => {
     expect(new Set(Object.values(values(formatOverlayRows(undefined, undefined))))).toEqual(
       new Set(['—']),

@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Quat, Vec3 } from '../sim/math';
 import type { StickSimParameters } from '../sim/stick-mapping';
 import { lengthFromSim } from '../sim/units';
+import { RenderGate } from './render-gate';
 import { StickMeshDeformer, buildStickMeshTemplate, type PoseLike } from './stick-curve';
 
 /**
@@ -54,9 +55,19 @@ export type StickViewParameters = Pick<
 
 /** Changes a stick view after it was added (#12: the builder highlights the selected stick). */
 export interface StickViewHandle {
+  /** Recolours the stick (selection, #13's tension colours). Redraws on the next frame by itself. */
   setColor(color: THREE.ColorRepresentation): void;
 }
 
+/**
+ * The scene renders on demand (#44): a frame draws only when something visible changed. Every
+ * method here that changes what is visible (adding or clearing views, `setColor`,
+ * `setGroundColor`, `resetView`) and every camera move, resize or WebGL context restore asks for
+ * the redraw itself. Simulation state is not owned here, so the caller passes a key for it to
+ * {@link SceneHandle.render}. **Any other change that should show (a new kind of view, a
+ * material tweak outside these methods) must call {@link SceneHandle.requestRender}**, or it
+ * stays invisible until something else redraws.
+ */
 export interface SceneHandle {
   /** Adds a box mesh that follows `source` on every {@link render}. Sizes are sim units (cm). */
   addBoxView(source: PoseSource, halfExtentsSim: Vec3, color?: THREE.ColorRepresentation): void;
@@ -90,8 +101,21 @@ export interface SceneHandle {
   resetView(): void;
   /** Current camera position and orbit target, render units (m). */
   cameraPose(): { position: Vec3; target: Vec3 };
-  /** Copies body poses from the simulation, updates the camera controls, and draws. */
-  render(): void;
+  /**
+   * Asks for a redraw on the next {@link render}. Cheap: many requests in one frame cost one draw.
+   * Call it after any visible change the scene cannot see by itself (see {@link SceneHandle}).
+   */
+  requestRender(): void;
+  /**
+   * Called once per display frame. Updates the camera controls (damping keeps moving the camera
+   * for a while after the pointer is released), then, only if something visible changed, copies
+   * the views' poses from the simulation and draws. `simStateKey` identifies the simulation state
+   * the views read (e.g. the simulated frame number): a key different from the last one draws.
+   * Returns whether this frame drew.
+   */
+  render(simStateKey?: string): boolean;
+  /** Frames drawn so far (for the debug overlay's render rate and the e2e test hook). */
+  readonly renderedFrames: number;
   dispose(): void;
 }
 
@@ -145,6 +169,11 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   controls.maxPolarAngle = Math.PI / 2 - 0.02; // stay above the ground
   controls.keyPanSpeed = 20;
   controls.listenToKeyEvents(canvas); // arrows pan, Shift + arrows rotate, while focused
+  // Render on demand (#44). OrbitControls fires 'change' whenever the camera moves: pointer,
+  // wheel, keys, the +/− zoom below (applied in the next update), and every damping frame.
+  const gate = new RenderGate();
+  const requestRender = () => gate.request();
+  controls.addEventListener('change', requestRender);
   const onZoomKey = (event: KeyboardEvent) => {
     // OrbitControls' dollyOut shrinks the orbit radius (moves closer) and dollyIn grows it.
     if (event.key === '+' || event.key === '=') controls.dollyOut(KEY_ZOOM_STEP);
@@ -310,10 +339,14 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointermove', onPointerMove);
 
-  const render = () => {
-    syncViews();
+  const render = (simStateKey?: string): boolean => {
+    // Every frame, so damping keeps easing the camera; a move fires 'change' → requestRender.
     controls.update();
+    if (simStateKey !== undefined) gate.noteState(simStateKey);
+    if (!gate.consume()) return false;
+    syncViews();
     renderer.render(scene, camera);
+    return true;
   };
 
   const resize = () => {
@@ -322,11 +355,14 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+    requestRender(); // setSize clears the canvas
   };
 
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
   resize();
+  // A restored context has a blank canvas.
+  canvas.addEventListener('webglcontextrestored', requestRender);
 
   return {
     addBoxView(source, h, color = STICK_COLOR) {
@@ -343,6 +379,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       views.push({ source, mesh });
       viewObjects.push(mesh);
       viewDisposables.push(geometry, material);
+      requestRender();
     },
     addStickView(source, params, color = STICK_COLOR, onPick) {
       const template = buildStickMeshTemplate({
@@ -370,9 +407,11 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       viewObjects.push(mesh);
       viewDisposables.push(geometry, material);
       syncViews(); // valid geometry (and bounds) before the first frame
+      requestRender();
       return {
         setColor(c) {
           material.color.set(c);
+          requestRender();
         },
       };
     },
@@ -414,6 +453,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
         arrow.cone.material as THREE.Material,
       );
       syncViews();
+      requestRender();
     },
     clearViews() {
       for (const object of viewObjects) scene.remove(object);
@@ -424,26 +464,35 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       stickViews.length = 0;
       pressViews.length = 0;
       canvas.style.cursor = '';
+      requestRender();
     },
     setGroundColor(color) {
       groundMaterial.color.set(color);
+      requestRender();
     },
     resetView() {
       // With damping on, leftover rotate/pan momentum would keep moving the camera after the
       // reset. An update with damping off applies and clears it; then restore the saved view.
       controls.enableDamping = false;
       controls.update();
-      controls.reset();
+      controls.reset(); // fires 'change' → requestRender
       controls.enableDamping = true;
+      requestRender(); // even if the camera was already at its starting pose
     },
     cameraPose() {
       const { x, y, z } = camera.position;
       const t = controls.target;
       return { position: { x, y, z }, target: { x: t.x, y: t.y, z: t.z } };
     },
+    requestRender,
     render,
+    get renderedFrames() {
+      return gate.drawnFrames;
+    },
     dispose() {
       observer.disconnect();
+      canvas.removeEventListener('webglcontextrestored', requestRender);
+      controls.removeEventListener('change', requestRender);
       canvas.removeEventListener('keydown', onZoomKey);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointerup', onPointerUp);

@@ -2,7 +2,8 @@ import type { SimStats } from '../sim/sim-controller';
 import { energyFromSim } from '../sim/units';
 
 /**
- * The debug overlay (#11): FPS, sim time and speed, body and contact counts, and total kinetic
+ * The debug overlay (#11): FPS (frames drawn per second, or "idle"; the scene renders on demand,
+ * #44), sim time and speed, body and contact counts, and total kinetic
  * and elastic energy. Elastic energy shows "n/a" when no
  * `ElasticEnergySource` is set on the `SimController`; the app sums its sticks' bending energy.
  *
@@ -25,7 +26,12 @@ export function formatOverlayRows(
 ): OverlayRow[] {
   const dash = '—';
   return [
-    { id: 'fps', label: 'FPS', value: fps === undefined ? dash : fps.toFixed(0) },
+    // The render rate (#44): frames drawn per second; "idle" when nothing needed drawing.
+    {
+      id: 'fps',
+      label: 'FPS',
+      value: fps === undefined ? dash : fps > 0 ? fps.toFixed(0) : 'idle',
+    },
     { id: 'time', label: 'Sim time', value: stats ? `${stats.time.toFixed(3)} s` : dash },
     {
       id: 'speed',

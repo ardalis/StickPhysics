@@ -191,6 +191,14 @@ export class SimController {
     return this.running ? this.loop.simSpeed : 0;
   }
 
+  /**
+   * How far into the next fixed frame the loop is, in [0, 1), for drawing between frames (#30);
+   * `undefined` while paused, when nothing should interpolate (a Step shows exactly its frame).
+   */
+  get interpolationAlpha(): number | undefined {
+    return this.running ? this.loop.alpha : undefined;
+  }
+
   /** Simulated time, s (the world's). */
   get time(): number {
     return this.world.time;

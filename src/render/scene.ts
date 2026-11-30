@@ -5,6 +5,7 @@ import type { StickSimParameters } from '../sim/stick-mapping';
 import { GROUND_HALF_SIZE } from '../sim/ground';
 import { lengthFromSim, lengthToSim } from '../sim/units';
 import { stressRatioPerRadian } from '../sim/tension';
+import { SegmentPoseInterpolator } from './pose-interpolation';
 import { RenderGate } from './render-gate';
 import {
   QUALITY_SETTINGS,
@@ -12,12 +13,7 @@ import {
   probeRenderer,
   type QualityTier,
 } from './render-quality';
-import {
-  SEGMENT_POSE_STRIDE,
-  StickMeshDeformer,
-  buildStickMeshTemplate,
-  type PoseLike,
-} from './stick-curve';
+import { StickMeshDeformer, buildStickMeshTemplate, type PoseLike } from './stick-curve';
 import { TensionColorizer, type Rgb } from './tension-colors';
 
 /**
@@ -41,7 +37,7 @@ export interface StickPoseSource {
   /** Number of segments; fixed for the life of the view. */
   readonly segmentCount: number;
   /**
-   * Writes every segment's pose into `out` ({@link SEGMENT_POSE_STRIDE} numbers each: position,
+   * Writes every segment's pose into `out` (`SEGMENT_POSE_STRIDE` numbers each: position,
    * then rotation x, y, z, w) and returns the segment count. Called every frame, so it must not
    * allocate (#36).
    */
@@ -174,9 +170,19 @@ export interface SceneHandle {
    * for a while after the pointer is released), then, only if something visible changed, copies
    * the views' poses from the simulation and draws. `simStateKey` identifies the simulation state
    * the views read (e.g. the simulated frame number): a key different from the last one draws.
-   * Returns whether this frame drew.
+   *
+   * Stick views draw between physics frames (#30): `frame` is the simulated frame number and
+   * `alpha` the loop's fraction into the next frame (`SimController.interpolationAlpha`). A
+   * changed `alpha` draws. Leave `alpha` undefined while paused: the views then show exactly the
+   * latest frame, and nothing redraws. Returns whether this frame drew.
    */
-  render(simStateKey?: string): boolean;
+  render(simStateKey?: string, frame?: number, alpha?: number): boolean;
+  /**
+   * Makes the stick views' next draw show the simulation's current poses exactly instead of
+   * interpolating towards them (#30), and asks for that draw. Call after any jump in simulation
+   * state that is not a step: a Reset or snapshot restore. (New views snap by themselves.)
+   */
+  snapPoses(): void;
   /** Frames drawn so far (for the debug overlay's render rate and the e2e test hook). */
   readonly renderedFrames: number;
   /**
@@ -326,8 +332,11 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   const views: { source: PoseSource; mesh: THREE.Mesh }[] = [];
   const stickViews: {
     source: StickPoseSource;
-    /** The source's poses, read into the same buffer every frame (#36). */
-    poses: Float64Array;
+    /**
+     * The source's poses, read into reused buffers (#36) and drawn between the previous and the
+     * latest physics frame (#30).
+     */
+    interpolator: SegmentPoseInterpolator;
     deformer: StickMeshDeformer;
     colorizer: TensionColorizer;
     geometry: THREE.BufferGeometry;
@@ -362,6 +371,9 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   // Invisible but still raycast: a larger pick target around each small press point.
   const hitMaterial = new THREE.MeshBasicMaterial({ visible: false });
   disposables.push(pressMaterial, hitMaterial);
+  /** The simulated frame and loop α the next draw shows (#30); see {@link SceneHandle.render}. */
+  let drawFrame = Number.NaN;
+  let drawAlpha: number | undefined;
   const arrowDirection = new THREE.Vector3();
   const scratchColor = new THREE.Color();
 
@@ -372,14 +384,15 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       mesh.position.set(simToRender(p.x), simToRender(p.y), simToRender(p.z));
       mesh.quaternion.set(q.x, q.y, q.z, q.w);
     }
-    // Poses read into a reused buffer (#36) and the mesh deformed in place, straight into the
-    // attribute arrays (#31): no per-frame objects.
+    // Poses read into reused buffers (#36) and interpolated between frames (#30), and the mesh
+    // deformed in place, straight into the attribute arrays (#31): no per-frame objects.
     for (const view of stickViews) {
-      const { source, poses, deformer, colorizer, geometry, material, glowing } = view;
+      const { source, interpolator, deformer, colorizer, geometry, material, glowing } = view;
       const position = geometry.getAttribute('position') as THREE.BufferAttribute;
       const normal = geometry.getAttribute('normal') as THREE.BufferAttribute;
       const colors = geometry.getAttribute('color') as THREE.BufferAttribute;
-      const count = source.readSegmentPoses(poses);
+      const count = interpolator.update(source, drawFrame, drawAlpha);
+      const poses = interpolator.output;
       deformer.setPoseBuffer(poses, count);
       deformer.deform(simToRender(1), position.array as Float32Array, normal.array as Float32Array);
       if (colorizer.colorizeBuffer(poses, count, colors.array as Float32Array)) {
@@ -604,7 +617,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   // After the pick hover above has set its cursor.
   canvas.addEventListener('pointermove', onPokeHover);
 
-  const render = (simStateKey?: string): boolean => {
+  const render = (simStateKey?: string, frame?: number, alpha?: number): boolean => {
     // Every frame, so damping keeps easing the camera.
     controls.update();
     if (cameraMovedSinceDraw()) gate.request();
@@ -618,6 +631,12 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       }
     }
     if (simStateKey !== undefined) gate.noteState(simStateKey);
+    // While playing, α moves between physics frames, so each display frame draws a new pose
+    // (#30). Paused, α is undefined and unchanging; the change to undefined draws once, snapping
+    // to the exact frame.
+    if (alpha !== drawAlpha) gate.request();
+    drawFrame = frame ?? Number.NaN;
+    drawAlpha = alpha;
     if (!gate.consume()) return false;
     syncViews();
     renderer.render(scene, camera);
@@ -707,7 +726,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       );
       stickViews.push({
         source,
-        poses: new Float64Array(source.segmentCount * SEGMENT_POSE_STRIDE),
+        interpolator: new SegmentPoseInterpolator(source.segmentCount),
         deformer,
         colorizer,
         geometry,
@@ -720,6 +739,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       viewObjects.push(mesh);
       viewDisposables.push(geometry, material);
       syncViews(); // valid geometry (and bounds) before the first frame
+      // The first real draw rereads the poses at its own frame number.
+      stickViews.at(-1)!.interpolator.snap();
       requestRender();
       return {
         setColor(c) {
@@ -819,6 +840,10 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     },
     requestRender,
     render,
+    snapPoses() {
+      for (const view of stickViews) view.interpolator.snap();
+      requestRender();
+    },
     get renderedFrames() {
       return gate.drawnFrames;
     },

@@ -1,9 +1,12 @@
+import { FpsMeter } from './app/fps-meter';
 import { nowSeconds, startFrameDriver } from './app/frame-driver';
 import { loadPhysics } from './physics-loader';
 import { STICK_COLOR, createScene, type SceneHandle } from './render/scene';
-import type { DemoScene, FixedStepLoop } from './sim';
+import type { DemoScene, SimController } from './sim';
 import { installTestHook, type SimTestHook } from './test-hook';
 import { GROUND_COLORS, bindControls } from './ui/controls';
+import { createDebugOverlay } from './ui/debug-overlay';
+import { bindSimControls } from './ui/sim-controls';
 
 /**
  * Wall-clock time the physics loop may spend stepping per display frame. Together with the
@@ -36,7 +39,7 @@ try {
 }
 
 let scene: DemoScene | undefined;
-let loop: FixedStepLoop | undefined;
+let sim: SimController | undefined;
 
 const controls = bindControls({
   onSurfaceChange(surface) {
@@ -51,6 +54,18 @@ const controls = bindControls({
   },
 });
 view?.setGroundColor(GROUND_COLORS[controls.surface]);
+const overlay = createDebugOverlay(
+  document.querySelector<HTMLElement>('#debug-overlay')!,
+  // Contact counting slows stepping; only pay for it while the overlay shows it.
+  (visible) => {
+    if (sim) sim.countContacts = visible;
+  },
+);
+const simControls = bindSimControls({
+  overlay,
+  onError: (error) => failPhysics('the simulation stopped after an error', error),
+});
+const fps = new FpsMeter();
 if (view) {
   const v = view;
   hook.camera = {
@@ -64,43 +79,50 @@ if (view) {
 }
 
 startFrameDriver((dt) => {
-  if (loop) {
+  fps.record(dt);
+  if (sim) {
     try {
-      loop.advance(dt);
+      sim.advance(dt);
+      overlay.update(dt, () => ({ stats: sim?.stats(), fps: fps.fps }));
     } catch (error) {
       // Stop stepping (the error would repeat every frame) and report it once.
-      loop = undefined;
       failPhysics('the simulation stopped after an error', error);
     }
+  } else {
+    overlay.update(dt, () => ({ stats: undefined, fps: fps.fps }));
   }
   view?.render();
 });
 
 loadPhysics(hook)
-  .then((sim) => {
-    const demo = new sim.DemoScene({ surface: controls.surface, gravitySI: controls.gravitySI });
-    const world = demo.world;
-    const stepLoop = new sim.FixedStepLoop({
-      step: () => world.step(),
-      frameDt: world.frameDt,
-      budgetSeconds: STEP_BUDGET_SECONDS,
-      now: nowSeconds,
+  .then((physics) => {
+    const demo = new physics.DemoScene({
+      surface: controls.surface,
+      gravitySI: controls.gravitySI,
+    });
+    const controller = new physics.SimController(demo.world, {
+      loop: { budgetSeconds: STEP_BUDGET_SECONDS, now: nowSeconds },
+      countContacts: overlay.visible,
+      elasticEnergySource: () => demo.sticks.reduce((sum, s) => sum + s.stick.elasticEnergy(), 0),
     });
     for (const s of demo.sticks) view?.addStickView(s.stick, s.stick.params, STICK_COLOR);
     scene = demo;
-    loop = stepLoop;
-    hook.sim = simHook(demo, stepLoop);
+    sim = controller;
+    hook.sim = simHook(demo, controller);
     controls.enablePhysics();
+    simControls.attach(controller);
   })
   .catch((error: unknown) => failPhysics('the physics engine failed to start', error));
 
 function failPhysics(what: string, error: unknown): void {
   console.error(`StickPhysics: ${what}`, error);
+  sim = undefined;
+  simControls.disable();
   hook.physics = 'error';
   controls.showError(`Sorry, ${what}. Reload the page to try again.`);
 }
 
-function simHook(demo: DemoScene, stepLoop: FixedStepLoop): SimTestHook {
+function simHook(demo: DemoScene, controller: SimController): SimTestHook {
   return {
     get time() {
       return demo.world.time;
@@ -109,10 +131,25 @@ function simHook(demo: DemoScene, stepLoop: FixedStepLoop): SimTestHook {
       return demo.world.frameCount;
     },
     get simSpeed() {
-      return stepLoop.simSpeed;
+      return controller.simSpeed;
     },
     get timeScale() {
-      return stepLoop.timeScale;
+      return controller.timeScale;
+    },
+    get playing() {
+      return controller.playing;
+    },
+    get savedTime() {
+      return controller.savedTime;
+    },
+    get bodyCount() {
+      return controller.stats().bodyCount;
+    },
+    get contactCount() {
+      return controller.stats().contactCount;
+    },
+    get kineticEnergy() {
+      return controller.stats().kineticEnergy;
     },
     get gravitySI() {
       return demo.gravitySI;

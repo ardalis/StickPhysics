@@ -104,6 +104,10 @@ const loads = new Map<number, { options: SceneLoadOptions; fromEdit: boolean }>(
 const recovery = new RecoveryPlanner();
 /** A Restart waits for its new worker's engine, then rebuilds. */
 let restarting = false;
+/** When the running scene was attached (wall time, s): a failure soon after blames it (#126). */
+let sceneBuiltAt = 0;
+/** What the stopped simulation ran with that a new worker does not know, put back on restart. */
+let carried: { timeScale: number; pokeTool: boolean } | undefined;
 const recoveryPanel = bindRecoveryPanel(() => restartPhysics());
 
 const controls = bindControls({
@@ -442,7 +446,13 @@ function restartPhysics(): void {
   restarting = true;
   loads.clear();
   builderLoads.clear();
-  worker = createWorker();
+  try {
+    worker = createWorker();
+  } catch (error) {
+    restarting = false;
+    failPhysics('the physics engine failed to start', error);
+    return;
+  }
   client = new SimClient(worker as unknown as WorkerPort);
   wirePhysics(client, worker);
   // The settings the worker keeps for every scene; the friction settings go with the scene's
@@ -465,12 +475,20 @@ function rebuildAfterRestart(): void {
     }
     return;
   }
-  if (plan.kind === 'takeBackEdit') {
-    builder.takeBackEdit('this edit stopped the simulation, so it was taken back');
+  // Exactly what built (not edits made since that never built): the scene, stick, builder
+  // description and press layout it was built with; the surface and gravity as they are now (they
+  // change a running scene without a rebuild).
+  const { options } = plan;
+  showLoadOptions({ ...options, surface: controls.surface, gravitySI: controls.gravitySI });
+  if (options.preset === 'builder' && options.description) {
+    builder.restore(
+      options.description,
+      plan.kind === 'takeBackEdit'
+        ? 'Not applied: this edit stopped the simulation, so it was taken back (Undo brings it back).'
+        : undefined,
+    );
   }
-  // The scene and stick it was built with; the surface and gravity as they are now (they change a
-  // running scene without a rebuild).
-  showLoadOptions({ ...plan.options, surface: controls.surface, gravitySI: controls.gravitySI });
+  pressLayout.load(options.pressLayout);
   loadScene(plan.options.preset ?? DEFAULT_PRESET, plan.options.stick ?? DEFAULT_STICK);
 }
 
@@ -517,8 +535,18 @@ function attachScene(next: RemoteScene): void {
   const first = scene === undefined;
   // A Restart's scene, too: the simulation runs again (#126).
   recoveryPanel.hide();
+  sceneBuiltAt = performance.now() / 1000;
   const asked = loads.get(next.id);
   if (asked) recovery.sceneBuilt(next.id, asked.options, asked.fromEdit);
+  // Loads up to this one are settled (built, or replaced by it).
+  for (const id of loads.keys()) if (id < next.id) loads.delete(id);
+  for (const id of builderLoads) if (id < next.id) builderLoads.delete(id);
+  // The time scale a stopped simulation ran at, and its poke tool (#126).
+  const restored = carried;
+  carried = undefined;
+  if (restored && restored.timeScale !== next.controller.timeScale) {
+    next.controller.timeScale = restored.timeScale;
+  }
   scene = next;
   sim = next.controller;
   view?.clearViews();
@@ -565,6 +593,10 @@ function attachScene(next: RemoteScene): void {
   builder.attach(
     isBuilder ? { scene: next, controller: next.controller, views: stickViews } : undefined,
   );
+  if (restored) {
+    simControls.refresh();
+    triggers.setPokeTool(restored.pokeTool);
+  }
   if (first) {
     // A share link (#16) replaces the default scene once it has been built.
     void loadSharedScene();
@@ -656,10 +688,19 @@ function failPhysics(what: string, error: unknown, sceneId?: number): void {
   restarting = false;
   const running = client.scene;
   const failedId = sceneId ?? running?.id;
-  recovery.failed(failedId, running && running.id === failedId ? running.build?.phase : undefined);
+  recovery.failed(
+    failedId,
+    running && running.id === failedId ? running.build?.phase : undefined,
+    running ? performance.now() / 1000 - sceneBuiltAt : 0,
+  );
+  carried = {
+    timeScale: sim?.timeScale ?? carried?.timeScale ?? 1,
+    pokeTool: triggers.pokeToolOn || (carried?.pokeTool ?? false),
+  };
   sim = undefined;
   // Nothing steps any more (as before #106, when stopping the frame loop's stepping did it).
   worker.terminate();
+  client.dispose();
   simControls.disable();
   replayControls.disable();
   sceneControls.disable();
@@ -670,7 +711,7 @@ function failPhysics(what: string, error: unknown, sceneId?: number): void {
   pressLayout.disable();
   hook.physics = 'error';
   const sentence = what.charAt(0).toUpperCase() + what.slice(1);
-  controls.showError(`${sentence}. Restart the simulation to go on.`);
+  controls.disablePhysics();
   // The heading says it stopped; the message says why, when that tells the user more.
   recoveryPanel.show(
     what === 'the simulation stopped after an error'

@@ -1011,6 +1011,8 @@ body,
   z-index: 20;
   box-sizing: border-box;
   width: min(22rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  overflow: auto;
   padding: 1rem 1.25rem;
   border-left: 4px solid #c62828;
   border-radius: 0.5rem;

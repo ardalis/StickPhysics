@@ -214,5 +214,56 @@ test.describe('the builder', () => {
     await expect.poll(async () => (await builder(page)).simSticks).toEqual(['stick-1']);
     expect((await builder(page)).ids).toEqual(['stick-1']);
     await expect(page.getByText(/Not applied: this edit stopped the simulation/)).toBeVisible();
+    // Nothing is lost: Undo brings the edit back.
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(async () => (await builder(page)).ids).toEqual(['stick-1', 'stick-2']);
+  });
+});
+
+test('a restart keeps the time scale and the poke tool', async ({ page }) => {
+  const timeScale = page.getByRole('slider', { name: 'Time scale' });
+  await timeScale.fill('0.5');
+  await page.getByRole('checkbox', { name: 'Poke tool' }).check();
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.sim!.timeScale))
+    .toBeCloseTo(0.5, 6);
+  await fail(page, 'step');
+  await expectStopped(page);
+  await restart(page);
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.sim!.timeScale))
+    .toBeCloseTo(0.5, 6);
+  await expect(timeScale).toHaveValue('0.5');
+  await expect(page.getByRole('checkbox', { name: 'Poke tool' })).toBeChecked();
+});
+
+test.describe('on the first page load', () => {
+  // Refuses the page's very first scene: armed as soon as the hook exists, before the engine has
+  // loaded, so the worker applies it before the first load.
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      let hook: unknown;
+      Object.defineProperty(window, '__stickPhysics', {
+        configurable: true,
+        get: () => hook,
+        set(value) {
+          hook = value;
+          // `main.ts` adds `debug` later in the same task.
+          queueMicrotask(() =>
+            (value as { debug?: { failPhysics(m: string): void } }).debug?.failPhysics('load'),
+          );
+        },
+      });
+    });
+    await page.goto('./?first-load');
+  });
+
+  test('the default scene itself refused stops the simulation, and Restart recovers', async ({
+    page,
+  }) => {
+    // The first scene is the default one: nothing to fall back to, so it stops, recoverably.
+    await expectStopped(page);
+    await restart(page);
+    expect((await state(page)).preset).toBe('drop');
   });
 });

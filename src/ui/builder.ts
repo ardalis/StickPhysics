@@ -126,11 +126,12 @@ export interface BuilderHandle {
    */
   rebuildFailed(error: string): void;
   /**
-   * The simulation stopped while the last edit's scene was still settling (#126): takes that edit
-   * back and says why, without rebuilding (the restarted simulation builds what is left).
-   * Returns whether there was an edit to take back.
+   * After the simulation stopped (#126): makes `description` (one that built before) the present
+   * again, without rebuilding (the restarted simulation builds it). It becomes a new undo step if
+   * it differs from the present, so nothing is lost: Undo returns to what was there. `message`
+   * shows in the status line (why an edit was taken back).
    */
-  takeBackEdit(error: string): boolean;
+  restore(description: SceneDescription, message?: string): void;
   /** Call once per frame after stepping: advances Settle. */
   update(): void;
   disable(): void;
@@ -224,19 +225,14 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     return false;
   };
 
-  /** Takes back the description `revert` restores, and says why. */
-  const takeBack = (revert: () => void, error: string) => {
+  /** The description `revert` takes back could not be built: show the one before it again. */
+  const notBuilt = (revert: () => void, error: string) => {
     lastRevert = undefined;
     revert();
     if (!history.present.sticks.some((s) => s.id === selectedId)) {
       selectedId = history.present.sticks.at(-1)?.id;
     }
     status = `Not applied: ${readable(error)}`;
-  };
-
-  /** The description `revert` takes back could not be built: show the one before it again. */
-  const notBuilt = (revert: () => void, error: string) => {
-    takeBack(revert, error);
     // The running world may be from part-way through a run of field edits: build the restored
     // description again (best effort; it was built before).
     options.rebuild();
@@ -718,15 +714,20 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       const revert = lastRevert;
       if (revert) run(() => notBuilt(revert, error));
     },
-    takeBackEdit(error) {
-      const revert = lastRevert;
-      if (!revert) return false;
+    restore(description, message) {
       fieldRun = undefined;
       gizmoDrag = undefined;
       rebuildPending = false;
-      takeBack(revert, error);
+      // The scene the next build makes is not any edit's: nothing for `rebuildFailed` to undo.
+      lastRevert = undefined;
+      if (JSON.stringify(description) !== JSON.stringify(history.present)) {
+        history.push(description);
+      }
+      if (!description.sticks.some((s) => s.id === selectedId)) {
+        selectedId = description.sticks.at(-1)?.id;
+      }
+      status = message ?? '';
       render();
-      return true;
     },
     load(description) {
       fieldRun = undefined;

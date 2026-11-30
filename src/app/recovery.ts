@@ -3,33 +3,47 @@
  * bookkeeping (no worker, no DOM), so Vitest covers every rule; `main.ts` tells it what happened
  * and asks it on Restart.
  *
- * - A builder scene built from a builder edit that fails before its Settle finished: the edit is
- *   what failed. It is taken back (the builder's undo history keeps everything else) and the
- *   description before it is rebuilt.
- * - Otherwise the last scene that built is rebuilt as it was built. A scene that ran for a while
- *   and then failed (a poke that went non-finite, say) is not the scene's fault, and is the
- *   user's work.
- * - A restart whose scene fails again (or never builds) before anything else built: the default
- *   scene, so the page cannot loop on a scene that always fails.
+ * - A builder scene built from a builder edit that fails while that edit is still on trial (its
+ *   Settle is running, or it has not been Settled and built only {@link TRIAL_SECONDS} ago): the
+ *   edit is what failed. The builder scene built before it is rebuilt (the builder keeps the
+ *   failed edit in its undo history).
+ * - Otherwise the last scene that built is rebuilt exactly as it was built (its builder
+ *   description and press layout too, not edits made since that never built). A scene that ran
+ *   for a while and then failed (a poke that went non-finite, say) is not the scene's fault, and is
+ *   the user's work.
+ * - A restart whose scene fails again within {@link TRIAL_SECONDS} of building (or before it
+ *   built): the default scene, so the page cannot loop on a scene that always fails.
  */
+import { EMPTY_SCENE } from '../sim/scene-description';
 import type { BuildPhase } from '../sim/scene-settler';
 import type { SceneLoadOptions } from '../sim/scene-load';
 
 export type RestartPlan =
   /** Rebuild the last scene that built, with these options. */
   | { readonly kind: 'rebuild'; readonly options: SceneLoadOptions }
-  /** Take back the builder's last edit, then rebuild the builder scene from what is left. */
+  /** The last builder edit failed: rebuild the builder scene before it, with these options. */
   | { readonly kind: 'takeBackEdit'; readonly options: SceneLoadOptions }
   /** Load the default scene. */
   | { readonly kind: 'default' };
 
-/** Build phases in which a builder scene has not finished settling (the edit is still on trial). */
-const ON_TRIAL: ReadonlySet<BuildPhase> = new Set(['building', 'settling']);
+/**
+ * Wall seconds after building in which a failure is blamed on the scene that just built (an
+ * unsettled builder edit, or a restart's scene). Later, it ran: the failure came from what the
+ * user did with it.
+ */
+export const TRIAL_SECONDS = 5;
+
+interface Built {
+  readonly id: number;
+  readonly options: SceneLoadOptions;
+  readonly fromEdit: boolean;
+}
 
 export class RecoveryPlanner {
-  private lastBuilt:
-    | { readonly id: number; readonly options: SceneLoadOptions; readonly fromEdit: boolean }
-    | undefined;
+  private lastBuilt: Built | undefined;
+  /** The builder scene built before the last one (what taking an edit back returns to). */
+  private priorBuilder: Built | undefined;
+  private lastBuilder: Built | undefined;
   /** A restart was asked for: the scene it builds is `restarted` (or 'pending' until it does). */
   private restarted: number | 'pending' | undefined;
   private plan: RestartPlan | undefined;
@@ -41,31 +55,37 @@ export class RecoveryPlanner {
   sceneBuilt(id: number, options: SceneLoadOptions, fromEdit: boolean): void {
     if (this.restarted === 'pending') this.restarted = id;
     else this.restarted = undefined; // something else built: the restart's scene is behind us
-    this.lastBuilt = { id, options, fromEdit };
+    const built = { id, options, fromEdit };
+    this.lastBuilt = built;
+    if (options.preset === 'builder') {
+      this.priorBuilder = this.lastBuilder;
+      this.lastBuilder = built;
+    }
   }
 
   /**
    * The simulation stopped while scene `sceneId` ran (undefined: none, or unknown), in build
-   * phase `phase` (builder scenes; undefined otherwise). Decides what Restart rebuilds.
+   * phase `phase` (builder scenes; undefined otherwise), `secondsSinceBuilt` wall seconds after
+   * it was built. Decides what Restart rebuilds.
    */
-  failed(sceneId: number | undefined, phase: BuildPhase | undefined): void {
+  failed(
+    sceneId: number | undefined,
+    phase: BuildPhase | undefined,
+    secondsSinceBuilt: number,
+  ): void {
     const last = this.lastBuilt;
+    const isLast = last !== undefined && (sceneId === undefined || sceneId === last.id);
+    const fresh = secondsSinceBuilt < TRIAL_SECONDS;
     const restartFailed =
-      this.restarted === 'pending' ||
-      (this.restarted !== undefined && (sceneId === undefined || sceneId === this.restarted));
+      this.restarted === 'pending' || (this.restarted !== undefined && isLast && fresh);
     if (restartFailed || !last) {
       this.plan = { kind: 'default' };
       return;
     }
-    const isLast = sceneId === undefined || sceneId === last.id;
-    if (
-      isLast &&
-      last.fromEdit &&
-      last.options.preset === 'builder' &&
-      phase &&
-      ON_TRIAL.has(phase)
-    ) {
-      this.plan = { kind: 'takeBackEdit', options: last.options };
+    const onTrial = phase === 'settling' || (phase === 'building' && fresh);
+    if (isLast && last.fromEdit && last.options.preset === 'builder' && onTrial) {
+      const before = this.priorBuilder?.options ?? { ...last.options, description: EMPTY_SCENE };
+      this.plan = { kind: 'takeBackEdit', options: before };
       return;
     }
     this.plan = { kind: 'rebuild', options: last.options };
@@ -73,15 +93,11 @@ export class RecoveryPlanner {
 
   /** What Restart should build now; the scene it builds is then watched (see `failed`). */
   restart(): RestartPlan {
-    const plan =
+    const plan: RestartPlan =
       this.plan ??
-      (this.lastBuilt
-        ? { kind: 'rebuild', options: this.lastBuilt.options }
-        : ({ kind: 'default' } as const));
+      (this.lastBuilt ? { kind: 'rebuild', options: this.lastBuilt.options } : { kind: 'default' });
     this.plan = undefined;
     this.restarted = 'pending';
-    // Whatever builds next is the restart's, not an edit on trial.
-    if (this.lastBuilt) this.lastBuilt = { ...this.lastBuilt, fromEdit: false };
     return plan;
   }
 }

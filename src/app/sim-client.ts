@@ -131,6 +131,19 @@ export class SimClient {
     };
   }
 
+  /**
+   * This client's worker is gone (#126: terminated after an error): answers open queries with no
+   * value and drops every listener, so nothing keeps the old scene alive.
+   */
+  dispose(): void {
+    this.answerQueries();
+    this.sceneListeners.clear();
+    this.statusListeners.clear();
+    this.loadFailListeners.clear();
+    this.errorListeners.clear();
+    this.port.onmessage = null;
+  }
+
   /** Whether the physics engine has loaded in the worker (the test hook's `physics`). */
   get status(): EngineStatus {
     return this.engine;

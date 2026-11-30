@@ -23,7 +23,7 @@ stepping (`NonFiniteBodyStateError` and others, the host's `error` event), a wor
 
 - **Restart = a fresh worker and a fresh `SimClient`** (ADR 006 says a restart needs one or a
   reset; a fresh client has no stale sequence numbers, predictions or queries). `main.ts` keeps
-  `worker` / `client` in variables that a `startPhysics()` replaces; listeners check they belong
+  `worker` / `client` in variables that `restartPhysics()` replaces (`wirePhysics()` wires each pair); listeners check they belong
   to the current client. Settings the worker keeps across scenes (overlay, recording, slow
   motion on explosion, visibility, the user's friction) are sent again to the new worker.
 - **What to rebuild** is decided by a small headless `RecoveryPlanner` (`src/app/recovery.ts`):
@@ -43,7 +43,7 @@ stepping (`NonFiniteBodyStateError` and others, the host's `error` event), a wor
   where the status line is inside the drawer): "The simulation stopped after an error." and a
   "Restart simulation" button that gets focus. While the simulation is stopped, the panels stay
   disabled, as before, but the builder keeps its description and undo history.
-- **Test-only failure command**: `{ type: 'testFail', mode: 'step' | 'worker' }`. `step` makes the
+- **Test-only failure command**: `{ type: 'testFail', mode: 'step' | 'worker' | 'load' }` (`load`: the next load is refused). `step` makes the
   host's next tick throw (the `error` event path); `worker` throws in the worker outside the host
   (the worker `error` event path). It is reachable only through `window.__stickPhysics.debug`,
   and does no harm beyond stopping the user's own simulation, which Restart then recovers.
@@ -67,8 +67,8 @@ stepping (`NonFiniteBodyStateError` and others, the host's `error` event), a wor
 
 ### 3. Main thread: restart
 
-- [x] `main.ts`: `startPhysics()` creates the worker and client and wires every listener; the
-      failure paths call `stopPhysics(reason, error)` (logs, terminates, disables, shows the
+- [x] `main.ts`: `restartPhysics()` creates the worker and client and `wirePhysics()` wires every
+      listener; the failure paths call `failPhysics(reason, error, sceneId)` (logs, terminates, disables, shows the
       banner); Restart re-enables nothing until the new scene attaches.
 - [x] Builder: a way to take back the last edit without rebuilding (`takeBackEdit(reason)`), and
       to know whether the last builder load came from an edit.
@@ -88,9 +88,44 @@ stepping (`NonFiniteBodyStateError` and others, the host's `error` event), a wor
 
 ### 5. Independent review
 
-- [ ] A separate agent reviews the full diff; significant findings addressed or recorded here.
+- [x] A separate agent reviews the full diff; significant findings addressed or recorded here.
 
 ### 6. Verification
 
-- [ ] `npm run verify` passes.
-- [ ] `npm run test:e2e -- --workers=2` passes.
+- [x] `npm run verify` passes.
+- [x] `npm run test:e2e -- --workers=2` passes.
+
+## Review outcome
+
+An independent review agent read the full diff. Addressed:
+
+- **The rebuild used the builder's current description and press layout**, not what built (an
+  edit pushed but never built would be rebuilt, or the wrong step taken back). The planner now
+  hands back exact load options, and Restart builds them: the builder `restore`s that
+  description (a new undo step when it differs, so nothing is lost: Undo brings the failed edit
+  back), and the press layout editor loads that layout. A take-back rebuilds the builder scene
+  built before the failing one (or an empty builder). `takeBackEdit` (which guessed from
+  `lastRevert`) is gone.
+- **"Unsettled" lasted forever**: a builder scene is `building` until the user Settles, so any
+  later failure took the last edit back. An edit is now on trial while it settles, or for
+  `TRIAL_SECONDS` (5 s wall) after it built; a restart's scene likewise only counts as failing
+  again within that window (a failure much later rebuilds it, not the default scene).
+- **Time scale and the poke tool** were lost (a new worker starts at 1×, and stopping unticks
+  the tool): both are carried over to the restart's scene.
+- **A true first page load** that is refused is now tested (an init script arms the refusal before
+  the engine loads).
+- `loads` / `builderLoads` are pruned as scenes attach; `restartPhysics` catches a worker that
+  cannot be created; the old `SimClient` is disposed (open queries answered, listeners dropped);
+  the error is announced once (by the banner, not also the status line); the banner scrolls on
+  short screens.
+
+Not changed:
+
+- The default scene (fallback) still sends the user's builder description and press layout,
+  which the `drop` preset ignores; `isDefaultScene` therefore does not compare them.
+- `testFail` ships in production: it is reachable only through the test hook (like the rest of
+  `window.__stickPhysics`), harms nothing but the caller's own tab, and e2e runs against the
+  production build.
+- No separate tests for `messageerror` (the same handler as the worker `error` event) or a
+  double click on Restart (`restartPhysics` returns at once unless stopped, and the button is
+  `aria-disabled` while restarting).

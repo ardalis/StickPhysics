@@ -12,6 +12,7 @@
  * | time                              | s                | 1 s              |
  * | force                             | kg·cm/s²         | 0.01 N           |
  * | torque, energy, angular stiffness | kg·cm²/s²        | 1e-4 N·m (J)     |
+ * | angular damping                   | kg·cm²/s         | 1e-4 N·m·s       |
  * | linear stiffness                  | kg/s² (= N/m)    | 1 N/m            |
  * | density                           | kg/cm³           | 1e6 kg/m³        |
  * | moment of inertia                 | kg·cm²           | 1e-4 kg·m²       |
@@ -70,6 +71,11 @@ export const energyFromSim = (sim: number): number => sim / ENERGY_SCALE;
 export const angularStiffnessToSim = (newtonMetresPerRadian: number): number =>
   newtonMetresPerRadian * ENERGY_SCALE;
 export const angularStiffnessFromSim = (sim: number): number => sim / ENERGY_SCALE;
+
+/** Angular (bending) damping, N·m·s/rad → sim (kg·cm²/s). */
+export const angularDampingToSim = (newtonMetreSecondsPerRadian: number): number =>
+  newtonMetreSecondsPerRadian * ENERGY_SCALE * TIME_SCALE;
+export const angularDampingFromSim = (sim: number): number => sim / (ENERGY_SCALE * TIME_SCALE);
 
 /** Linear spring stiffness, N/m → sim. */
 export const linearStiffnessToSim = (newtonsPerMetre: number): number =>

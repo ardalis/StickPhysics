@@ -2,13 +2,12 @@
 // woven over and under) settles on the ground and then stays put for 5 s, held only by friction:
 // no sleeping, no kinematic bodies or pins, no body damping.
 //
-// The joints keep ADR 001's settling damping ratio (ζ = 0.5) through the hold. At the play ratio
-// (ζ = 0.05, and also at 0.15 and 0.3) the sticks' free tips develop a growing flutter 1–2 s into
-// the hold, with no contact on the tip: the weave stays tensioned (stored energy within 0.1%) but
-// moves by millimetres. Doubling the substep rate or the bend inertia does not cure it. Joint
-// damping only resists joints bending relative to each other; it cannot hold a stick against
-// sliding, so friction is still what holds the weave. ADR 004 has the measurements; the flutter is
-// #61.
+// The weave settles at ADR 001's settling damping ratio (ζ = 0.5), as `SceneSettler` does, and
+// then holds at the play ratio (`DEFAULT_STICK.dampingRatio`, ζ = 0.05), the ratio explosions
+// (#15) run at. Joint damping only resists joints bending relative to each other; it cannot hold
+// a stick against sliding, so friction is what holds the weave. Before #34's fix (PR #74) the hold
+// only worked at ζ = 0.5: Jolt skipped the rotation of slowly spinning segments, and at play
+// damping the resulting limit cycle grew into a millimetre-scale flutter (#61, ADR 004).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readContacts, type ContactReading } from './contact-forces';
 import { EquilibriumDetector } from './equilibrium';
@@ -16,8 +15,8 @@ import { GROUND_HALF_EXTENTS, SURFACES, groundFrictionFor } from './ground';
 import { vec3 } from './math';
 import type { SegmentPose } from './stick-body';
 import { DEFAULT_STICK, stickDefinitionToSI } from './stick-definition';
-import { STICK_SIM_TUNING } from './stick-mapping';
-import { energyToSim, forceToSim } from './units';
+import { STICK_SIM_TUNING, jointDampingFor } from './stick-mapping';
+import { GRAVITY_SIM, energyToSim, forceToSim } from './units';
 import { BASKET_WEAVE, basketWeave, buildWeave, planWeave, type Weave } from './weave';
 import { BODY_DEFAULTS, PhysicsWorld } from './world';
 
@@ -27,20 +26,31 @@ const TENSION_TIME = 0.5;
 const MAX_SETTLE_TIME = 3;
 /** The `physics-testing` rule: a stability test simulates at least 5 s. */
 const HOLD_TIME = 5;
+/** The joints' damping ratio during the hold: the play ratio, not the settling one (#61). */
+const HOLD_DAMPING_RATIO = DEFAULT_STICK.dampingRatio;
+/** The released weave is let go this long after settling, s. */
+const RELEASE_AFTER = 0.5;
+/** Stick friction once released: low enough that no crossing can hold (ADR 004). */
+const RELEASE_FRICTION = 0.02;
+/** How long the released weave is followed, s: until the sticks start to slide off the ground. */
+const RELEASE_TIME = 0.5;
 /** Samples during the hold, s apart. */
 const SAMPLE_EVERY = 0.25;
 
 /**
  * In-plane (x, z) movement of any segment over the hold, cm. Friction holding means no sliding:
- * 20 µm (measured ≈ 7 µm) is a tenth of one stick's thickness.
+ * 20 µm (measured ≈ 0.02 µm at play damping) is a tenth of one stick's thickness.
  */
 const MAX_IN_PLANE_CREEP = 0.002;
 /**
  * Vertical movement of any segment over the hold, cm: resting contacts may sink within Jolt's
- * 0.1 mm penetration slop (ADR 001). Measured ≈ 22 µm.
+ * 0.1 mm penetration slop (ADR 001). Measured ≈ 0.3 µm at play damping.
  */
 const MAX_VERTICAL_SETTLING = 0.01;
-/** Largest stick kinetic energy during the hold (measured ≈ 2e-11 J; a flutter is ~1e-6 J). */
+/**
+ * Largest stick kinetic energy during the hold (measured ≈ 3.5e-13 J at play damping; #61's
+ * flutter reached ~3e-6 J).
+ */
 const MAX_HOLD_KE = energyToSim(1e-9);
 /**
  * Contacts carrying at least this force bear the weave's load (the nine crossings carry
@@ -67,6 +77,8 @@ interface HoldResult {
   readonly lightContactsAtLimit: number;
   readonly maxStressRatio: number;
   readonly minStickEnergy: number;
+  /** Whether every joint ran at {@link HOLD_DAMPING_RATIO} for the whole hold. */
+  readonly heldAtPlayDamping: boolean;
 }
 
 function buildScene(stickFriction?: number): { world: PhysicsWorld; weave: Weave } {
@@ -91,6 +103,21 @@ function buildScene(stickFriction?: number): { world: PhysicsWorld; weave: Weave
 }
 
 const allSegments = (weave: Weave) => weave.sticks.flatMap((s) => s.segments);
+
+/**
+ * Elastic + kinetic + gravitational energy of the weave, sim energy units. The kinetic part uses
+ * the solver (scaled) inertia, the one Jolt conserves; gravity is measured from y = 0.
+ */
+function mechanicalEnergy(weave: Weave): number {
+  let total = weave.elasticEnergy();
+  for (const stick of weave.sticks) {
+    total += stick.kineticEnergy('solver');
+    for (const segment of stick.segments) {
+      total += stick.params.segmentMass * GRAVITY_SIM * segment.position().y;
+    }
+  }
+  return total;
+}
 
 /** Loads the weave and steps until the detector says it has settled. Returns the sim time. */
 function tensionAndSettle(world: PhysicsWorld, weave: Weave): number {
@@ -120,7 +147,17 @@ function maxMovement(a: readonly SegmentPose[][], b: readonly SegmentPose[][]) {
 }
 
 function holdAndMeasure(world: PhysicsWorld, weave: Weave, settleTime: number): HoldResult {
-  // The sticks keep the settling damping ratio they were built with (see the file comment).
+  // Settled at ζ = 0.5; the hold runs at the play ratio (see the file comment).
+  weave.setDampingRatio(HOLD_DAMPING_RATIO);
+  const atPlayDamping = () =>
+    weave.sticks.every(
+      (s) =>
+        s.dampingRatio === HOLD_DAMPING_RATIO &&
+        s
+          .jointDampings()
+          .every((c) => Math.abs(c - jointDampingFor(s.params, HOLD_DAMPING_RATIO)) <= 1e-6 * c),
+    );
+  let heldAtPlayDamping = atPlayDamping();
   const segments = new Set(allSegments(weave));
   const settled = weave.sticks.map((s) => s.segmentPoses());
   const storedAtSettle = weave.elasticEnergy();
@@ -135,6 +172,7 @@ function holdAndMeasure(world: PhysicsWorld, weave: Weave, settleTime: number): 
   const framesPerSample = Math.round(SAMPLE_EVERY / world.frameDt);
   for (let t = 0; t < HOLD_TIME - 1e-9; t += SAMPLE_EVERY) {
     for (let f = 0; f < framesPerSample; f++) world.step();
+    heldAtPlayDamping &&= atPlayDamping();
     const stored = weave.elasticEnergy();
     minStored = Math.min(minStored, stored);
     maxStored = Math.max(maxStored, stored);
@@ -170,6 +208,7 @@ function holdAndMeasure(world: PhysicsWorld, weave: Weave, settleTime: number): 
     lightContactsAtLimit,
     maxStressRatio: Math.max(...weave.sticks.flatMap((s) => s.jointStressRatios())),
     minStickEnergy: Math.min(...weave.sticks.map((s) => s.elasticEnergy())),
+    heldAtPlayDamping,
   };
 }
 
@@ -232,7 +271,9 @@ describe('BASKET_WEAVE: a six-stick bomb held by friction', () => {
     expect(result.maxStressRatio).toBeLessThan(0.8);
   });
 
-  it(`stays put for ${HOLD_TIME} s`, () => {
+  it(`stays put for ${HOLD_TIME} s at the play damping ratio`, () => {
+    expect(HOLD_DAMPING_RATIO).toBe(STICK_SIM_TUNING.playDampingRatio);
+    expect(result.heldAtPlayDamping).toBe(true);
     expect(result.maxKe).toBeLessThan(MAX_HOLD_KE);
     expect(result.maxInPlane).toBeLessThan(MAX_IN_PLANE_CREEP);
     expect(result.maxVertical).toBeLessThan(MAX_VERTICAL_SETTLING);
@@ -261,6 +302,38 @@ describe('BASKET_WEAVE without friction', () => {
       // loading with friction stores ≈ 118 mJ and keeps it).
       expect(weave.elasticEnergy()).toBeLessThan(energyToSim(0.02));
       expect(peakKe).toBeGreaterThan(energyToSim(1e-5));
+    } finally {
+      world.dispose();
+    }
+  });
+});
+
+describe('BASKET_WEAVE released at play damping', () => {
+  // #15 runs explosions at play damping: the released weave must not carry the flutter (#61).
+  it('springs apart without gaining energy', { timeout: 120_000 }, () => {
+    const { world, weave } = buildScene();
+    try {
+      expect(tensionAndSettle(world, weave)).toBeLessThan(MAX_SETTLE_TIME);
+      weave.setDampingRatio(HOLD_DAMPING_RATIO);
+      for (let i = 0; i < Math.round(RELEASE_AFTER / world.frameDt); i++) world.step();
+      const stored = weave.elasticEnergy();
+      const before = mechanicalEnergy(weave);
+      for (const segment of allSegments(weave)) segment.friction = RELEASE_FRICTION;
+      let peakGain = Number.NEGATIVE_INFINITY;
+      let peakKe = 0;
+      for (let i = 0; i < Math.round(RELEASE_TIME / world.frameDt); i++) {
+        world.step();
+        peakGain = Math.max(peakGain, mechanicalEnergy(weave) - before);
+        peakKe = Math.max(peakKe, ...weave.sticks.map((s) => s.kineticEnergy()));
+      }
+      // The sticks slide out and straighten within a few frames. Collisions between them take
+      // most of the energy (measured: ≈ 74% gone within 3 frames, 88% after 0.5 s).
+      expect(weave.elasticEnergy()).toBeLessThan(0.02 * stored);
+      // Nothing adds energy: elastic + kinetic + gravity never rises above its value at release
+      // (measured: it is 53% lower by the end of the first frame). The margin is 1% of stored.
+      expect(peakGain).toBeLessThan(0.01 * stored);
+      // No stick moves with more energy than the weave stored (measured peak ≈ 7% of it).
+      expect(peakKe).toBeLessThan(stored);
     } finally {
       world.dispose();
     }

@@ -102,8 +102,9 @@ Decision record: [ADR 006](../adr/adr-006-physics-in-a-web-worker.md).
 
 ### 6. Verification
 
-- [ ] `npm run verify`
-- [ ] `npm run test:e2e`
+- [x] `npm run verify`
+- [x] `npm run test:e2e` (47 passed; three full runs in a row green after the last fixes,
+      earlier runs showed the load-sensitive tests fixed above)
 - [ ] Merge `origin/main`, push, open PR with `Closes #106`
 
 ## Automated tests
@@ -121,12 +122,14 @@ animation frame after its handler ran.
 
 | Sticks | Variant                               | rAF / s | Drawn / s | Sim speed | Input latency median / p95 |
 | ------ | ------------------------------------- | ------- | --------- | --------- | -------------------------- |
-| 10     | before (main-thread physics)          | 17      | 17        | 0.14×     | 54 / 94 ms                 |
-| 40     | before                                | 8.5     | 8.5       | 0.036×    | 160 / 202 ms               |
+| 10     | before (main-thread physics), run 1   | 17      | 17        | 0.14×     | 54 / 94 ms                 |
+| 10     | before, run 2 (same session as final) | 18      | 18        | 0.16×     | 59 / 93 ms                 |
+| 40     | before, run 1                         | 8.5     | 8.5       | 0.036×    | 160 / 202 ms               |
+| 40     | before, run 2                         | 11      | 11        | 0.046×    | 115 / 174 ms               |
 | 10     | worker, no draw cap                   | 33      | 33        | 0.15×     | 16 / 28 ms                 |
 | 40     | worker, no draw cap                   | 33      | 33        | 0.035×    | 14 / 34 ms                 |
-| 10     | worker, final (cap on software WebGL) | 42      | 36        | 0.17×     | 14 / 24 ms                 |
-| 40     | worker, final                         | 46      | 25        | 0.051×    | 10 / 26 ms                 |
+| 10     | worker, final (cap on software WebGL) | 51      | 45        | 0.20×     | 17 / 24 ms                 |
+| 40     | worker, final                         | 56      | 26        | 0.055×    | 11 / 19 ms                 |
 
 "No draw cap" is the first working build (also what a GPU-rendered page does: the cap applies to
 software WebGL only). rAF / s is the main thread's frame rate (input, camera, panels); drawn / s

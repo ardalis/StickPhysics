@@ -149,8 +149,10 @@ restitution 1) set the Young's modulus, density and restitution limits.
   It stays as a guard in case the ranges change.
 - **Scenes must scale sensibly too.** The limits do not make every scene sensible for every
   accepted stick. The three-point-bend scene presses to a fixed strain (δ ∝ span²/t), which for
-  the longest, thinnest sticks is deeper than the span. That is tracked in
-  [#50](https://github.com/ardalis/StickPhysics/issues/50).
+  the longest, thinnest sticks is more than half the span and pushes the stick through its
+  supports. [#50](https://github.com/ardalis/StickPhysics/issues/50) caps that depth at 10% of
+  the span (`BEND_MAX_DEPTH_FRACTION` in `src/sim/demo-scene.ts`), and
+  `src/sim/bend-limits.test.ts` checks the bend scene at the size corners.
 
 ## Future Considerations
 

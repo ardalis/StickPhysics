@@ -125,4 +125,4 @@ Review findings and what was done:
 
 ### 6. Verification
 
-- [ ] `npm run verify` and `npm run test:e2e` pass; merge `origin/main` first.
+- [x] `npm run verify` and `npm run test:e2e` pass (43 e2e); `origin/main` merged first.

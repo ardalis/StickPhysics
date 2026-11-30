@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { waitForSim } from './support/sim';
 
 // Press points and the three-point-bend release (#10, story #2). Assertions read simulation
 // state through `window.__stickPhysics` (sim units: cm, s), never canvas pixels.
@@ -44,10 +45,7 @@ test.beforeEach(async ({ page }) => {
     if (message.type() === 'error') errors.push(message.text());
   });
   await page.goto('./');
-  await expect
-    .poll(() => page.evaluate(() => window.__stickPhysics?.physics), { timeout: 15_000 })
-    .toBe('ready');
-  await expect.poll(() => page.evaluate(() => window.__stickPhysics?.sim !== undefined)).toBe(true);
+  await waitForSim(page);
 });
 
 test.afterEach(() => {

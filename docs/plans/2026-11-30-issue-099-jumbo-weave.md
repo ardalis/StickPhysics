@@ -166,8 +166,8 @@ and crossing checks all read the built stick's params, not its definition). Addr
 
 ### Phase 6: verification and PR
 
-- [ ] `npm run verify` passes (and `npm run test:e2e`)
-- [ ] Merge `origin/main`, push, open the PR with `Closes #99` (do not merge)
+- [x] `npm run verify` passes (888 tests, after merging `origin/main` at #104) and `npm run test:e2e` (47 passed)
+- [x] Merge `origin/main`, push, open the PR with `Closes #99` (do not merge)
 
 ## Observations (not fixed here; no new issues filed, per instructions)
 

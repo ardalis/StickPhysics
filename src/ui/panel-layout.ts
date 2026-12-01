@@ -4,8 +4,9 @@
  * with the window width (its buttons wrap) and with replay mode, so the settings panel cannot
  * reserve a fixed amount of room for it. This keeps the measured height in the
  * `--sim-panel-height` custom property on the settings panel, whose max-height (style.css)
- * subtracts it. Phones (#111) show one panel at a time in a drawer, and mobile.css ignores the
- * property.
+ * subtracts it. On a short window the simulation panel's own max-height (#137) caps it and it
+ * scrolls, leaving the settings panel a floor; the measurement is of that capped box. Phones
+ * (#111) show one panel at a time in a drawer, and mobile.css ignores the property.
  */
 export function bindPanelLayout(): void {
   const settingsPanel = requireElement('#settings-panel', HTMLElement);

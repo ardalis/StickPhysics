@@ -212,10 +212,19 @@ body,
   text-align: center;
 }
 
+/* On a short window (#137) the simulation controls scroll rather than cover the scene settings
+   above them. Their box (content + this panel's 1.5rem padding; max-height is the content
+   height) leaves the margins (1rem top and bottom), the 0.5rem gap and an 8rem floor for the
+   settings panel, or half the height once the floor would take more than half (below 18.5rem,
+   about 296 px). Normal windows never reach the cap. The settings panel's max-height subtracts
+   this panel's measured height (#115), so it gets the rest. Phones: mobile.css. */
 .sim-panel {
   top: auto;
   bottom: 1rem;
   max-width: min(24rem, calc(100% - 2rem));
+  max-height: max(calc(100% - 2.5rem - 8rem - 1.5rem), calc(50% - 1.25rem - 1.5rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .sim-panel .button-row {
@@ -456,7 +465,8 @@ body,
    (#115). src/ui/panel-layout.ts sets --sim-panel-height on this panel to the simulation
    panel's measured height; the rest is the 1rem margins above and below, the 0.5rem gap between
    the panels and this panel's own 0.75rem padding (max-height is the content height). The
-   fallback is an estimate for before the first measurement. (Phones: the panel drawer scrolls
+   fallback is an estimate for before the first measurement. On short windows the simulation
+   panel's own max-height leaves this one a floor (#137). (Phones: the panel drawer scrolls
    instead; mobile.css.) */
 .settings-panel {
   max-height: calc(100% - 1rem - 1rem - 0.5rem - 1.5rem - var(--sim-panel-height, 19rem));

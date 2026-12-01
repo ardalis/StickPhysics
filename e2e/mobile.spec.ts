@@ -532,6 +532,58 @@ test('@mobile a touch drag that starts just outside the turn ring turns the stic
   expect(dot).toBeGreaterThan(0.999999);
 });
 
+test('@mobile a second finger during a gizmo drag pinches the camera instead of rotating it (#127)', async ({
+  page,
+}) => {
+  await openPanel(page, 'Scene');
+  await page.getByRole('combobox', { name: 'Scene' }).selectOption({ label: 'Stick bomb builder' });
+  await page.getByRole('button', { name: 'Add stick' }).tap();
+  const builder = () => page.evaluate(() => window.__stickPhysics!.builder!);
+  await expect.poll(async () => (await builder()).selectedId).toBe('stick-1');
+  await closeButton(page).tap();
+  const before = await settledCameraView(page);
+  const start = (await builder()).sticks[0]!.pose;
+
+  // The first finger grabs the stick at its centre (the move handle) and drags it past the tap
+  // slop. Then a second finger lands beside it and both spread apart (zoom in).
+  const centre = await page.evaluate(
+    (pose) => window.__stickPhysics!.camera!.project({ x: pose.x, y: pose.height, z: pose.z }),
+    start,
+  );
+  const touch = await multiTouch(page);
+  const first = { x: centre.x, y: centre.y, id: 1 };
+  await touch('touchStart', [first]);
+  for (let step = 1; step <= 4; step++) {
+    await touch('touchMove', [{ ...first, x: first.x + step * 5 }]);
+  }
+  const grabbed = { ...first, x: first.x + 20 };
+  const second = { x: grabbed.x + 40, y: grabbed.y, id: 2 };
+  await touch('touchStart', [grabbed, second]);
+  for (let step = 1; step <= 10; step++) {
+    const spread = step * 8;
+    await touch('touchMove', [
+      { ...grabbed, x: grabbed.x - spread },
+      { ...second, x: second.x + spread },
+    ]);
+  }
+  await touch('touchEnd', [{ ...grabbed, x: grabbed.x - 80 }]);
+  await touch('touchEnd', []);
+  const after = await settledCameraView(page);
+
+  // Zoomed in: spreading the fingers from 40 to 200 px apart shrinks the orbit a lot.
+  expect(after.distance).toBeLessThan(0.8 * before.distance);
+  // Not rotated (before #127 OrbitControls saw only the second finger and rotated with it).
+  const dot = after.x * before.x + after.y * before.y + after.z * before.z;
+  expect(dot).toBeGreaterThan(0.9999);
+  // The drag before the pinch was kept (the guard commits it), so the gizmo really had the finger.
+  await expect
+    .poll(async () => {
+      const moved = (await builder()).sticks[0]!.pose;
+      return Math.hypot(moved.x - start.x, moved.z - start.z);
+    })
+    .toBeGreaterThan(0.1);
+});
+
 test('@mobile the debug overlay has its own 44 px Close (#117)', async ({ page }) => {
   await openPanel(page, 'Playback');
   const toggle = page.getByRole('checkbox', { name: 'Show debug overlay' });

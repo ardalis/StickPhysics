@@ -106,7 +106,7 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
 
   /**
    * A woven bomb still loading tensions at its own μ; the user's settings apply once loading has
-   * ended (armed, or given up as unsettled, #84).
+   * ended (armed, given up as unsettled, #84, or relaxed, #143).
    */
   const loading = (scene: RemoteScene) => scene.weave?.phase === 'loading';
   /** The simulation applies them (holding them back while a woven bomb loads). */

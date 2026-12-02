@@ -8,8 +8,8 @@
  * `STICK_SIM_TUNING.settlingDampingRatio`) → `armed` (at rest; play damping: each stick's
  * definition ζ) or `unsettled` (still moving after {@link WEAVE_LOAD_MAX_SECONDS}; play damping,
  * nothing saved) or `relaxed` (at rest, but storing less than {@link RELAXED_ENERGY}: the sticks
- * slipped apart while loading, #143; play damping, nothing saved). Arming is therefore bounded, and a bomb that does not come to rest is
- * reported rather than waited on silently. Since #84's fix (ADR 001's Baumgarte amendment), the
+ * slipped apart while loading, #143; play damping, nothing saved). Arming is therefore bounded,
+ * and a bomb that does not come to rest, or holds nothing, is reported rather than armed. Since #84's fix (ADR 001's Baumgarte amendment), the
  * standard basket weave arms within 1.2–4.1 s under every layout perturbation measured, and
  * since #99's layout rule (`wovenSegmentCount`) the jumbo one does too. A custom stick's bomb
  * that does not come to rest is reported by the Explosion panel.
@@ -48,11 +48,16 @@ export { RELAXED_ENERGY };
 export const WEAVE_LOAD_MAX_SECONDS = 10;
 
 /**
- * What {@link WeaveLoader.capture} records: the settler's state, plain data, to pass back to
- * {@link WeaveLoader.restore} only. Its `phase` is the settler's (`settling` while the loader is
- * `loading`, `settled` once `armed`, `unsettled`).
+ * What {@link WeaveLoader.capture} records: the settler's state, plus whether the loader judged
+ * it relaxed, plain data, to pass back to {@link WeaveLoader.restore} only. Its `phase` is the
+ * settler's (`settling` while the loader is `loading`, `settled` once `armed` or `relaxed`,
+ * `unsettled`). The verdict is recorded rather than measured again on restore: a state saved at
+ * rest after the bomb went off stores nothing too, but it is the armed bomb's, not a relaxed one.
  */
-export type WeaveLoaderState = SettlerState;
+export interface WeaveLoaderState extends SettlerState {
+  /** Loading ended at rest storing nothing (#143). Absent: it did not (every shipped state). */
+  readonly relaxed?: boolean;
+}
 
 export interface WeaveLoaderOptions {
   /** The joints' damping ratio once loading ends. Default: each stick's ratio when the loader is made. */
@@ -140,16 +145,18 @@ export class WeaveLoader {
   }
 
   capture(): WeaveLoaderState {
-    return this.settler.capture();
+    const state = this.settler.capture();
+    return this.relaxed ? { ...state, relaxed: true } : state;
   }
 
   /**
-   * Re-applies a captured state (after a snapshot restore): the ramp and the damping. A state at
-   * rest is judged again by what the restored weave stores, so a relaxed one is not armed.
+   * Re-applies a captured state (after a snapshot restore): the ramp, the damping, and whether
+   * loading ended relaxed.
    */
   restore(state: WeaveLoaderState): void {
-    this.settler.restore(state);
-    this.relaxed = state.phase === 'settled' && this.storesNothing();
+    const { relaxed = false, ...settler } = state;
+    this.settler.restore(settler);
+    this.relaxed = relaxed && settler.phase === 'settled';
   }
 
   /**

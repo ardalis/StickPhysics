@@ -8,19 +8,19 @@ frozen and cached for the session as a settled state.
 
 ## Measurements (headless, loading to the end)
 
-| Bomb | Gravity m/s² | End | Stored at rest | Peak while loading |
-|---|---|---|---|---|
-| basket weave, standard | 9.81 | armed | 119.1 mJ | 193.8 mJ |
-| basket weave, jumbo | 9.81 | armed | 28.8 mJ | 42.1 mJ |
-| basket weave, mini | 9.81 | armed | 39.5 mJ | 58.3 mJ |
-| arrowhead, standard | 9.81 | armed | 226.0 mJ | 639.9 mJ |
-| arrowhead, standard | 5 | armed | 0.0000 mJ | 639.9 mJ |
-| arrowhead, standard | 1.62 | armed | 0.0000 mJ | 639.9 mJ |
-| arrowhead, mini | 9.81 | armed | 0.0000 mJ | 534.2 mJ |
-| arrowhead, jumbo | 9.81 | armed | 174.9 mJ | 757.8 mJ |
-| x-wing, standard | 9.81 | armed | 116.7 mJ | 150.7 mJ |
-| x-wing, mini | 9.81 | armed | 0.0000 mJ | 120.5 mJ |
-| x-wing, jumbo | 9.81 | armed | 80.7 mJ | 137.3 mJ |
+| Bomb                   | Gravity m/s² | End   | Stored at rest | Peak while loading |
+| ---------------------- | ------------ | ----- | -------------- | ------------------ |
+| basket weave, standard | 9.81         | armed | 119.1 mJ       | 193.8 mJ           |
+| basket weave, jumbo    | 9.81         | armed | 28.8 mJ        | 42.1 mJ            |
+| basket weave, mini     | 9.81         | armed | 39.5 mJ        | 58.3 mJ            |
+| arrowhead, standard    | 9.81         | armed | 226.0 mJ       | 639.9 mJ           |
+| arrowhead, standard    | 5            | armed | 0.0000 mJ      | 639.9 mJ           |
+| arrowhead, standard    | 1.62         | armed | 0.0000 mJ      | 639.9 mJ           |
+| arrowhead, mini        | 9.81         | armed | 0.0000 mJ      | 534.2 mJ           |
+| arrowhead, jumbo       | 9.81         | armed | 174.9 mJ       | 757.8 mJ           |
+| x-wing, standard       | 9.81         | armed | 116.7 mJ       | 150.7 mJ           |
+| x-wing, mini           | 9.81         | armed | 0.0000 mJ      | 120.5 mJ           |
+| x-wing, jumbo          | 9.81         | armed | 80.7 mJ        | 137.3 mJ           |
 
 Bombs that hold keep ≥ 28 mJ; the ones that came apart keep nothing measurable.
 
@@ -40,11 +40,13 @@ Bombs that hold keep ≥ 28 mJ; the ones that came apart keep nothing measurable
 
 ## Phase 1: simulation
 
-- [x] Move `RELAXED_ENERGY` to `src/sim/weave-loader.ts` (re-exported by `settle-format.ts`).
+- [x] Move `RELAXED_ENERGY` to `src/sim/relaxed-energy.ts` (no Jolt, so the UI can import it;
+      re-exported by `weave-loader.ts` and `settle-format.ts`).
 - [x] `SettleOutcome.relaxed?: boolean`.
 - [x] `WeaveLoader`: `relaxed` phase; own finish listeners; on the settler's finish at rest,
-      check `weave.elasticEnergy()` and report a relaxed outcome; `restore` re-checks a settled
-      state's energy so a restored relaxed state is not reported armed.
+      check `weave.elasticEnergy()` and report a relaxed outcome. The verdict is recorded in the
+      captured state (`WeaveLoaderState.relaxed`) and restored from it, not measured again
+      (review finding: a state saved after an explosion stores nothing too, but is armed).
 - [x] `settled-states-bake.ts` unchanged (already refuses anything but `armed`).
 
 ## Phase 2: UI
@@ -58,13 +60,18 @@ Bombs that hold keep ≥ 28 mJ; the ones that came apart keep nothing measurable
       outcome `settled: false, relaxed: true`, `onArmed` not called, nothing saved by `bind`.
       The standard basket weave still arms (existing tests).
 - [x] Unit (`settle-format.test.ts`): relaxed message.
-- [x] Worker (`sim-host-freeze.test.ts` or similar): a relaxed bomb is neither cached nor frozen.
+- [x] Worker (`sim-host-freeze.test.ts`): a relaxed bomb is neither cached nor frozen; a state
+      saved after an explosion resets to `armed` and frozen.
 
 ## Phase 4: independent review
 
-- [ ] Separate agent reviews the full diff (correctness, coverage, security, performance,
+- [x] Separate agent reviews the full diff (correctness, coverage, security, performance,
       accessibility); address significant findings.
+  - Fixed: restore re-measured energy, so a spent bomb saved and Reset became `relaxed` and
+    never froze again. Nits fixed: header wrap, `WeaveLoaderState` and phase comments.
+  - Not changed: no DOM test for the trigger panel's relaxed message (there is none for
+    `unsettled` either; the message itself is unit tested).
 
 ## Phase 5: verification
 
-- [ ] `npm run verify` passes.
+- [x] `npm run verify` passes.

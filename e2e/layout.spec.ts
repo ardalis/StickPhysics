@@ -143,3 +143,32 @@ test('the settings panel shrinks when the replay controls make the simulation pa
   await expect.poll(async () => (await sim(page).boundingBox())!.height).toBeGreaterThan(before);
   await expect.poll(() => gapAbove(page)).toBeGreaterThanOrEqual(PANEL_GAP_PX - 1);
 });
+
+// Very short desktop windows (#152): the stick panel (top right) stops above the Help button
+// (bottom right) with the 0.5rem gap, and scrolls instead of running under it.
+for (const height of [320, 240]) {
+  test(`at 1024×${height} the stick panel stops above the Help button (#152)`, async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height });
+    await page.goto('./');
+    await waitForSim(page);
+
+    const panel = page.getByRole('region', { name: 'Stick' });
+    const help = page.getByRole('button', { name: 'Help', exact: true });
+    await expect(panel).toBeVisible();
+    await expect(help).toBeVisible();
+    // Both heights are short enough that the cap applies; otherwise this checks nothing.
+    expect(await panel.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+
+    const panelBox = (await panel.boundingBox())!;
+    const helpBox = (await help.boundingBox())!;
+    expect(helpBox.y - (panelBox.y + panelBox.height)).toBeGreaterThanOrEqual(PANEL_GAP_PX - 1);
+    // Nothing covers the Help button.
+    expect(
+      await help.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + 2);
+        return hit !== null && (el === hit || el.contains(hit));
+      }),
+    ).toBe(true);
+  });
+}

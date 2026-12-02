@@ -834,18 +834,20 @@ body,
   outline-offset: 2px;
 }
 
-/* Wide screens: the debug overlay sits above the Help button, and the stick panel above both. */
+/* Wide screens: the debug overlay sits above the Help button, and the stick panel above both.
+   The stick panel's max-height is its content height, so it also subtracts the panel's own 1.5rem
+   vertical padding; without that its box ran 1rem under the Help button on short windows (#152). */
 @media (min-width: 40.0625rem) {
   .debug-overlay {
     bottom: calc(1rem + 44px + 0.5rem);
   }
 
   .stick-panel {
-    max-height: calc(100% - 2rem - 44px - 0.5rem);
+    max-height: calc(100% - 2rem - 44px - 0.5rem - 1.5rem);
   }
 
   #app:has(.debug-overlay:not([hidden])) .stick-panel {
-    max-height: calc(100% - 16rem - 44px - 0.5rem);
+    max-height: calc(100% - 16rem - 44px - 0.5rem - 1.5rem);
   }
 }
 

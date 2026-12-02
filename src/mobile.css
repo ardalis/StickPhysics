@@ -242,6 +242,9 @@
     bottom: auto;
     left: max(0.5rem, env(safe-area-inset-left));
     max-width: calc(100% - 44px - 2rem);
+    /* style.css caps it beside the stick panel on wide screens (#154); here it sits alone. */
+    max-height: none;
+    overflow-y: visible;
     font-size: 0.75rem;
   }
 

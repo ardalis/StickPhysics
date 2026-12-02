@@ -54,11 +54,25 @@ helper holds and releases the camera for a press.
 
 ## Phase 4: independent review
 
-- [ ] A separate agent (fresh context) reviews the full diff against #150: correctness, missed
+- [x] A separate agent (fresh context) reviews the full diff against #150: correctness, missed
       cases, tests, security, performance, accessibility.
-- [ ] Address every significant finding (or record why not here).
+- [x] Address every significant finding (or record why not here).
+
+Review outcome: no correctness, security, performance or accessibility problems; every way a
+press ends releases the hold, and the pinch guard still restores zoom/pan first.
+
+- Addressed: the gizmo e2e test had no positive control, and the poke test's control only showed
+  zoom reaching the view. Both now go through `expectInputsReachCamera`, which checks after the
+  release that the same inputs both zoom (orbit shrinks) and pan (target moves).
+- Not addressed (recorded): a finger gizmo drag that ends while a _mouse_ poke holds the camera
+  would release that hold (`releaseCamera` sets `enabled` too). It needs the poke tool switched on
+  mid gizmo drag and a mouse press at the same time; the gizmo is already blocked while the poke
+  tool is on. A hold counter would close it; not worth the complexity here.
+- Not addressed (pre-existing): while held, the wheel's default browser action is not prevented
+  (OrbitControls returns before `preventDefault`). Same as before #116 with `enabled = false`; the
+  page does not scroll.
 
 ## Phase 5: verification
 
-- [ ] `npm run verify` passes.
-- [ ] `npm run test:e2e` passes for the touched specs.
+- [x] `npm run verify` passes.
+- [x] `npm run test:e2e` passes for the touched specs.

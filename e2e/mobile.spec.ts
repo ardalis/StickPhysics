@@ -504,11 +504,28 @@ test('@mobile with Poke on, a finger held on a stick keeps a mouse and keys from
     ),
   ).toBeLessThan(1e-6);
 
-  // With the finger lifted the same inputs move the camera again: they did reach the view.
+  await expectInputsReachCamera(page, mouseAt, before, targetAfter);
+});
+
+/**
+ * With no press holding the camera, the inputs `tryToMoveCamera` sends do move it: they reach the
+ * view, so a still camera during a press was the hold's doing. Zoom (wheel, +) shrinks the orbit;
+ * pan (right-drag, arrows) moves its target.
+ */
+async function expectInputsReachCamera(
+  page: Page,
+  mouseAt: { x: number; y: number },
+  before: { distance: number },
+  targetBefore: { x: number; y: number; z: number },
+) {
   await tryToMoveCamera(page, mouseAt);
   const moved = await settledCameraView(page);
   expect(moved.distance).toBeLessThan(0.9 * before.distance);
-});
+  const target = await cameraTarget(page);
+  expect(
+    Math.hypot(target.x - targetBefore.x, target.y - targetBefore.y, target.z - targetBefore.z),
+  ).toBeGreaterThan(1e-4);
+}
 
 test('@mobile a finger dragging a gizmo handle keeps a mouse and keys from moving the camera (#150)', async ({
   page,
@@ -558,6 +575,7 @@ test('@mobile a finger dragging a gizmo handle keeps a mouse and keys from movin
       targetAfter.z - targetBefore.z,
     ),
   ).toBeLessThan(1e-6);
+  await expectInputsReachCamera(page, mouseAt, before, targetAfter);
 });
 
 test('@mobile a tap just outside a press point still releases it (#117)', async ({ page }) => {

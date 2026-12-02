@@ -444,6 +444,140 @@ test('@mobile with Poke on, a one-finger drag from a stick aims a poke and keeps
   expect(dot).toBeGreaterThan(0.999999);
 });
 
+/**
+ * Parks the mouse at `at` (before a finger lands: a mouse move during a touch press would also
+ * steer the poke rod) and focuses the view, so the keys reach the camera.
+ */
+async function readyOtherInputs(page: Page, at: { x: number; y: number }) {
+  await page.mouse.move(at.x, at.y);
+  await page.getByRole('application', { name: '3D stick bomb simulation view' }).focus();
+}
+
+/**
+ * On a touchscreen with a mouse and keyboard, everything else that moves the camera: the wheel, a
+ * right-button drag, the arrow keys (pan; Shift rotates) and the +/− zoom keys (#150). The mouse
+ * must already be parked over the view (`readyOtherInputs`).
+ */
+async function tryToMoveCamera(page: Page, at: { x: number; y: number }) {
+  await page.mouse.wheel(0, -400);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(at.x + 60, at.y + 40, { steps: 4 });
+  await page.mouse.up({ button: 'right' });
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('+');
+}
+
+/** The orbit target, render m. */
+const cameraTarget = (page: Page) => page.evaluate(() => window.__stickPhysics!.camera!.target);
+
+test('@mobile with Poke on, a finger held on a stick keeps a mouse and keys from moving the camera (#150)', async ({
+  page,
+}) => {
+  const before = await settledCameraView(page);
+  const targetBefore = await cameraTarget(page);
+  const target = await pokeOnAndAim(page);
+  // Off the sticks, above the one the finger presses.
+  const mouseAt = { x: target.x, y: target.y - 120 };
+  await readyOtherInputs(page, mouseAt);
+  const touch = await multiTouch(page);
+  await touch('touchStart', [{ x: target.x, y: target.y, id: 1 }]);
+  await tryToMoveCamera(page, mouseAt);
+  await touch('touchEnd', []);
+  // The press was a poke, so it really held the camera all along.
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke?.stick), {
+      timeout: 15_000,
+    })
+    .toBe(target.name);
+
+  const after = await settledCameraView(page);
+  expect(after.distance).toBeCloseTo(before.distance, 6);
+  const dot = after.x * before.x + after.y * before.y + after.z * before.z;
+  expect(dot).toBeGreaterThan(0.999999);
+  const targetAfter = await cameraTarget(page);
+  expect(
+    Math.hypot(
+      targetAfter.x - targetBefore.x,
+      targetAfter.y - targetBefore.y,
+      targetAfter.z - targetBefore.z,
+    ),
+  ).toBeLessThan(1e-6);
+
+  await expectInputsReachCamera(page, mouseAt, before, targetAfter);
+});
+
+/**
+ * With no press holding the camera, the inputs `tryToMoveCamera` sends do move it: they reach the
+ * view, so a still camera during a press was the hold's doing. Zoom (wheel, +) shrinks the orbit;
+ * pan (right-drag, arrows) moves its target.
+ */
+async function expectInputsReachCamera(
+  page: Page,
+  mouseAt: { x: number; y: number },
+  before: { distance: number },
+  targetBefore: { x: number; y: number; z: number },
+) {
+  await tryToMoveCamera(page, mouseAt);
+  const moved = await settledCameraView(page);
+  expect(moved.distance).toBeLessThan(0.9 * before.distance);
+  const target = await cameraTarget(page);
+  expect(
+    Math.hypot(target.x - targetBefore.x, target.y - targetBefore.y, target.z - targetBefore.z),
+  ).toBeGreaterThan(1e-4);
+}
+
+test('@mobile a finger dragging a gizmo handle keeps a mouse and keys from moving the camera (#150)', async ({
+  page,
+}) => {
+  await openPanel(page, 'Scene');
+  await page.getByRole('combobox', { name: 'Scene' }).selectOption({ label: 'Stick bomb builder' });
+  await page.getByRole('button', { name: 'Add stick' }).tap();
+  const builder = () => page.evaluate(() => window.__stickPhysics!.builder!);
+  await expect.poll(async () => (await builder()).selectedId).toBe('stick-1');
+  await closeButton(page).tap();
+  const before = await settledCameraView(page);
+  const targetBefore = await cameraTarget(page);
+  const start = (await builder()).sticks[0]!.pose;
+
+  // The finger grabs the stick at its centre (the move handle) and drags it past the tap slop.
+  const centre = await page.evaluate(
+    (pose) => window.__stickPhysics!.camera!.project({ x: pose.x, y: pose.height, z: pose.z }),
+    start,
+  );
+  const mouseAt = { x: centre.x, y: centre.y - 150 };
+  await readyOtherInputs(page, mouseAt);
+  const touch = await multiTouch(page);
+  const first = { x: centre.x, y: centre.y, id: 1 };
+  await touch('touchStart', [first]);
+  for (let step = 1; step <= 4; step++) {
+    await touch('touchMove', [{ ...first, x: first.x + step * 5 }]);
+  }
+  await tryToMoveCamera(page, mouseAt);
+  await touch('touchEnd', []);
+
+  // The drag moved the stick, so the gizmo really had the finger.
+  await expect
+    .poll(async () => {
+      const moved = (await builder()).sticks[0]!.pose;
+      return Math.hypot(moved.x - start.x, moved.z - start.z);
+    })
+    .toBeGreaterThan(0.1);
+  const after = await settledCameraView(page);
+  expect(after.distance).toBeCloseTo(before.distance, 6);
+  const dot = after.x * before.x + after.y * before.y + after.z * before.z;
+  expect(dot).toBeGreaterThan(0.999999);
+  const targetAfter = await cameraTarget(page);
+  expect(
+    Math.hypot(
+      targetAfter.x - targetBefore.x,
+      targetAfter.y - targetBefore.y,
+      targetAfter.z - targetBefore.z,
+    ),
+  ).toBeLessThan(1e-6);
+  await expectInputsReachCamera(page, mouseAt, before, targetAfter);
+});
+
 test('@mobile a tap just outside a press point still releases it (#117)', async ({ page }) => {
   test.setTimeout(HELD_TIMEOUT_MS + 30_000);
   await openPanel(page, 'Scene');

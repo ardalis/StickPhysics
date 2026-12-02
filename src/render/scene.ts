@@ -5,6 +5,7 @@ import type { StickSimParameters } from '../sim/stick-mapping';
 import { GROUND_HALF_SIZE } from '../sim/ground';
 import { lengthFromSim, lengthToSim } from '../sim/units';
 import { stressRatioPerRadian } from '../sim/tension';
+import { cameraZoomAllowed, holdCamera, releaseCamera } from './camera-hold';
 import { createGizmo } from './gizmo';
 import { createPokeRod } from './poke-rod';
 import { PokeStrike, type StrikePhase } from './poke-strike';
@@ -356,6 +357,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     );
   };
   const onZoomKey = (event: KeyboardEvent) => {
+    // Not while a poke or gizmo drag holds the camera (#150), just as OrbitControls' own keys.
+    if (!cameraZoomAllowed(controls)) return;
     // OrbitControls' dollyOut shrinks the orbit radius (moves closer) and dollyIn grows it.
     if (event.key === '+' || event.key === '=') controls.dollyOut(KEY_ZOOM_STEP);
     else if (event.key === '-' || event.key === '_') controls.dollyIn(KEY_ZOOM_STEP);
@@ -739,11 +742,10 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     const hit = stickUnder(event);
     if (!hit) return;
     // This press pokes; it does not move the camera. A finger stays known to OrbitControls with
-    // only rotation off (#116): if a second finger lands, the poke ends and OrbitControls pinches
-    // with both. A mouse turns the controls off, so no button or modifier pans during a poke.
+    // rotation, zoom and pan off (#116, #150): if a second finger lands, the poke ends and
+    // OrbitControls pinches with both. A mouse turns the controls off (see camera-hold.ts).
     const touch = event.pointerType === 'touch';
-    if (touch) controls.enableRotate = false;
-    else controls.enabled = false;
+    holdCamera(controls, touch);
     // Capture the pointer, so a release outside the canvas still ends the poke.
     try {
       canvas.setPointerCapture(event.pointerId);
@@ -810,8 +812,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     if (!poke) return;
     const id = poke.pointerId;
     poke = undefined;
-    controls.enabled = true;
-    controls.enableRotate = true;
+    releaseCamera(controls);
     if (keepCapture) return;
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
   };

@@ -150,3 +150,45 @@ test('the camera rotates and zooms from the keyboard', async ({ page }) => {
     1e-6,
   );
 });
+
+test('the +/− keys do not zoom while a mouse press pokes a stick (#150)', async ({ page }) => {
+  test.setTimeout(SETTLE_TIMEOUT_MS + 30_000);
+  const distance = () =>
+    page.evaluate(() => {
+      const c = window.__stickPhysics!.camera!;
+      const p = c.position;
+      const t = c.target;
+      return Math.hypot(p.x - t.x, p.y - t.y, p.z - t.z);
+    });
+  await page.getByRole('checkbox', { name: 'Poke tool' }).check();
+  // A finger or mouse aimed at a stick that is still settling lands where it was.
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.sim!.kineticEnergy), {
+      timeout: SETTLE_TIMEOUT_MS,
+    })
+    .toBeLessThan(1e-3);
+  const target = await page.evaluate(() => {
+    const h = window.__stickPhysics!;
+    const name = h.sim!.bodies[0]!.name.split('/')[0]!;
+    return { name, ...h.camera!.project(h.triggers!.segmentPosition(name, 4)!) };
+  });
+  await page.getByRole('application', { name: '3D stick bomb simulation view' }).focus();
+  const start = await distance();
+
+  await page.mouse.move(target.x, target.y);
+  await page.mouse.down();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('+');
+  await page.mouse.up();
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke?.stick), {
+      timeout: 15_000,
+    })
+    .toBe(target.name);
+  // Damping would carry a zoom on over a few frames: give it time to show.
+  await page.waitForTimeout(500);
+  expect(await distance()).toBeCloseTo(start, 6);
+
+  // After the release the keys zoom again (the view kept its focus).
+  for (let i = 0; i < 3; i++) await page.keyboard.press('+');
+  await expect.poll(distance).toBeLessThan(start * 0.9);
+});

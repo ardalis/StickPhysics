@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { lengthFromSim, lengthToSim } from '../sim/units';
+import { holdCamera, releaseCamera, type CameraInputSwitches } from './camera-hold';
 import { pickNear, TOUCH_PICK_RADIUS_PX } from './touch-pick';
 import {
   AngleSweep,
@@ -22,8 +23,9 @@ import {
  *
  * A press on a handle stops the orbit controls moving the camera until release and captures the
  * pointer, so a drag never also moves the camera; its listeners run in the capture phase, before
- * OrbitControls'. A mouse turns the controls off. A finger turns off only their rotation (#127),
- * so OrbitControls still tracks it (one finger only rotates, so it does nothing): if a second
+ * OrbitControls'. A mouse turns the controls off. A finger turns off only their rotation, zoom and
+ * pan (#127, #150; camera-hold.ts), so OrbitControls still tracks it (one finger only rotates, so it
+ * does nothing, and a wheel, mouse drag or arrow key cannot move the camera either): if a second
  * finger lands, the pinch guard ends the drag and OrbitControls pinches with both, as for a touch
  * poke (#116). While a drag runs, the stick's mesh is moved rigidly from where it was built to
  * where the drag puts it (a matrix on the mesh), so nothing is rebuilt until the release: the
@@ -37,7 +39,7 @@ export interface GizmoContext {
   readonly scene: THREE.Scene;
   readonly camera: THREE.Camera;
   readonly canvas: HTMLCanvasElement;
-  readonly controls: { enabled: boolean; enableRotate: boolean };
+  readonly controls: CameraInputSwitches;
   readonly raycaster: THREE.Raycaster;
   /** Aims `raycaster` through the pointer. */
   setRay(event: PointerEvent): void;
@@ -470,13 +472,11 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
     if (d.frame !== undefined) cancelAnimationFrame(d.frame);
     d.frame = undefined;
     drag = undefined;
-    if (d.touch) {
-      // OrbitControls captured this finger too: keep the capture, so a pinch the guard handed
-      // over still has both fingers (#127). Lifting the finger releases it.
-      controls.enableRotate = true;
-    } else {
-      controls.enabled = true;
-      if (canvas.hasPointerCapture(d.pointerId)) canvas.releasePointerCapture(d.pointerId);
+    releaseCamera(controls);
+    // OrbitControls captured a finger too: keep that capture, so a pinch the guard handed over
+    // still has both fingers (#127). Lifting the finger releases it.
+    if (!d.touch && canvas.hasPointerCapture(d.pointerId)) {
+      canvas.releasePointerCapture(d.pointerId);
     }
     restoreMesh(d.mesh);
     canvas.style.cursor = '';
@@ -511,10 +511,10 @@ export function createGizmo(ctx: GizmoContext): Gizmo {
           ? new AngleSweep(tiltAngleOf(target.pose.yaw, off.x, off.y, off.z))
           : undefined;
     // This press drags a handle; it does not move the camera. A finger stays known to
-    // OrbitControls with only rotation off (#127), so a second finger pinches with both.
+    // OrbitControls with rotation, zoom and pan off (#127, #150), so a second finger pinches
+    // with both.
     const touch = event.pointerType === 'touch';
-    if (touch) controls.enableRotate = false;
-    else controls.enabled = false;
+    holdCamera(controls, touch);
     try {
       canvas.setPointerCapture(event.pointerId);
     } catch {

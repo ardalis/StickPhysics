@@ -172,3 +172,84 @@ for (const height of [320, 240]) {
     ).toBe(true);
   });
 }
+
+/**
+ * The least height the stick panel keeps beside the debug overlay (#154), px: an 8rem box, or half
+ * the column between the 1rem top margin and the Help button (1rem + 44px + 0.5rem) less half the
+ * 0.5rem gap once the floor would take more than half (windows under about 328 px).
+ */
+function stickPanelAtLeast(height: number): number {
+  return Math.min(128, (height - 16 - (16 + 44 + 8) - PANEL_GAP_PX) / 2);
+}
+
+// Desktop windows with the debug overlay shown (#154): the stick panel (top right) stops the
+// 0.5rem gap above the overlay (bottom right), which stops above the Help button. The overlay
+// is measured, not estimated, and on short windows it scrolls instead of covering the stick panel
+// or running off the top, leaving the stick panel its floor (or half the column).
+for (const size of [
+  { width: 1280, height: 720 },
+  { width: 1024, height: 480 },
+  { width: 1024, height: 320 },
+  { width: 1024, height: 240 },
+]) {
+  test(`at ${size.width}×${size.height} with the debug overlay shown, the stick panel stops above it (#154)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: size.width, height: size.height });
+    await page.goto('./');
+    await waitForSim(page);
+
+    const panel = page.getByRole('region', { name: 'Stick' });
+    const overlay = page.getByRole('region', { name: 'Debug overlay' });
+    const help = page.getByRole('button', { name: 'Help', exact: true });
+    const toggle = page.getByRole('checkbox', { name: 'Show debug overlay' });
+    await toggle.scrollIntoViewIfNeeded();
+    await toggle.check();
+    await expect(overlay).toBeVisible();
+    await expect(panel).toBeVisible();
+
+    const gapBelowPanel = async () => {
+      const panelBox = (await panel.boundingBox())!;
+      const overlayBox = (await overlay.boundingBox())!;
+      return overlayBox.y - (panelBox.y + panelBox.height);
+    };
+    await expect.poll(gapBelowPanel).toBeGreaterThanOrEqual(PANEL_GAP_PX - 1);
+
+    const overlayBox = (await overlay.boundingBox())!;
+    const helpBox = (await help.boundingBox())!;
+    expect(overlayBox.y).toBeGreaterThanOrEqual(0);
+    expect(helpBox.y - (overlayBox.y + overlayBox.height)).toBeGreaterThanOrEqual(PANEL_GAP_PX - 1);
+    expect((await panel.boundingBox())!.height).toBeGreaterThanOrEqual(
+      stickPanelAtLeast(size.height) - 1,
+    );
+    // On the short windows the overlay is capped and scrolls; otherwise the cap goes untested.
+    if (size.height <= 320) {
+      expect(await overlay.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    }
+    // The stick panel's first control is on top (nothing covers it) once scrolled to.
+    const first = panel.locator('input:visible, button:visible, select:visible').first();
+    await first.scrollIntoViewIfNeeded();
+    expect(
+      await first.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return hit !== null && (el === hit || el.contains(hit));
+      }),
+    ).toBe(true);
+
+    // Hiding the overlay gives the stick panel back the room down to the Help button: where it
+    // was capped beside the overlay, it grows, and still stops above Help.
+    const capped = await panel.evaluate((el) => el.scrollHeight > el.clientHeight);
+    const cappedHeight = (await panel.boundingBox())!.height;
+    await toggle.scrollIntoViewIfNeeded();
+    await toggle.uncheck();
+    await expect(overlay).toBeHidden();
+    if (capped) {
+      await expect
+        .poll(async () => (await panel.boundingBox())!.height)
+        .toBeGreaterThan(cappedHeight + 1);
+    }
+    const panelBox = (await panel.boundingBox())!;
+    expect(helpBox.y - (panelBox.y + panelBox.height)).toBeGreaterThanOrEqual(PANEL_GAP_PX - 1);
+  });
+}

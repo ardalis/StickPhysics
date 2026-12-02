@@ -182,6 +182,26 @@ describe('SimHost freezing a settled scene', () => {
     },
   );
 
+  it(
+    'a bomb whose sticks slip apart while loading is neither frozen nor remembered (#143)',
+    { timeout: 300_000 },
+    () => {
+      create();
+      // The Arrowhead at Moon gravity comes to rest storing nothing.
+      load({ preset: 'arrowhead', gravitySI: 1.62 });
+      take();
+      const done = tickUntil((m) => m.snapshot!.weavePhase !== 'loading', 2000);
+      expect(done.snapshot).toMatchObject({ weavePhase: 'relaxed', frozen: false });
+      expect(done.snapshot!.savedTime).toBeUndefined();
+      expect(events(done, 'weaveFinished')).toMatchObject([
+        { outcome: { settled: false, relaxed: true } },
+      ]);
+      // Nothing was remembered: the next load of the same bomb settles again.
+      load({ preset: 'arrowhead', gravitySI: 1.62 });
+      expect(take().snapshot).toMatchObject({ weavePhase: 'loading', frozen: false });
+    },
+  );
+
   it('settles out of sight while paused, and stays paused', { timeout: 300_000 }, () => {
     create();
     load({ preset: 'basket-weave', gravitySI: UNBAKED_GRAVITY });

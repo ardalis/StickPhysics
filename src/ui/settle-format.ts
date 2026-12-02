@@ -3,15 +3,10 @@
  * ended. Pure functions, unit tested without a DOM.
  */
 import type { SettleOutcome } from '../sim/scene-settler';
-import { energyToSim } from '../sim/units';
+import { RELAXED_ENERGY } from '../sim/relaxed-energy';
 import { formatSpeed } from './debug-overlay';
 
-/**
- * Below this much stored energy a settled weave holds no tension worth an explosion, sim energy
- * (1 mJ). A tensioned 3 × 3 basket stores about 118 mJ; one with a crossing flipped relaxes to
- * under 0.1 mJ (#78).
- */
-export const RELAXED_ENERGY = energyToSim(0.001);
+export { RELAXED_ENERGY };
 
 /** "Settling… 1.2 s", shown next to the progress bar (one decimal, so it changes 10× a second). */
 export function formatSettling(seconds: number): string {
@@ -46,11 +41,12 @@ export function settleOutcomeMessage(
 
 /**
  * The Explosion panel's status line once the woven bomb has finished loading (#84): empty when it
- * armed (the bomb itself shows that), otherwise that it did not come to rest, naming the fastest
- * stick (`label`) if known.
+ * armed (the bomb itself shows that), that its sticks slipped apart when it came to rest relaxed
+ * (#143), otherwise that it did not come to rest, naming the fastest stick (`label`) if known.
  */
 export function wovenBombOutcomeMessage(outcome: SettleOutcome, label?: string): string {
   if (outcome.settled) return '';
+  if (outcome.relaxed) return WOVEN_BOMB_RELAXED;
   const who = label
     ? `${label} was still moving at ${formatSpeed(outcome.maxSpeed)}`
     : 'it was still moving';
@@ -68,6 +64,11 @@ export const WOVEN_BOMB_PREPARING = 'Preparing the bomb…';
 
 /** The Explosion panel's status line once a bomb prepared out of sight is armed (#131). */
 export const WOVEN_BOMB_ARMED = 'The bomb is armed: poke it or lower the friction to set it off.';
+
+/** The Explosion panel's status line once a woven bomb's sticks slipped apart while loading (#143). */
+export const WOVEN_BOMB_RELAXED =
+  'The sticks slipped apart while loading: this bomb does not hold with these settings, so it ' +
+  'is not armed. Reset loads it again.';
 
 /** The Explosion panel's status line while the woven bomb loads again after a Reset. */
 export const WOVEN_BOMB_RELOADING = 'Loading the bomb again…';

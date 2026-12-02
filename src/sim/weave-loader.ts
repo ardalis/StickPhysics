@@ -7,7 +7,8 @@
  * code), started at once. Phases: `loading` (the tension ramp, then settling, at
  * `STICK_SIM_TUNING.settlingDampingRatio`) → `armed` (at rest; play damping: each stick's
  * definition ζ) or `unsettled` (still moving after {@link WEAVE_LOAD_MAX_SECONDS}; play damping,
- * nothing saved). Arming is therefore bounded, and a bomb that does not come to rest is
+ * nothing saved) or `relaxed` (at rest, but storing less than {@link RELAXED_ENERGY}: the sticks
+ * slipped apart while loading, #143; play damping, nothing saved). Arming is therefore bounded, and a bomb that does not come to rest is
  * reported rather than waited on silently. Since #84's fix (ADR 001's Baumgarte amendment), the
  * standard basket weave arms within 1.2–4.1 s under every layout perturbation measured, and
  * since #99's layout rule (`wovenSegmentCount`) the jumbo one does too. A custom stick's bomb
@@ -21,6 +22,7 @@
  * Headless; sim units.
  */
 import type { EquilibriumOptions } from './equilibrium';
+import { RELAXED_ENERGY } from './relaxed-energy';
 import {
   SceneSettler,
   type BuildPhase,
@@ -33,7 +35,9 @@ import type { PhysicsWorld } from './world';
 
 export { WEAVE_TENSION_SECONDS } from './weave';
 
-export type WeavePhase = 'loading' | 'armed' | 'unsettled';
+export type WeavePhase = 'loading' | 'armed' | 'unsettled' | 'relaxed';
+
+export { RELAXED_ENERGY };
 
 /**
  * How long a woven bomb may take to load before it is reported as not coming to rest, s of sim
@@ -61,7 +65,7 @@ export interface WeaveLoaderOptions {
 const PHASES: Readonly<Record<BuildPhase, WeavePhase>> = {
   building: 'loading', // not reached: the loader starts settling at once and never goes back
   settling: 'loading',
-  settled: 'armed',
+  settled: 'armed', // or `relaxed`, when it stores nothing
   unsettled: 'unsettled',
 };
 
@@ -69,6 +73,9 @@ export class WeaveLoader {
   private readonly settler: SceneSettler;
   /** The state loading started from: what a Reset to the initial snapshot re-applies. */
   private readonly initial: WeaveLoaderState;
+  /** Whether the settler's `settled` state stores nothing (#143): the loader is `relaxed`. */
+  private relaxed = false;
+  private readonly finishListeners = new Set<(outcome: SettleOutcome) => void>();
 
   /** Starts loading at once. */
   constructor(
@@ -83,12 +90,18 @@ export class WeaveLoader {
       ...(options.equilibrium && { equilibrium: options.equilibrium }),
       maxSeconds: options.maxSeconds ?? WEAVE_LOAD_MAX_SECONDS,
     });
+    // Registered first, so the loader has judged the weave before anyone else hears of it.
+    this.settler.onFinish((outcome) => {
+      this.relaxed = outcome.settled && this.storesNothing();
+      const reported = this.outcome ?? outcome;
+      for (const listener of this.finishListeners) listener(reported);
+    });
     this.settler.startSettle();
     this.initial = this.settler.capture();
   }
 
   get phase(): WeavePhase {
-    return PHASES[this.settler.phase];
+    return this.relaxed ? 'relaxed' : PHASES[this.settler.phase];
   }
 
   get armed(): boolean {
@@ -100,9 +113,13 @@ export class WeaveLoader {
     return this.settler.maxSeconds;
   }
 
-  /** How loading ended (`armed` and `unsettled` only). */
+  /**
+   * How loading ended (`armed`, `unsettled` and `relaxed` only). A relaxed weave came to rest,
+   * but its outcome says `settled: false` (it is not armed) and `relaxed: true`.
+   */
   get outcome(): SettleOutcome | undefined {
-    return this.settler.outcome;
+    const outcome = this.settler.outcome;
+    return outcome && this.relaxed ? { ...outcome, settled: false, relaxed: true } : outcome;
   }
 
   /** Calls `listener` when the weave arms (after a reset, again each time). Returns an unsubscribe. */
@@ -113,20 +130,26 @@ export class WeaveLoader {
   }
 
   /**
-   * Calls `listener` on the frame loading ends, armed (`outcome.settled`) or not, after the
-   * damping has switched; after a reset, again each time. Returns an unsubscribe.
+   * Calls `listener` on the frame loading ends, armed (`outcome.settled`) or not (still moving,
+   * or `outcome.relaxed`), after the damping has switched; after a reset, again each time.
+   * Returns an unsubscribe.
    */
   onFinish(listener: (outcome: SettleOutcome) => void): () => void {
-    return this.settler.onFinish(listener);
+    this.finishListeners.add(listener);
+    return () => this.finishListeners.delete(listener);
   }
 
   capture(): WeaveLoaderState {
     return this.settler.capture();
   }
 
-  /** Re-applies a captured state (after a snapshot restore): the ramp and the damping. */
+  /**
+   * Re-applies a captured state (after a snapshot restore): the ramp and the damping. A state at
+   * rest is judged again by what the restored weave stores, so a relaxed one is not armed.
+   */
   restore(state: WeaveLoaderState): void {
     this.settler.restore(state);
+    this.relaxed = state.phase === 'settled' && this.storesNothing();
   }
 
   /**
@@ -153,6 +176,12 @@ export class WeaveLoader {
 
   /** Stops listening to the world. */
   dispose(): void {
+    this.finishListeners.clear();
     this.settler.dispose();
+  }
+
+  /** Whether the weave stores less than {@link RELAXED_ENERGY}. */
+  private storesNothing(): boolean {
+    return this.weave.elasticEnergy() < RELAXED_ENERGY;
   }
 }

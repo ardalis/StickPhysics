@@ -41,8 +41,9 @@ import {
   vec3,
   type Quat,
 } from './math';
-import { crossesWithin, planCrossing } from './scene-crossings';
+import { crossesWithin, planCrossing, planOverlap } from './scene-crossings';
 import type { SceneDescription } from './scene-description';
+import { OVERLAP_TOLERANCE } from './scene-overlaps';
 import {
   createStick,
   type CreateStickOptions,
@@ -446,8 +447,16 @@ export function xWingDesign(definition: StickDefinition = DEFAULT_STICK): WeaveD
  *   crossing's centre gap raised by its corner shortfall until that converges.
  *
  * Throws a `RangeError` if a listed pair does not cross within both sticks, or a pair that
- * crosses is not listed, or if no gentle bend weaves the sticks (see {@link steepestStick}).
- * Needs no Jolt.
+ * crosses is not listed, or two sticks that do not cross overlap in plan view (see below), or if
+ * no gentle bend weaves the sticks (see {@link steepestStick}). Needs no Jolt.
+ *
+ * Only crossings are planned. Two sticks lying along each other (a lengthwise lap, as the Spear's
+ * two centre sticks either side of a shared bar, #149), or one whose end reaches into another's
+ * side short of its centreline, overlap in plan view without crossing: nothing keeps them apart,
+ * and under tension they press face to face in a contact the plan knows nothing about (in the
+ * Spear, releases of up to 1.16× the energy stored). So a pair that does not cross must not
+ * overlap by more than `OVERLAP_TOLERANCE`, the builder's overlap warning's (#49), which side by
+ * side sticks just touching stay within.
  */
 export function planWeave(
   design: WeaveDesign,
@@ -485,6 +494,15 @@ export function planWeave(
         throw new RangeError(
           `${name(a)} and ${name(b)} are listed as crossing, but they do not cross`,
         );
+      }
+      if (!within) {
+        const footprint = (i: number) => ({ ...design.sticks[i]!, ...sizes[i]! });
+        if (planOverlap(footprint(a), footprint(b)) > OVERLAP_TOLERANCE) {
+          throw new RangeError(
+            `${name(a)} and ${name(b)} lie on each other without crossing, which a weave cannot ` +
+              'plan: move them apart, or turn one so they cross.',
+          );
+        }
       }
       if (within && spec) {
         crossings.push({ a, b, over: spec.over, sA: hit.s, sB: hit.u, cos: hit.cos });

@@ -15,6 +15,9 @@ weight: 4
   the five-stick Arrowhead that does (see [Amendment](#amendment-diagonal-bombs-120-121))
 - **Amended:** 2026-11-30, [#122](https://github.com/ardalis/StickPhysics/issues/122): the
   five-stick X-Wing holds by the same rule (see [Amendment](#the-x-wing-122))
+- **Amended:** 2026-12-03, [#120](https://github.com/ardalis/StickPhysics/issues/120): a real
+  4-stick bomb holds in this model only with its sticks gripping 2× harder, which it ships with
+  (see [Amendment](#amendment-the-4-stick-bomb-with-raised-friction-120))
 
 ## Context
 
@@ -366,9 +369,12 @@ crosses three sticks in a row, over-under-over, cannot, unless its neighbours ti
   3 radii × 64 orders; 173 are refused by `planWeave` (#129's 30° limit), and the other 19 store
   0.00 mJ. 21 random arrangements where all six pairs cross, × 64 orders: of the 376 plans that
   need a gentle bend, the 60 strongest all relax to 0.00 mJ. In the strongest (planned 400 mJ),
-  one stick slides 4.1 mm and lifts 8 mm, and the four end as a tilted straight stack. No
-  four-stick bomb ships; the measurements are on
-  [#120](https://github.com/ardalis/StickPhysics/issues/120#issuecomment-7289030081).
+  one stick slides 4.1 mm and lifts 8 mm, and the four end as a tilted straight stack. The
+  measurements are on
+  [#120](https://github.com/ardalis/StickPhysics/issues/120#issuecomment-7289030081). That search
+  missed the real bomb's shape (crossings near the tips, some at under 30°); see
+  [the 4-stick amendment](#amendment-the-4-stick-bomb-with-raised-friction-120), which ships one
+  with raised friction.
 - **The Arrowhead** (#121, `arrowheadDesign` in `weave.ts`): three sticks fanned from one apex,
   the centre one on top there, with a bar across the middle (under the outer sticks, over the
   centre one) and a bar across the bottom (the reverse). Each bar crosses three sticks. With
@@ -440,10 +446,51 @@ Arrowhead:
 - Jumbo sticks arm and release but do not hold still; mini sticks come apart (#142). Only the
   standard X-Wing's settled state ships.
 
+## Amendment: The 4-Stick Bomb With Raised Friction (#120)
+
+The owner photographed a real 4-stick bomb
+([#120](https://github.com/ardalis/StickPhysics/issues/120#issuecomment-7387935017)): every pair
+of sticks crosses, and each stick is in a three-point bend, held near both tips and near its
+middle. Three of its six contacts are tips resting on tips. Two of those cross past the sticks'
+ends in plan, which `planWeave` cannot plan, and two pairs meet at 22° and 31°. The earlier search
+required crossings ≥ 1.2 cm from an end at ≥ 30°, so it never tried this shape.
+
+Measured (headless, standard sticks, table, loaded like the woven bomb; the plan,
+[`docs/plans/2026-12-03-issue-120-four-stick-bomb.md`](../plans/2026-12-03-issue-120-four-stick-bomb.md),
+has the details):
+
+- Layouts near the photo with every crossing moved just inside both sticks are plannable (bends
+  under 30°). At μ 0.4 every one simulated relaxes to 0 mJ, and gravity at 50 m/s² does not help.
+- Raising the sticks' μ makes them hold: of 80 such layouts at μ 0.8 and 1.0, the one shipped
+  (`fourStickDesign`) arms in 2.3–2.9 s with 146–157 mJ in 19 of #84's 20 layouts (one is still
+  settling at the bound). It still arms at μ 0.5, but not at 0.4.
+- Once armed it needs much less: the stability readout's holding threshold is μ 0.32–0.40, and it
+  holds still at 1.5× that. Loading is what needs the grip: as the tension ramps, the sticks slide
+  and tilt towards a straight stack unless friction stops them early.
+
+**Decision.** The 4-stick bomb ships with its sticks' μs and μk at
+`FOUR_STICK_FRICTION_FACTOR` (2) times the Stick panel stick's (`fourStickDefinition`), on that bomb
+only. The default stick, the other bombs and the builder keep wood's 0.4. The raised μ stands in for
+what the model leaves out and the real bomb likely relies on: tips resting on a neighbour's face,
+and the sticks' width resisting tilt. `DemoScene` solves the ground's coefficient against the raised
+μ, so stick–ground pairs keep the surface's value, and the friction trigger starts from it.
+
+Alternatives: raising the default friction (#164) changes every bomb and its shipped state, and 0.8
+is high for dry wood; modelling tip contacts and face contact (#163) is the real fix but a model
+change of its own. Not shipping (the earlier outcome) leaves a bomb people build by hand out of the
+simulator.
+
+**Consequences.** The bomb is not a pure prediction of the model at wood's friction; the mode hint
+says its sticks grip twice as hard. When #163 lands, the factor should drop to 1 and its settled
+state be baked again. A 10 mN·s poke sets it off at the top bar's middle and at several tips.
+
 ## Related Links
 
-- Issues [#120](https://github.com/ardalis/StickPhysics/issues/120) (4-stick bomb, not shipped)
-  and [#121](https://github.com/ardalis/StickPhysics/issues/121) (Arrowhead), plan
+- Issues [#120](https://github.com/ardalis/StickPhysics/issues/120) (4-stick bomb, shipped with
+  raised friction; plan
+  [`docs/plans/2026-12-03-issue-120-four-stick-bomb.md`](../plans/2026-12-03-issue-120-four-stick-bomb.md);
+  follow-ups [#163](https://github.com/ardalis/StickPhysics/issues/163) and
+  [#164](https://github.com/ardalis/StickPhysics/issues/164)) and [#121](https://github.com/ardalis/StickPhysics/issues/121) (Arrowhead), plan
   [`docs/plans/2026-11-30-issue-121-arrowhead-bomb.md`](../plans/2026-11-30-issue-121-arrowhead-bomb.md)
 - Issue [#99](https://github.com/ardalis/StickPhysics/issues/99) (jumbo weave), plan
   [`docs/plans/2026-11-30-issue-099-jumbo-weave.md`](../plans/2026-11-30-issue-099-jumbo-weave.md)

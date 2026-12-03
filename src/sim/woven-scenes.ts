@@ -2,8 +2,8 @@
  * Woven scene descriptions (#14, story #3): a {@link SceneDescription} with crossings, which
  * `DemoScene` builds as a weave and the builder's Settle loads.
  *
- * The app's woven bomb preset is #15's (`'basket-weave'`, `DemoScene`; the Arrowhead, #121, and the
- * X-Wing, #122, are the other built-in bombs and have no description here), built from
+ * The app's woven bomb preset is #15's (`'basket-weave'`, `DemoScene`; the Arrowhead, #121, the X-Wing,
+ * #122, and the 4-stick bomb, #120, are the other built-in bombs and have no description here), built from
  * the same {@link basketWeave} layout and loaded live by `WeaveLoader`. It comes to rest within
  * 1.2–4.1 s under ±0.1 mm or 1e-9 changes to the layout (#84; before ADR 001's Baumgarte
  * amendment, from 1.5 s to never: `docs/plans/2026-11-30-issue-084-woven-settling.md`), and with

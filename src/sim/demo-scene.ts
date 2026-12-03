@@ -2,7 +2,7 @@
  * The app's scenes: a ground slab, gravity, and either one flexible stick, dropped onto the
  * ground (`'drop'`, the default) or held bent between three press points
  * (`'three-point-bend'`, #10), or a woven stick bomb loaded live (`'basket-weave'`, #15;
- * `'arrowhead'`, #121; `'x-wing'`, #122), or the
+ * `'arrowhead'`, #121; `'x-wing'`, #122; `'four-stick'`, #120), or the
  * sticks of a {@link SceneDescription} (`'builder'`, #12; woven descriptions, #14, are built as a
  * weave).
  *
@@ -31,6 +31,8 @@ import { DEFAULT_STICK, stickDefinitionToSI, type StickDefinition } from './stic
 import { STANDARD_GRAVITY_SI, accelerationFromSim, accelerationToSim } from './units';
 import {
   arrowheadDesign,
+  fourStickDefinition,
+  fourStickDesign,
   xWingDesign,
   buildWeave,
   createStickOnProfile,
@@ -114,7 +116,10 @@ export class DemoScene {
   readonly stickDefinition: StickDefinition;
   /** The press points holding the stick (three-point bend only). */
   readonly pressPoints: PressPoints | undefined;
-  /** Loads and arms the woven bomb (`basket-weave`, `arrowhead`, `x-wing`); see {@link WeaveLoader}. */
+  /**
+   * Loads and arms the woven bomb (`basket-weave`, `arrowhead`, `x-wing`, `four-stick`); see
+   * {@link WeaveLoader}.
+   */
   readonly weave: WeaveLoader | undefined;
   /**
    * The weave of a woven builder scene (#14): built stress-free; the builder's Settle
@@ -128,7 +133,11 @@ export class DemoScene {
    */
   readonly friction: StickFriction;
   private currentSurface: SurfaceId;
-  /** The stick's Jolt coefficient (its static μ, as `mapStickToSim` maps it). */
+  /**
+   * The sticks' Jolt coefficient (their static μ, as `mapStickToSim` maps it): the stick's own,
+   * or the 4-stick bomb's raised one (`fourStickDefinition`, #120), so the ground is solved
+   * against the μ the sticks were built with.
+   */
   private readonly stickFriction: number;
 
   constructor(options: DemoSceneOptions = {}) {
@@ -136,7 +145,11 @@ export class DemoScene {
     this.preset = options.preset ?? DEFAULT_PRESET;
     if (!isScenePreset(this.preset)) throw new RangeError(`Unknown preset: ${this.preset}`);
     this.stickDefinition = options.stick ?? DEMO_STICK.definition;
-    this.stickFriction = stickDefinitionToSI(this.stickDefinition).staticFriction; // validates
+    this.stickFriction = stickDefinitionToSI(
+      this.preset === 'four-stick'
+        ? fourStickDefinition(this.stickDefinition)
+        : this.stickDefinition,
+    ).staticFriction; // validates
     this.world = new PhysicsWorld({
       ...options.world,
       gravity: vec3(0, -accelerationToSim(validGravity(gravitySI)), 0),
@@ -234,12 +247,13 @@ export class DemoScene {
  * A built-in woven bomb for `definition` sticks: `wovenBombDesign`'s 3 × 3 layout
  * (`basket-weave`; `BASKET_WEAVE` for the standard stick: crossings three segment lengths apart,
  * each on a segment centre; a stick wider than its segments, such as jumbo, is woven on fewer,
- * longer ones, #99), `arrowheadDesign`'s (`arrowhead`, #121) or `xWingDesign`'s (`x-wing`,
- * #122). It is built bent and stress-free at the settling damping ratio, with a
- * {@link WeaveLoader} that tensions it and arms it at the definition's play damping. The woven
- * bomb is proven to arm and hold for the standard and jumbo sticks under layout perturbations
- * (`woven-bomb-*.test.ts`), the Arrowhead and the X-Wing for the standard stick
- * (`arrowhead-bomb.test.ts`, `x-wing-bomb.test.ts`); other sticks get the same layout rule, and
+ * longer ones, #99), `arrowheadDesign`'s (`arrowhead`, #121), `xWingDesign`'s (`x-wing`, #122)
+ * or `fourStickDesign`'s (`four-stick`, #120, whose sticks grip harder: `fourStickDefinition`).
+ * It is built bent and stress-free at the settling damping ratio, with a {@link WeaveLoader} that
+ * tensions it and arms it at the definition's play damping. The woven bomb is proven to arm and
+ * hold for the standard and jumbo sticks under layout perturbations (`woven-bomb-*.test.ts`), the
+ * Arrowhead, the X-Wing and the 4-stick bomb for the standard stick (`arrowhead-bomb.test.ts`,
+ * `x-wing-bomb.test.ts`, `four-stick-bomb.test.ts`); other sticks get the same layout rule, and
  * the loader reports one that does not come to rest.
  */
 function buildWovenBomb(
@@ -252,7 +266,9 @@ function buildWovenBomb(
       ? arrowheadDesign(definition)
       : preset === 'x-wing'
         ? xWingDesign(definition)
-        : wovenBombDesign(definition);
+        : preset === 'four-stick'
+          ? fourStickDesign(definition)
+          : wovenBombDesign(definition);
   const weave = buildWeave(world, design, {
     sim: {
       dampingRatio: STICK_SIM_TUNING.settlingDampingRatio,

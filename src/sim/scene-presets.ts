@@ -3,7 +3,7 @@
  * them before the Jolt chunk loads.
  */
 export type ScenePreset =
-  'drop' | 'three-point-bend' | 'basket-weave' | 'arrowhead' | 'x-wing' | 'builder';
+  'drop' | 'three-point-bend' | 'basket-weave' | 'arrowhead' | 'x-wing' | 'four-stick' | 'builder';
 
 export const SCENE_PRESETS: Readonly<Record<ScenePreset, { readonly label: string }>> =
   Object.freeze({
@@ -12,6 +12,7 @@ export const SCENE_PRESETS: Readonly<Record<ScenePreset, { readonly label: strin
     'basket-weave': Object.freeze({ label: 'Woven bomb (3 × 3)' }),
     arrowhead: Object.freeze({ label: 'Arrowhead bomb (5 sticks)' }),
     'x-wing': Object.freeze({ label: 'X-Wing bomb (5 sticks)' }),
+    'four-stick': Object.freeze({ label: '4-stick bomb' }),
     builder: Object.freeze({ label: 'Stick bomb builder' }),
   });
 
@@ -22,12 +23,16 @@ export function isScenePreset(value: string): value is ScenePreset {
 }
 
 /** The built-in woven bombs: loaded by settling (`WeaveLoader`, #15), shipped settled (#131). */
-export type WovenPreset = Extract<ScenePreset, 'basket-weave' | 'arrowhead' | 'x-wing'>;
+export type WovenPreset = Extract<
+  ScenePreset,
+  'basket-weave' | 'arrowhead' | 'x-wing' | 'four-stick'
+>;
 
 export const WOVEN_PRESETS: readonly WovenPreset[] = Object.freeze([
   'basket-weave',
   'arrowhead',
   'x-wing',
+  'four-stick',
 ]);
 
 export function isWovenPreset(preset: ScenePreset): preset is WovenPreset {

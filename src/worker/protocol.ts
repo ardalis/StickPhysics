@@ -161,7 +161,7 @@ export interface SceneInfo {
     | undefined;
   /** Size of a press point's capsule, cm (`PRESS_POINT_RADIUS`, `PRESS_POINT_HALF_LENGTH`). */
   readonly pressPointShape: { readonly radius: number; readonly halfLength: number };
-  /** A built-in woven bomb (`basket-weave`, `arrowhead`, `x-wing`) has a loader (#15, #121, #122). */
+  /** A built-in woven bomb (`basket-weave`, `arrowhead`, `x-wing`, `four-stick`) has a loader (#15, #121, #122, #120). */
   readonly hasWeaveLoader: boolean;
   /** A woven builder scene (#14): Settle loads its weave. */
   readonly builderWeave: boolean;

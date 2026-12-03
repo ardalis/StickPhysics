@@ -50,9 +50,12 @@ import {
   type SegmentPose,
   type SegmentedStick,
 } from './stick-body';
+import { fourStickDefinition } from './four-stick-friction';
 import { DEFAULT_STICK, type StickDefinition } from './stick-definition';
 import { mapStickToSim, wovenSegmentCount, type StickSimOptions } from './stick-mapping';
 import type { PhysicsSettings, PhysicsWorld } from './world';
+
+export { FOUR_STICK_FRICTION_FACTOR, fourStickDefinition } from './four-stick-friction';
 
 /** One stick of a weave, in plan view (the ground is the x–z plane, y up). */
 export interface WeaveStickSpec {
@@ -433,6 +436,75 @@ export function xWingDesign(definition: StickDefinition = DEFAULT_STICK): WeaveD
     { a: centre, b: bottom, over: bottom },
   ];
   return { name: 'x-wing', sticks, crossings, definition };
+}
+
+/**
+ * The 4-stick bomb's layout (#120): the owner's photo of a real one, with each stick moved up to
+ * 1 cm and turned up to 9° so every crossing lies inside both sticks (see `fourStickDesign`).
+ * Picked from 80 such layouts as the one that arms fastest and most consistently. Each stick's
+ * centre is a share of the stick length L from about the four centres' mean, and its heading is in
+ * rad (`WeaveStickSpec`); the photo's top is −z. The plan has the measurements:
+ * `docs/plans/2026-12-03-issue-120-four-stick-bomb.md`.
+ */
+export const FOUR_STICK_LAYOUT = Object.freeze({
+  /** Top left to the middle of the bottom bar, lying over the top bar's left end. */
+  falling: Object.freeze({ x: -0.0003, z: -0.0635, heading: -1.1824 }),
+  /** Across the top: its left end under `falling`'s, its right end under `bottom-bar`'s. */
+  topBar: Object.freeze({ x: 0.1386, z: -0.2221, heading: -0.6655 }),
+  /** Bottom left to just past the top bar's middle, crossing over `falling`. */
+  rising: Object.freeze({ x: -0.0517, z: 0.0897, heading: -2.1563 }),
+  /** Across the bottom: its ends over `rising`'s bottom end and the top bar's right end. */
+  bottomBar: Object.freeze({ x: 0.1091, z: 0.1956, heading: -2.7342 }),
+});
+
+/**
+ * The 4-stick bomb (#120) for `definition` sticks, as in the owner's photo: two sticks forming an
+ * X (`falling`, top left to bottom right, and `rising`, bottom left to top right, over it), a
+ * `top-bar` from the X's top-left end to the right, and a `bottom-bar` from there back to the X's
+ * bottom-left end. Every pair crosses, three of them near both sticks' ends:
+ *
+ * - `falling` over `top-bar` at their left ends, and over `bottom-bar`'s middle;
+ * - `top-bar` over `rising`'s top end, and under `bottom-bar`'s right end;
+ * - `rising` over `falling`, and under `bottom-bar`'s left end.
+ *
+ * So each stick is held in a three-point bend: pressed one way near its two tips and the other way
+ * near its middle. In the photo, the bars' right ends and the bottom bar's and `rising`'s left
+ * ends rest tip on tip, their centrelines crossing past the ends. Here its near-tip crossings lie
+ * 0.8–2.4 cm inside the sticks' ends on the standard stick, because `planWeave` plans crossings only
+ * (#163 would plan tips resting on each other).
+ *
+ * Its sticks are `fourStickDefinition`'s: they grip `FOUR_STICK_FRICTION_FACTOR`×
+ * harder than `definition`. The layout scales with the stick length.
+ *
+ * Measured with standard sticks (`four-stick-bomb.test.ts` and the plan): it arms in about 2.7 s
+ * with about 149 mJ stored. At the stick's own μ 0.4 it relaxes to straight; it still arms at
+ * μ 0.5. Over #84's 20 layout perturbations at μ 0.8, 19 arm in 2.3–2.9 s (146–157 mJ) and one is
+ * still settling at the 8 s bound.
+ */
+export function fourStickDesign(definition: StickDefinition = DEFAULT_STICK): WeaveDesign {
+  const { length } = mapStickToSim(definition);
+  const stick = (name: string, at: { x: number; z: number; heading: number }): WeaveStickSpec => ({
+    name,
+    center: { x: at.x * length, z: at.z * length },
+    heading: at.heading,
+  });
+  const L = FOUR_STICK_LAYOUT;
+  const sticks: WeaveStickSpec[] = [
+    stick('falling', L.falling),
+    stick('top-bar', L.topBar),
+    stick('rising', L.rising),
+    stick('bottom-bar', L.bottomBar),
+  ];
+  const [falling, top, rising, bottom] = [0, 1, 2, 3];
+  const crossings: WeaveCrossingSpec[] = [
+    { a: falling, b: top, over: falling },
+    { a: top, b: rising, over: top },
+    { a: falling, b: rising, over: rising },
+    { a: falling, b: bottom, over: falling },
+    { a: top, b: bottom, over: bottom },
+    { a: rising, b: bottom, over: bottom },
+  ];
+  return { name: 'four-stick', sticks, crossings, definition: fourStickDefinition(definition) };
 }
 
 /**

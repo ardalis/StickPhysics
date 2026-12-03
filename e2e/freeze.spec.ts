@@ -148,6 +148,31 @@ test('the X-Wing loads armed and frozen from its shipped state, and a poke sets 
     .toBeLessThan(0.05 * armed.elastic);
 });
 
+test('the 4-stick bomb loads armed and frozen from its shipped state, and a poke sets it off (#120)', async ({
+  page,
+}) => {
+  test.setTimeout(ARM_TIMEOUT_MS + RELEASE_TIMEOUT_MS);
+  await page.getByRole('combobox', { name: 'Scene' }).selectOption({ label: '4-stick bomb' });
+  await expect
+    .poll(
+      async () => {
+        const b = await bomb(page);
+        return b.preset === 'four-stick' && b.weavePhase === 'armed' && b.frozen;
+      },
+      { timeout: ARM_TIMEOUT_MS },
+    )
+    .toBe(true);
+  const armed = await bomb(page);
+  expect(armed.positions).toHaveLength(4 * 9); // four sticks of nine segments
+  expect(armed.elastic).toBeGreaterThan(1000); // ≈ 149 mJ = 1490 sim units
+
+  // The top bar's middle, where it lies over `rising`'s top end (`four-stick-bomb.test.ts`).
+  expect(await page.evaluate(() => window.__stickPhysics!.triggers!.poke('top-bar', 4))).toBe(true);
+  await expect
+    .poll(async () => (await bomb(page)).elastic, { timeout: RELEASE_TIMEOUT_MS })
+    .toBeLessThan(0.05 * armed.elastic);
+});
+
 test('outside debug mode a bomb that has to settle never moves on screen; debug mode shows it', async ({
   page,
 }) => {

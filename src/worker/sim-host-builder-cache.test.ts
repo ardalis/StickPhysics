@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { SEGMENT_POSE_STRIDE } from '../sim/pose-buffer';
 import { addStick, EMPTY_SCENE, type SceneDescription } from '../sim/scene-description';
 import { DEFAULT_STICK, STICK_PRESETS } from '../sim/stick-definition';
+import { basketWeaveDescription } from '../sim/woven-scenes';
 import type { Command, HostEvent, StateMessage } from './protocol';
 import { SimHost } from './sim-host';
 
@@ -190,6 +191,44 @@ describe("SimHost reusing a builder scene's settled state (#136)", () => {
     expect(events(take(), 'poked')).toHaveLength(1);
     tickUntil(settled, 200);
 
+    send({ type: 'overlay', on: false });
+    expect(loadAndSettle(options).snapshot!.build).toMatchObject({ phase: 'settling' });
+  });
+
+  it(
+    'a woven build settles again at once, loaded, with the same stored energy',
+    { timeout: 300_000 },
+    () => {
+      create();
+      const options = {
+        preset: 'builder' as const,
+        description: basketWeaveDescription(STICK_PRESETS.standard),
+      };
+      const first = settleFresh(options);
+      const [firstEvent] = events(first, 'settled');
+      expect(firstEvent).toMatchObject({ outcome: { settled: true } });
+      const firstBytes = worldBytes();
+
+      const again = loadAndSettle(options);
+      expect(again.snapshot).toMatchObject({ frozen: true, build: { phase: 'settled' } });
+      expect(events(again, 'settled')).toEqual([{ ...firstEvent, sceneId }]);
+      expect(again.snapshot!.stats.elasticEnergy).toBe(first.snapshot!.stats.elasticEnergy);
+      expect(worldBytes()).toEqual(firstBytes);
+    },
+  );
+
+  it('a Settle run partly under other settings is not remembered', () => {
+    create();
+    send({ type: 'overlay', on: true });
+    const options = { preset: 'builder' as const, description: oneStick() };
+    load(options);
+    take();
+    send({ type: 'settle', sceneId });
+    take();
+    host.tick(0.1);
+    // Gravity changed and changed back mid-Settle: the key is the same at both ends.
+    send({ type: 'gravity', gravitySI: 5 }, { type: 'gravity', gravitySI: 9.81 });
+    tickUntil(settled, 200);
     send({ type: 'overlay', on: false });
     expect(loadAndSettle(options).snapshot!.build).toMatchObject({ phase: 'settling' });
   });

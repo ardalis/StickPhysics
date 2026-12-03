@@ -357,7 +357,11 @@ export class SimHost {
       this.friction = { global: command.global, overrides: command.overrides };
       if (this.hosted) {
         // Lowering (or raising) friction changes the scene; the same settings again do not.
-        if (this.effectiveFriction() !== before) this.thaw(this.hosted);
+        if (this.effectiveFriction() !== before) {
+          this.thaw(this.hosted);
+          // A builder Settle that ran partly under other friction is not the key's (#136).
+          this.hosted.settleKey = undefined;
+        }
         this.applyFriction(this.hosted);
       }
       return;
@@ -398,11 +402,17 @@ export class SimHost {
         controller.timeScale = command.value;
         break;
       case 'surface':
-        if (command.surface !== demo.surface) this.thaw(h);
+        if (command.surface !== demo.surface) {
+          this.thaw(h);
+          h.settleKey = undefined;
+        }
         demo.setSurface(command.surface);
         break;
       case 'gravity':
-        if (command.gravitySI !== demo.gravitySI) this.thaw(h);
+        if (command.gravitySI !== demo.gravitySI) {
+          this.thaw(h);
+          h.settleKey = undefined;
+        }
         demo.setGravitySI(command.gravitySI);
         break;
       case 'poke':
@@ -643,7 +653,7 @@ export class SimHost {
       key === undefined || this.overlay ? undefined : this.builderSettledStates.get(key);
     if (stored) {
       const { world, settler: state } = decodeSettledState(stored);
-      if (demo.world.restoreSerializedState(world) && state.outcome) {
+      if (state.outcome && demo.world.restoreSerializedState(world)) {
         settler.restore(state);
         controller.markRestored();
         // The recording led to the build, not to this state.

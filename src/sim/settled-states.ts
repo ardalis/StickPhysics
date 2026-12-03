@@ -12,6 +12,7 @@
  *
  * Headless; plain data in, plain data out.
  */
+import type { SceneDescription } from './scene-description';
 import type { SceneLoadOptions } from './scene-load';
 import { isWovenPreset } from './scene-presets';
 import type { SettlerState } from './scene-settler';
@@ -55,6 +56,38 @@ export function settledStateKey(scene: SettledStateScene): string | undefined {
     stick,
     surface: scene.surface,
     gravitySI: scene.gravitySI,
+  });
+}
+
+/**
+ * What shapes a builder scene's Settle (#136): the description, the scene's stick (its ground
+ * friction is solved against it), surface, gravity and the user's friction settings, which the
+ * builder settles under (unlike a woven bomb, which loads at each stick's own μ).
+ */
+export interface BuilderSettledStateScene {
+  readonly description: SceneDescription;
+  readonly stickDefinition: StickDefinition;
+  readonly surface: NonNullable<SceneLoadOptions['surface']>;
+  readonly gravitySI: number;
+  /** The friction settings as plain data (the worker's `HostSettings['friction']`). */
+  readonly friction: unknown;
+}
+
+/**
+ * The key a builder scene's settled state is stored under (#136). As {@link settledStateKey},
+ * the scene stick's name is left out; a description's own stick names are kept (a miss at worst).
+ */
+export function builderSettledStateKey(scene: BuilderSettledStateScene): string {
+  const stick: Record<string, unknown> = { ...scene.stickDefinition };
+  delete stick['name'];
+  return stableStringify({
+    format: SETTLED_STATE_FORMAT,
+    preset: 'builder',
+    description: scene.description,
+    stick,
+    surface: scene.surface,
+    gravitySI: scene.gravitySI,
+    friction: scene.friction,
   });
 }
 

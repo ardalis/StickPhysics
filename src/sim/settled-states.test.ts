@@ -7,6 +7,7 @@ import { DEFAULT_REST_SPEED, EquilibriumDetector } from './equilibrium';
 import { pokeStick } from './poke';
 import {
   SettledStateCache,
+  builderSettledStateKey,
   decodeSettledState,
   encodeSettledState,
   fromBase64,
@@ -16,6 +17,7 @@ import {
 } from './settled-states';
 import { BAKED_SETTLED_STATES } from './settled-states.data';
 import { BAKED_BOMBS, bakeWovenBomb, type BakedBomb } from './settled-states-bake';
+import { addStick, EMPTY_SCENE } from './scene-description';
 import { WOVEN_PRESETS } from './scene-presets';
 import { STICK_PRESETS } from './stick-definition';
 import { impulseToSim } from './units';
@@ -104,6 +106,56 @@ describe('settledStateKey', () => {
   it('is undefined for scenes that do not settle at load', () => {
     expect(settledStateKey({ ...scene, preset: 'builder' })).toBeUndefined();
     expect(settledStateKey({ ...scene, preset: 'three-point-bend' })).toBeUndefined();
+  });
+});
+
+describe('builderSettledStateKey (#136)', () => {
+  const scene = {
+    description: addStick(EMPTY_SCENE, STICK_PRESETS.standard).scene,
+    stickDefinition: STICK_PRESETS.standard,
+    surface: 'table' as const,
+    gravitySI: 9.81,
+    friction: { global: undefined, overrides: [] },
+  };
+
+  it('is the same for equal scenes, however their objects order their keys', () => {
+    const reordered = {
+      friction: { overrides: [], global: undefined },
+      gravitySI: 9.81,
+      surface: 'table' as const,
+      stickDefinition: { ...STICK_PRESETS.standard },
+      description: JSON.parse(JSON.stringify(scene.description)) as typeof scene.description,
+    };
+    expect(builderSettledStateKey(reordered)).toBe(builderSettledStateKey(scene));
+  });
+
+  it('covers the description, stick values, surface, gravity and friction, not the stick name', () => {
+    const key = builderSettledStateKey(scene);
+    expect(
+      builderSettledStateKey({
+        ...scene,
+        stickDefinition: { ...scene.stickDefinition, name: 'Mine' },
+      }),
+    ).toBe(key);
+    const moved = {
+      ...scene.description,
+      sticks: scene.description.sticks.map((s) => ({ ...s, pose: { ...s.pose, x: s.pose.x + 1 } })),
+    };
+    const variants = [
+      { ...scene, description: moved },
+      { ...scene, stickDefinition: { ...scene.stickDefinition, staticFriction: 0.5 } },
+      { ...scene, surface: 'carpet' as const },
+      { ...scene, gravitySI: 9.8 },
+      { ...scene, friction: { global: 0.2, overrides: [] } },
+    ];
+    const keys = variants.map(builderSettledStateKey);
+    for (const k of keys) expect(k).not.toBe(key);
+    expect(new Set(keys).size).toBe(variants.length);
+  });
+
+  it('never collides with a woven bomb’s key', () => {
+    const woven = WOVEN_PRESETS.map((preset) => settledStateKey({ ...scene, preset }));
+    expect(woven).not.toContain(builderSettledStateKey(scene));
   });
 });
 

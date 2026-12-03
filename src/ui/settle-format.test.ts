@@ -4,6 +4,7 @@ import {
   RELAXED_ENERGY,
   formatSettling,
   settleOutcomeMessage,
+  WOVEN_BOMB_RELAXED,
   wovenBombOutcomeMessage,
 } from './settle-format';
 
@@ -74,6 +75,17 @@ describe('wovenBombOutcomeMessage', () => {
     expect(message).toMatch(
       /^The bomb did not come to rest within 10\.0 s \(column-1 was still moving at 12 mm\/s\)/,
     );
+    expect(message).toContain('not armed');
+    expect(message).toContain('Reset loads it again');
+  });
+
+  it('says a bomb whose sticks slipped apart while loading is not armed (#143)', () => {
+    const message = wovenBombOutcomeMessage(
+      { settled: false, relaxed: true, seconds: 4.3, maxSpeed: 0.01, fastestStick: 2 },
+      'column-1',
+    );
+    expect(message).toBe(WOVEN_BOMB_RELAXED);
+    expect(message).toMatch(/^The sticks slipped apart while loading/);
     expect(message).toContain('not armed');
     expect(message).toContain('Reset loads it again');
   });

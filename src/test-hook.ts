@@ -77,7 +77,7 @@ export interface SimTestHook {
   readonly sticks: readonly StickSnapshot[];
   /** Stability readout (#13); tracked only while the debug overlay is shown. */
   readonly stability: StabilitySnapshot | undefined;
-  /** The woven bomb's loading phase (`basket-weave`, `arrowhead` and `x-wing` scenes only, #15, #121, #122): `unsettled` if it gave up (#84). */
+  /** The woven bomb's loading phase (`basket-weave`, `arrowhead` and `x-wing` scenes only, #15, #121, #122): `unsettled` if it gave up (#84), `relaxed` if its sticks slipped apart (#143). */
   readonly weavePhase: WeavePhase | undefined;
   /** Settled and frozen (#131): no physics step runs, so `frameCount` and the poses stay put. */
   readonly frozen: boolean;

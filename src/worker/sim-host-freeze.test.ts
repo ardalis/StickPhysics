@@ -108,6 +108,28 @@ describe('SimHost freezing a settled scene', () => {
   );
 
   it(
+    'saved after it went off, Reset returns to that spent bomb frozen and still armed, not relaxed',
+    { timeout: 300_000 },
+    () => {
+      create();
+      load({ preset: 'basket-weave' });
+      pokeRow2(take());
+      take();
+      const spent = tickUntil((m) => m.snapshot!.frozen, 2000);
+      send({ type: 'save' });
+      take();
+      // A step thaws it and moves it on, so the Reset has something to restore.
+      send({ type: 'pause' }, { type: 'step' });
+      expect(take().snapshot!.frozen).toBe(false);
+      send({ type: 'reset' });
+      const reset = take();
+      // The verdict is the one recorded at arming (#143), not measured again from the spent sticks.
+      expect(reset.snapshot).toMatchObject({ weavePhase: 'armed', frozen: true });
+      expect(reset.snapshot!.frameCount).toBe(spent.snapshot!.frameCount);
+    },
+  );
+
+  it(
     'a friction change thaws it, and it freezes again once back at rest; the same one does not',
     { timeout: 120_000 },
     () => {
@@ -179,6 +201,26 @@ describe('SimHost freezing a settled scene', () => {
       expect(again.snapshot).toMatchObject({ weavePhase: 'armed', frozen: true });
       expect(again.snapshot!.frameCount).toBe(last.snapshot!.frameCount);
       expect(shown(again)).toEqual(shown(last));
+    },
+  );
+
+  it(
+    'a bomb whose sticks slip apart while loading is neither frozen nor remembered (#143)',
+    { timeout: 300_000 },
+    () => {
+      create();
+      // The Arrowhead at Moon gravity comes to rest storing nothing.
+      load({ preset: 'arrowhead', gravitySI: 1.62 });
+      take();
+      const done = tickUntil((m) => m.snapshot!.weavePhase !== 'loading', 2000);
+      expect(done.snapshot).toMatchObject({ weavePhase: 'relaxed', frozen: false });
+      expect(done.snapshot!.savedTime).toBeUndefined();
+      expect(events(done, 'weaveFinished')).toMatchObject([
+        { outcome: { settled: false, relaxed: true } },
+      ]);
+      // Nothing was remembered: the next load of the same bomb settles again.
+      load({ preset: 'arrowhead', gravitySI: 1.62 });
+      expect(take().snapshot).toMatchObject({ weavePhase: 'loading', frozen: false });
     },
   );
 

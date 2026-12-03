@@ -12,7 +12,12 @@ import { STICK_SIM_TUNING } from './stick-mapping';
 import { relativeError } from './testing/helpers';
 import { energyToSim } from './units';
 import { BASKET_WEAVE, buildWeave } from './weave';
-import { WEAVE_LOAD_MAX_SECONDS, WEAVE_TENSION_SECONDS, WeaveLoader } from './weave-loader';
+import {
+  RELAXED_ENERGY,
+  WEAVE_LOAD_MAX_SECONDS,
+  WEAVE_TENSION_SECONDS,
+  WeaveLoader,
+} from './weave-loader';
 import { PhysicsWorld } from './world';
 
 /** The bomb arms within this long, s of sim time (measured 3.3 s; 2.7–3.7 s perturbed, #84). */
@@ -162,4 +167,50 @@ describe('a woven bomb that does not come to rest in time', () => {
       world.dispose();
     }
   }, 120_000);
+});
+
+describe('a woven bomb whose sticks slip apart while loading (#143)', () => {
+  // The Arrowhead at Moon gravity comes to rest at about 4.3 s storing nothing (measured).
+  it('ends relaxed, not armed: says so once, saves nothing, and Reset loads it again', () => {
+    const scene = new DemoScene({ preset: 'arrowhead', gravitySI: 1.62 });
+    const controller = new SimController(scene.world, { paused: true, countContacts: false });
+    const loader = scene.weave!;
+    try {
+      loader.bind(controller);
+      const finished: SettleOutcome[] = [];
+      let armedCalls = 0;
+      loader.onFinish((o) => finished.push(o));
+      loader.onArmed(() => armedCalls++);
+      const frames = Math.round(WEAVE_LOAD_MAX_SECONDS / scene.world.frameDt) + 10;
+      for (let i = 0; i < frames && loader.phase === 'loading'; i++) controller.stepOnce();
+
+      expect(loader.phase).toBe('relaxed');
+      expect(loader.armed).toBe(false);
+      expect(loader.weave.elasticEnergy()).toBeLessThan(RELAXED_ENERGY);
+      expect(finished).toHaveLength(1);
+      expect(finished[0]).toMatchObject({ settled: false, relaxed: true });
+      expect(finished[0]!.seconds).toBeLessThan(WEAVE_LOAD_MAX_SECONDS); // it came to rest
+      expect(loader.outcome).toEqual(finished[0]);
+      expect(armedCalls).toBe(0);
+      expect(controller.hasSavedState).toBe(false);
+      for (const s of loader.weave.sticks) expect(s.dampingRatio).toBe(DEFAULT_STICK.dampingRatio);
+
+      // A state captured now and restored over the relaxed weave is still relaxed, not armed.
+      loader.restore(loader.capture());
+      expect(loader.phase).toBe('relaxed');
+
+      expect(controller.reset()).toBe('initial');
+      expect(loader.phase).toBe('loading');
+      expect(loader.outcome).toBeUndefined();
+    } finally {
+      controller.dispose();
+      scene.dispose();
+    }
+  }, 120_000);
+
+  it('a loaded bomb stores far more than the relaxed floor', () => {
+    // The armed basket weave from `beforeAll` (about 118 mJ): the floor is far below any that holds.
+    expect(scene.weave!.phase).toBe('armed');
+    expect(elastic()).toBeGreaterThan(20 * RELAXED_ENERGY);
+  });
 });

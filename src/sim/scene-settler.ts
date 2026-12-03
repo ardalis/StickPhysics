@@ -85,8 +85,16 @@ export interface SettleOptions {
 
 /** How a Settle ended. Plain data. */
 export interface SettleOutcome {
-  /** The structure came to rest; false when {@link SettleOptions.maxSeconds} ran out first. */
+  /**
+   * The structure came to rest; false when {@link SettleOptions.maxSeconds} ran out first. A
+   * woven bomb's loader (`WeaveLoader`) also reports false for a weave that came to rest relaxed.
+   */
   readonly settled: boolean;
+  /**
+   * Set by `WeaveLoader` only (#143): the weave came to rest but stores almost nothing (under
+   * `RELAXED_ENERGY`), because its sticks slipped apart while loading. It is not armed.
+   */
+  readonly relaxed?: boolean;
   /** How long settling ran, s of sim time. */
   readonly seconds: number;
   /** The fastest segment's peak point speed in the last frame, cm/s. */

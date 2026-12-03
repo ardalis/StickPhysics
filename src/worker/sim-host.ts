@@ -711,7 +711,7 @@ export class SimHost {
 
   /**
    * The user's friction settings on `h`'s sticks: a woven bomb still loading tensions at its own
-   * μ; the settings apply once loading has ended (armed, or given up as unsettled, #84).
+   * μ; the settings apply once loading has ended (armed, given up as unsettled, #84, or relaxed, #143).
    */
   private applyFriction(h: HostedScene): void {
     const hold = h.demo.weave?.phase === 'loading';

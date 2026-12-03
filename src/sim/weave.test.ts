@@ -27,6 +27,7 @@ import {
   slopeAt,
   weaveDesignFromDescription,
   wovenBombDesign,
+  fourStickDesign,
   xWingDesign,
   type Weave,
   type WeaveCrossingSpec,
@@ -579,6 +580,7 @@ describe('planWeave refuses sticks lying on each other without crossing (#149)',
         wovenBombDesign(definition),
         arrowheadDesign(definition),
         xWingDesign(definition),
+        fourStickDesign(definition),
       ]) {
         for (const perturbation of WEAVE_PERTURBATIONS) {
           const design = perturbedDesign(base, perturbation);

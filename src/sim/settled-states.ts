@@ -12,6 +12,7 @@
  *
  * Headless; plain data in, plain data out.
  */
+import { fourStickDefinition } from './four-stick-friction';
 import type { SceneDescription } from './scene-description';
 import type { SceneLoadOptions } from './scene-load';
 import { isWovenPreset } from './scene-presets';
@@ -41,14 +42,21 @@ export interface SettledStateScene {
 
 /**
  * The key a scene's settled state is stored under, or undefined for a scene that has none (only
- * the built-in woven bombs, `basket-weave`, `arrowhead` and `x-wing`, load by settling at build). The
- * stick's name does not change the physics and is left out, so a custom stick with a preset's
- * values shares its state.
+ * the built-in woven bombs, `basket-weave`, `arrowhead`, `x-wing` and `four-stick`, load by
+ * settling at build). The stick's name does not change the physics and is left out, so a custom
+ * stick with a preset's values shares its state. For `four-stick` the stick is the one its sticks
+ * are built as (`fourStickDefinition`).
  */
 export function settledStateKey(scene: SettledStateScene): string | undefined {
   if (!isWovenPreset(scene.preset)) return undefined;
   // The name does not change the physics: a custom stick with a preset's values shares its state.
-  const stick: Record<string, unknown> = { ...scene.stickDefinition };
+  // The 4-stick bomb's sticks grip harder than the scene's stick (#120): the key holds the μ they
+  // are built with, so changing `FOUR_STICK_FRICTION_FACTOR` invalidates its shipped state.
+  const stick: Record<string, unknown> = {
+    ...(scene.preset === 'four-stick'
+      ? fourStickDefinition(scene.stickDefinition)
+      : scene.stickDefinition),
+  };
   delete stick['name'];
   return stableStringify({
     format: SETTLED_STATE_FORMAT,

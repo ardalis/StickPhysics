@@ -20,13 +20,14 @@ export interface BakedBomb {
 /**
  * The bombs whose armed states ship: the woven bomb with standard and jumbo sticks (#131), and the
  * Arrowhead with standard sticks (#121; jumbo and mini sticks do not make a working Arrowhead),
- * and the X-Wing with standard sticks (#122).
+ * the X-Wing with standard sticks (#122), and the 4-stick bomb with standard sticks (#120).
  */
 export const BAKED_BOMBS: readonly BakedBomb[] = Object.freeze([
   { preset: 'basket-weave', stick: 'standard' },
   { preset: 'basket-weave', stick: 'jumbo' },
   { preset: 'arrowhead', stick: 'standard' },
   { preset: 'x-wing', stick: 'standard' },
+  { preset: 'four-stick', stick: 'standard' },
 ]);
 
 /** The armed state of `bomb` at the default surface and gravity. */

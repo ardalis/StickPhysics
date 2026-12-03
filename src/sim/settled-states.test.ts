@@ -19,6 +19,7 @@ import { BAKED_SETTLED_STATES } from './settled-states.data';
 import { BAKED_BOMBS, bakeWovenBomb, type BakedBomb } from './settled-states-bake';
 import { addStick, EMPTY_SCENE } from './scene-description';
 import { WOVEN_PRESETS } from './scene-presets';
+import { fourStickDefinition } from './four-stick-friction';
 import { STICK_PRESETS } from './stick-definition';
 import { impulseToSim } from './units';
 import { vec3 } from './math';
@@ -101,6 +102,17 @@ describe('settledStateKey', () => {
     const keys = WOVEN_PRESETS.map((preset) => settledStateKey({ ...scene, preset }));
     for (const key of keys) expect(key).toBeDefined();
     expect(new Set(keys).size).toBe(WOVEN_PRESETS.length);
+  });
+
+  it('holds the μ the 4-stick bomb’s sticks are built with, not the scene stick’s (#120)', () => {
+    // So changing FOUR_STICK_FRICTION_FACTOR invalidates its shipped state.
+    const key = JSON.parse(settledStateKey({ ...scene, preset: 'four-stick' })!) as {
+      stick: { staticFriction: number; kineticFriction: number };
+    };
+    const built = fourStickDefinition(scene.stickDefinition);
+    expect(key.stick.staticFriction).toBe(built.staticFriction);
+    expect(key.stick.kineticFriction).toBe(built.kineticFriction);
+    expect(key.stick.staticFriction).not.toBe(scene.stickDefinition.staticFriction);
   });
 
   it('is undefined for scenes that do not settle at load', () => {
@@ -271,6 +283,12 @@ describe('PhysicsWorld.serializeState', () => {
 // speed is 0.0062 cm/s as shipped, 0.81–0.94 cm/s with E ±1%, 14 with E +5%, and 0.012 with
 // density +1%.
 //
+// The 4-stick bomb (#120), over ±1e-7 to ±3e-5 (11 runs): furthest segment ≤ 0.61 mm, stored energy
+// ≤ 0.96 %, arming time 2.45–3.02 s (2.73 s unperturbed). As for the Arrowhead, its energy
+// tolerance is 3× its spread (FOUR_STICK_ENERGY_TOLERANCE) and the hold check carries the guard:
+// restored, its peak speed is 0.0036 cm/s as shipped, 0.91 cm/s with E −1%, 96 with E +1% (it
+// comes apart), 92 with E +5%, and 0.011 with density +1%.
+//
 // Position and arming time overlap: a weave rests anywhere inside its friction cones (the standard
 // bomb has two rest poses 1.2 mm apart) and they cannot tell a small physics change from noise.
 // Two checks do (ζ changes nothing: the bomb settles at the settling damping, so a shipped state
@@ -289,6 +307,8 @@ describe('PhysicsWorld.serializeState', () => {
 const ENERGY_TOLERANCE = 0.005;
 /** The Arrowhead's: 3× its natural spread (0.48 %). */
 const ARROWHEAD_ENERGY_TOLERANCE = 0.015;
+/** The 4-stick bomb's: 3× its natural spread (0.96 %). */
+const FOUR_STICK_ENERGY_TOLERANCE = 0.03;
 /** How long a restored shipped state is held to see that it stays at rest, frames (1 s). */
 const HOLD_FRAMES = 240;
 /** How far any segment may be from a fresh settle's, cm (2.5 mm): 2× the natural spread. */
@@ -348,7 +368,11 @@ describe('the shipped settled states (settled-states.data.ts)', () => {
           const eb = b.weave!.weave.elasticEnergy();
           const energyApart = Math.abs(ea - eb) / eb;
           const tolerance =
-            bomb.preset === 'arrowhead' ? ARROWHEAD_ENERGY_TOLERANCE : ENERGY_TOLERANCE;
+            bomb.preset === 'arrowhead'
+              ? ARROWHEAD_ENERGY_TOLERANCE
+              : bomb.preset === 'four-stick'
+                ? FOUR_STICK_ENERGY_TOLERANCE
+                : ENERGY_TOLERANCE;
           expect(energyApart, `${hint} (stored energy apart: ${energyApart})`).toBeLessThanOrEqual(
             tolerance,
           );

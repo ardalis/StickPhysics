@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { FOUR_STICK_FRICTION_FACTOR } from '../sim/four-stick-friction';
 import { SCENE_PRESETS, isScenePreset, type ScenePreset } from '../sim/scene-presets';
 import {
   STARTING_POINTS,
@@ -71,5 +72,11 @@ describe('STARTING_POINTS', () => {
 describe('modeHint', () => {
   it.each(Object.keys(SCENE_PRESETS) as ScenePreset[])('has a hint for %s', (preset) => {
     expect(modeHint(preset).length).toBeGreaterThan(20);
+  });
+
+  it('says how much harder the 4-stick bomb’s sticks grip (#120)', () => {
+    // The hint cannot import the factor (it loads before the Jolt chunk): change both together.
+    expect(FOUR_STICK_FRICTION_FACTOR).toBe(2);
+    expect(modeHint('four-stick')).toContain('twice as hard');
   });
 });

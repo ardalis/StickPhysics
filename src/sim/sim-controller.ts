@@ -384,14 +384,24 @@ export class SimController {
       }
     }
     this.isFrozen = false;
+    this.markRestored();
+    for (const listener of this.resetListeners) listener(target);
+    return target;
+  }
+
+  /**
+   * Forgets what it read from the world before a restore made outside the controller (e.g. a
+   * cached settled state, #136): the loop's pending time, contact count, stability and pose
+   * tracking. Neither thaws nor calls the reset listeners.
+   */
+  markRestored(): void {
+    this.assertAlive();
     this.loop.reset();
     this.contacts?.markStale();
     this.detector?.reset();
     this.cachedStability = undefined;
     // A restore can return to the frame number the tracker last looked at, with other poses.
     this.posesFrame = Number.NaN;
-    for (const listener of this.resetListeners) listener(target);
-    return target;
   }
 
   /**

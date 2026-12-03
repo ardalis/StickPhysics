@@ -11,7 +11,9 @@
  * Outside debug mode (the overlay hidden) Settle runs hidden, as fast as the machine allows: the
  * snapshot keeps the poses from before it, nothing is recorded, and `preparing` says so. The
  * woven bomb starts from a settled state when one is known for its options (shipped, or armed
- * earlier this session).
+ * earlier this session). So does the builder's Settle (#136) when the same description was
+ * settled earlier this session under the same stick, surface, gravity and friction, and the
+ * build has not moved since it was built (a poked or fallen free stick settles afresh).
  *
  * Headless: no DOM and no worker globals. `physics.worker.ts` wires it to `postMessage` and a
  * timer; Vitest drives it in-process. Jolt must be loaded before a scene is built.
@@ -33,8 +35,10 @@ import {
   type PressPointState,
 } from '../sim/press-points';
 import { SceneSettler } from '../sim/scene-settler';
+import { EMPTY_SCENE, type SceneDescription } from '../sim/scene-description';
 import {
   SettledStateCache,
+  builderSettledStateKey,
   decodeSettledState,
   encodeSettledState,
   settledStateKey,
@@ -121,6 +125,18 @@ interface HostedScene {
   readonly pressState: readonly (() => RecordedPressPointState)[];
   readonly settler: SceneSettler | undefined;
   readonly unbindSettler: (() => void) | undefined;
+  /** The builder scene's description (#136); undefined in every other scene. */
+  readonly description: SceneDescription | undefined;
+  /**
+   * The builder world's body state as built (`bodyStateBytes`, #136): a Settle started from the same bytes
+   * settles the description itself, so its result may be cached. Undefined in other scenes.
+   */
+  readonly builtBytes: Uint8Array | undefined;
+  /**
+   * The cache key of the builder Settle under way (#136), or undefined if its result is not to
+   * be cached (it started from a moved build, or was poked or reset since).
+   */
+  settleKey: string | undefined;
   /**
    * While Settle runs hidden (#131): the poses shown instead of the moving ones, and the pose
    * version they had. Undefined otherwise.
@@ -159,6 +175,8 @@ export class SimHost {
   private autoSlowMotion = false;
   /** Settled woven bomb states: the shipped ones and every bomb armed this session (#131). */
   private readonly settledStates = new SettledStateCache(BAKED_SETTLED_STATES);
+  /** Builder scenes settled this session (#136); apart, so edits never evict the woven bombs'. */
+  private readonly builderSettledStates = new SettledStateCache();
   private readonly detector = new ExplosionDetector();
   private explosionFrame = Number.NaN;
   private friction: HostSettings['friction'] = LOADING_FRICTION;
@@ -339,7 +357,11 @@ export class SimHost {
       this.friction = { global: command.global, overrides: command.overrides };
       if (this.hosted) {
         // Lowering (or raising) friction changes the scene; the same settings again do not.
-        if (this.effectiveFriction() !== before) this.thaw(this.hosted);
+        if (this.effectiveFriction() !== before) {
+          this.thaw(this.hosted);
+          // A builder Settle that ran partly under other friction is not the key's (#136).
+          this.hosted.settleKey = undefined;
+        }
         this.applyFriction(this.hosted);
       }
       return;
@@ -380,11 +402,17 @@ export class SimHost {
         controller.timeScale = command.value;
         break;
       case 'surface':
-        if (command.surface !== demo.surface) this.thaw(h);
+        if (command.surface !== demo.surface) {
+          this.thaw(h);
+          h.settleKey = undefined;
+        }
         demo.setSurface(command.surface);
         break;
       case 'gravity':
-        if (command.gravitySI !== demo.gravitySI) this.thaw(h);
+        if (command.gravitySI !== demo.gravitySI) {
+          this.thaw(h);
+          h.settleKey = undefined;
+        }
         demo.setGravitySI(command.gravitySI);
         break;
       case 'poke':
@@ -395,7 +423,7 @@ export class SimHost {
         demo.pressPoints?.removeIndex(command.index);
         break;
       case 'settle':
-        if (h.settler?.startSettle() && !controller.playing) controller.play();
+        this.settle(h);
         break;
       case 'replay':
         if (command.action === 'enter') session.enter();
@@ -488,6 +516,9 @@ export class SimHost {
         pressState,
         settler,
         unbindSettler,
+        description: d.preset === 'builder' ? (options.description ?? EMPTY_SCENE) : undefined,
+        builtBytes: d.preset === 'builder' ? d.world.bodyStateBytes() : undefined,
+        settleKey: undefined,
         offsets,
         floats,
         segments: floats / SEGMENT_POSE_STRIDE,
@@ -524,6 +555,8 @@ export class SimHost {
   private bindEvents(h: HostedScene): void {
     const { controller, demo, session } = h;
     controller.onReset((target) => {
+      // Whatever Settle runs after a reset is not the one that started from the build.
+      h.settleKey = undefined;
       // The weave loader (bound before this) has re-applied its phase: loading means own μ.
       this.applyFriction(h);
       // Back to the settled state: frozen again (the reset thawed it), if the settings are those
@@ -556,9 +589,18 @@ export class SimHost {
       }
       this.emit(h.id, { type: 'weaveFinished', outcome });
     });
-    // The builder's Settle freezes on the frame it ends at rest; `tick` saves that state.
+    // The builder's Settle freezes on the frame it ends at rest; `tick` saves that state. One
+    // that started from the build and still has the settings it started under is remembered.
     h.settler?.onFinish((outcome) => {
-      if (outcome.settled) this.freeze(h);
+      const key = h.settleKey;
+      h.settleKey = undefined;
+      if (!outcome.settled) return;
+      if (key !== undefined && key === this.builderKey(h)) {
+        this.builderSettledStates.set(
+          encodeSettledState(key, demo.world.serializeState(), h.settler!.capture()),
+        );
+      }
+      this.freeze(h);
     });
     session.onChange((state, reason) => {
       this.emit(
@@ -595,6 +637,65 @@ export class SimHost {
     this.forgetExplosion();
     this.sampleExplosion(h);
     if (loader.outcome) this.emit(h.id, { type: 'weaveFinished', outcome: loader.outcome });
+  }
+
+  /**
+   * The builder's Settle command (#12): starts it and plays. When the same build settled earlier
+   * this session (#136), outside debug mode, it starts from that settled state instead, as if it
+   * had just settled: saved, frozen, and the `settled` event sent. Otherwise, if it starts from
+   * the build, its result is remembered once it settles (`bindEvents`).
+   */
+  private settle(h: HostedScene): void {
+    const { settler, controller, demo } = h;
+    if (!settler || settler.phase !== 'building') return;
+    const key = this.untouched(h) ? this.builderKey(h) : undefined;
+    const stored =
+      key === undefined || this.overlay ? undefined : this.builderSettledStates.get(key);
+    if (stored) {
+      const { world, settler: state } = decodeSettledState(stored);
+      if (state.outcome && demo.world.restoreSerializedState(world)) {
+        settler.restore(state);
+        controller.markRestored();
+        // The recording led to the build, not to this state.
+        h.recorder.clear();
+        if (!controller.playing) controller.play();
+        controller.saveState();
+        h.savedAtRest = this.settingsKey(h);
+        this.freeze(h);
+        this.forgetExplosion();
+        this.sampleExplosion(h);
+        this.emit(h.id, {
+          type: 'settled',
+          outcome: state.outcome,
+          weaveElasticEnergy: demo.builderWeave?.elasticEnergy(),
+        });
+        return;
+      }
+      this.builderSettledStates.delete(stored.key);
+    }
+    if (!settler.startSettle()) return;
+    h.settleKey = key;
+    if (!controller.playing) controller.play();
+  }
+
+  /** The cache key of `h`'s builder Settle under the current settings (#136). */
+  private builderKey(h: HostedScene): string | undefined {
+    if (!h.description) return undefined;
+    return builderSettledStateKey({
+      description: h.description,
+      stickDefinition: h.demo.stickDefinition,
+      surface: h.demo.surface,
+      gravitySI: h.demo.gravitySI,
+      friction: this.friction,
+    });
+  }
+
+  /** Whether `h`'s builder world is still as built (sim time aside): nothing has moved it. */
+  private untouched(h: HostedScene): boolean {
+    const built = h.builtBytes;
+    if (!built) return false;
+    const now = h.demo.world.bodyStateBytes();
+    return now.length === built.length && now.every((b, i) => b === built[i]);
   }
 
   /** Whether `h` is in a settled state: the woven bomb armed, or the builder settled. */
@@ -727,6 +828,8 @@ export class SimHost {
     if (!entry || entry.stick.isRemoved || entry.stick.held) return;
     // During a hidden Settle the page shows (and picks on) poses the sticks have left (#131).
     if (h.hidden) return;
+    // A poked Settle is no longer the description's (#136).
+    h.settleKey = undefined;
     const impulse = scaleVec3(
       normalizeVec3(c.direction, { x: 0, y: -1, z: 0 }),
       impulseToSim(c.milliNewtonSeconds / 1000),

@@ -527,6 +527,21 @@ export class PhysicsWorld {
    * constraints, created in the same order.
    */
   serializeState(): SerializedWorldState {
+    return { frameCount: this.frames, bytes: this.recordState(serializedStateMask(this.jolt)) };
+  }
+
+  /**
+   * The bodies, contacts and constraints as bytes, without Jolt's global state (the last step's
+   * time step, which changes on a world's first step even when nothing moves), for comparison
+   * only: equal bytes mean the bodies are where they were, moving as they were (#136). Not for
+   * {@link restoreSerializedState}.
+   */
+  bodyStateBytes(): Uint8Array {
+    return this.recordState(snapshotStateMask(this.jolt));
+  }
+
+  /** Jolt `SaveState` of the `mask` parts through a `StateRecorderJS`, as plain bytes. */
+  private recordState(mask: ReturnType<typeof snapshotStateMask>): Uint8Array {
     this.assertAlive();
     const J = this.jolt;
     const chunks: Uint8Array[] = [];
@@ -542,7 +557,7 @@ export class PhysicsWorld {
     recorder.IsEOF = (() => false) as unknown as typeof recorder.IsEOF;
     recorder.IsFailed = (() => false) as unknown as typeof recorder.IsFailed;
     try {
-      this.system.SaveState(recorder, serializedStateMask(J));
+      this.system.SaveState(recorder, mask);
     } finally {
       J.destroy(recorder);
     }
@@ -552,7 +567,7 @@ export class PhysicsWorld {
       bytes.set(chunk, offset);
       offset += chunk.length;
     }
-    return { frameCount: this.frames, bytes };
+    return bytes;
   }
 
   /**

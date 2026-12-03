@@ -20,14 +20,20 @@ import { GRAVITY_SIM, energyToSim, forceToSim } from './units';
 import {
   BASKET_WEAVE,
   WEAVE_PHYSICS_SETTINGS,
+  arrowheadDesign,
   basketWeave,
   buildWeave,
   planWeave,
   slopeAt,
   weaveDesignFromDescription,
+  wovenBombDesign,
+  xWingDesign,
   type Weave,
+  type WeaveCrossingSpec,
+  type WeaveDesign,
 } from './weave';
 import { crowdedWeave, crowdedWeaveTurned } from './testing/crowded-weave';
+import { WEAVE_PERTURBATIONS, perturbedDesign } from './testing/woven-bombs';
 import { BODY_DEFAULTS, DEFAULT_PHYSICS_SETTINGS, PhysicsWorld } from './world';
 
 /** Loading ramp: the rest shapes straighten over this long, s. */
@@ -438,6 +444,160 @@ describe('planWeave refuses a weave no flat-ish bend can make (#119)', () => {
         continue;
       }
       expect(steepest(plan), `${degrees}°`).toBeLessThanOrEqual(MAX_BEND_SLOPE);
+    }
+  });
+});
+
+describe('planWeave refuses sticks lying on each other without crossing (#149)', () => {
+  const standard = mapStickToSim(STICK_PRESETS.standard);
+  const size = {
+    length: standard.length,
+    thickness: 2 * standard.segmentHalfExtents.y,
+    width: 2 * standard.segmentHalfExtents.z,
+  };
+  const sizesFor = (design: WeaveDesign) => design.sticks.map(() => size);
+  /** Two sticks along x, `dx` apart along their line and `dz` across it. */
+  const pair = (dx: number, dz: number): WeaveDesign => ({
+    name: 'pair',
+    sticks: [
+      { name: 'left', center: { x: 0, z: 0 }, heading: 0 },
+      { name: 'right', center: { x: dx, z: dz }, heading: 0 },
+    ],
+    crossings: [],
+    definition: STICK_PRESETS.standard,
+  });
+
+  it('refuses two sticks on one line that overlap along their length', () => {
+    // A 2 cm lap.
+    const lap = pair(size.length - 2, 0);
+    expect(() => planWeave(lap, sizesFor(lap))).toThrow(
+      /left and right lie on each other without crossing, which a weave cannot plan/,
+    );
+    // Also a near-parallel lap, whose centrelines cross far beyond both sticks.
+    const skew: WeaveDesign = {
+      ...lap,
+      sticks: [lap.sticks[0]!, { ...lap.sticks[1]!, heading: 0.02 }],
+    };
+    expect(() => planWeave(skew, sizesFor(skew))).toThrow(/left and right lie on each other/);
+  });
+
+  it('plans them once they are apart, end to end or side by side', () => {
+    for (const apart of [
+      pair(size.length + 0.5, 0),
+      // Lapping along their length, but a width and a millimetre apart across it.
+      pair(size.length - 2, size.width + 0.1),
+      // Just touching side to side (within the tolerance).
+      pair(4, size.width),
+    ]) {
+      expect(() => planWeave(apart, sizesFor(apart))).not.toThrow();
+    }
+  });
+
+  it('refuses a stick whose end reaches into another’s side short of its centreline', () => {
+    const t: WeaveDesign = {
+      name: 't',
+      sticks: [
+        { name: 'bar', center: { x: 0, z: 0 }, heading: 0 },
+        // Along z, its end 2 mm into the bar's width: the centrelines do not cross.
+        {
+          name: 'stem',
+          center: { x: 0, z: size.length / 2 + size.width / 2 - 0.2 },
+          heading: Math.PI / 2,
+        },
+      ],
+      crossings: [],
+      definition: STICK_PRESETS.standard,
+    };
+    expect(() => planWeave(t, sizesFor(t))).toThrow(/bar and stem lie on each other/);
+  });
+
+  it('refuses the Spear: an Arrowhead and an X-Wing sharing a bar, their centre sticks lapping', () => {
+    // As #123 tried it: the X-Wing's top bar is the Arrowhead's bottom bar, and the X-Wing's
+    // centre stick runs on along the Arrowhead's centre line, overlapping its centre stick by
+    // about 5 cm beyond the bar.
+    const arrowhead = arrowheadDesign(STICK_PRESETS.standard);
+    const xWing = xWingDesign(STICK_PRESETS.standard);
+    const shared = arrowhead.sticks.findIndex((s) => s.name === 'bottom-bar');
+    const xTop = xWing.sticks.findIndex((s) => s.name === 'top-bar');
+    const shift = arrowhead.sticks[shared]!.center.z - xWing.sticks[xTop]!.center.z;
+    const xIndex = (i: number) =>
+      i === xTop ? shared : arrowhead.sticks.length + i - (i > xTop ? 1 : 0);
+    const spear: WeaveDesign = {
+      name: 'spear',
+      sticks: [
+        ...arrowhead.sticks,
+        ...xWing.sticks
+          .filter((_, i) => i !== xTop)
+          .map((s) => ({
+            ...s,
+            name: `x-wing ${s.name}`,
+            center: { x: s.center.x, z: s.center.z + shift },
+          })),
+      ],
+      crossings: [
+        ...arrowhead.crossings,
+        ...xWing.crossings.map((c): WeaveCrossingSpec => ({
+          a: xIndex(c.a),
+          b: xIndex(c.b),
+          over: xIndex(c.over),
+        })),
+      ],
+      definition: STICK_PRESETS.standard,
+    };
+    expect(() => planWeave(spear, sizesFor(spear))).toThrow(/lie on each other without crossing/);
+    // The lap itself: the Arrowhead plus only the X-Wing's centre stick, under the shared bar.
+    const centre = spear.sticks.findIndex((s) => s.name === 'x-wing centre');
+    const lapOnly: WeaveDesign = {
+      ...arrowhead,
+      sticks: [...arrowhead.sticks, spear.sticks[centre]!],
+      crossings: [...arrowhead.crossings, { a: shared, b: arrowhead.sticks.length, over: shared }],
+    };
+    expect(() => planWeave(lapOnly, sizesFor(lapOnly))).toThrow(
+      /^centre and x-wing centre lie on each other without crossing/,
+    );
+  });
+
+  it('refuses past the 0.1 mm tolerance, not within it', () => {
+    // Side by side: across them, the footprints overlap by the width less the centres' gap.
+    const within = pair(4, size.width - 0.009);
+    const past = pair(4, size.width - 0.011);
+    expect(() => planWeave(within, sizesFor(within))).not.toThrow();
+    expect(() => planWeave(past, sizesFor(past))).toThrow(/left and right lie on each other/);
+  });
+
+  it('never refuses a shipped bomb, in any stick preset or perturbed layout, for a lap', () => {
+    // Some perturbed jumbo and mini layouts are refused for other reasons (#119, #142); none
+    // for this one. Measured: every non-crossing pair at least 0.45 cm apart.
+    for (const definition of Object.values(STICK_PRESETS)) {
+      const p = mapStickToSim(definition);
+      const sizeOf = {
+        length: p.length,
+        thickness: 2 * p.segmentHalfExtents.y,
+        width: 2 * p.segmentHalfExtents.z,
+      };
+      for (const base of [
+        wovenBombDesign(definition),
+        arrowheadDesign(definition),
+        xWingDesign(definition),
+      ]) {
+        for (const perturbation of WEAVE_PERTURBATIONS) {
+          const design = perturbedDesign(base, perturbation);
+          try {
+            planWeave(
+              design,
+              design.sticks.map(() => sizeOf),
+            );
+          } catch (error) {
+            expect(String(error)).not.toMatch(/lie on each other/);
+          }
+        }
+        expect(() =>
+          planWeave(
+            base,
+            base.sticks.map(() => sizeOf),
+          ),
+        ).not.toThrow();
+      }
     }
   });
 });

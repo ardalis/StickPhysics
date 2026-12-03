@@ -14,6 +14,7 @@ import {
   crossingChanges,
   findCrossing,
   flipCrossing,
+  planOverlap,
   sceneCrossingPairs,
   syncCrossings,
   unweaveScene,
@@ -274,3 +275,72 @@ function twoSticks(x2 = 0): SceneDescription {
   const one = addStick(unweaveScene({ ...BASKET, sticks: [] }), STANDARD, restingPose(STANDARD));
   return addStick(one.scene, STANDARD, restingPose(STANDARD, x2, 0, Math.PI / 2)).scene;
 }
+
+describe('planOverlap (#149)', () => {
+  const L = 11.4;
+  const W = 1;
+  const stick = (x: number, z: number, heading: number) => ({
+    center: { x, z },
+    heading,
+    length: L,
+    width: W,
+  });
+  const HALF_PI = Math.PI / 2;
+
+  it('measures a lengthwise lap of collinear sticks', () => {
+    // Centres 10 cm apart along x: the ends overlap by 1.4 cm; across, by the full width.
+    expect(planOverlap(stick(0, 0, 0), stick(10, 0, 0))).toBeCloseTo(1, 12);
+    expect(planOverlap(stick(0, 0, 0), stick(11, 0, 0))).toBeCloseTo(0.4, 12);
+    // Turned end for end is the same stick in plan view.
+    expect(planOverlap(stick(0, 0, 0), stick(11, 0, Math.PI))).toBeCloseTo(0.4, 12);
+    // End to end, just touching, and apart.
+    expect(planOverlap(stick(0, 0, 0), stick(L, 0, 0))).toBeCloseTo(0, 12);
+    expect(planOverlap(stick(0, 0, 0), stick(L + 1, 0, 0))).toBeLessThan(0);
+  });
+
+  it('measures side-by-side parallel sticks across their width', () => {
+    expect(planOverlap(stick(0, 0, 0), stick(0, 0.7, 0))).toBeCloseTo(0.3, 12);
+    expect(planOverlap(stick(0, 0, 0), stick(0, W, 0))).toBeCloseTo(0, 12);
+    expect(planOverlap(stick(0, 0, 0), stick(0, 3, 0))).toBeCloseTo(-2, 12);
+  });
+
+  it('finds a T, where one stick’s end reaches into another’s side', () => {
+    // Stick b along z, its end 0.2 cm into a's 1 cm width, short of a's centreline.
+    const b = stick(0, L / 2 + W / 2 - 0.2, HALF_PI);
+    expect(planOverlap(stick(0, 0, 0), b)).toBeCloseTo(0.2, 12);
+  });
+
+  it('is symmetric, and turns with the pair', () => {
+    const a = stick(1, 2, 0.3);
+    const b = stick(4, 5, 1.1);
+    expect(planOverlap(a, b)).toBeCloseTo(planOverlap(b, a), 12);
+    // The collinear lap, turned 37° about the origin.
+    const t = (37 * Math.PI) / 180;
+    // A heading of t points along (cos t, −sin t) in (x, z) (`planDirection`).
+    const turned = stick(11 * Math.cos(t), -11 * Math.sin(t), t);
+    expect(planOverlap(stick(0, 0, t), turned)).toBeCloseTo(0.4, 12);
+  });
+});
+
+describe('a woven scene with sticks lying on each other (#149)', () => {
+  it('refuses a turned stick’s Duplicate, which laps the original along its length', () => {
+    // A column of the basket weave runs along z; Duplicate offsets the copy along z (#12), so
+    // the copy lies along the column, overlapping it by most of a length.
+    const column = BASKET.sticks[3]!;
+    expect(column.pose.yaw).toBeCloseTo(Math.PI / 2, 12);
+    const copied = syncCrossings(duplicateStick(BASKET, column.id).scene);
+    const copy = copied.sticks.at(-1)!.id;
+    expect(() => plan(copied)).toThrow(/lie on each other without crossing/);
+    // Moved off the weave's end, clear of the column and every row, it plans.
+    const moved = syncCrossings(
+      updateStick(copied, copy, { pose: { x: column.pose.x + 2, z: column.pose.z + 20 } }),
+    );
+    expect(() => plan(moved)).not.toThrow();
+  });
+
+  it('still plans a row’s Duplicate between the rows, beside the one it copies', () => {
+    const copied = syncCrossings(duplicateStick(BASKET, BASKET.sticks[0]!.id).scene);
+    expect(copied.crossings!.length).toBeGreaterThan(BASKET.crossings!.length);
+    expect(() => plan(copied)).not.toThrow();
+  });
+});

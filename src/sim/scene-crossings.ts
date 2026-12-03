@@ -64,6 +64,42 @@ export function crossesWithin(
   return hit !== undefined && Math.abs(hit.s) < lengthA / 2 && Math.abs(hit.u) < lengthB / 2;
 }
 
+/** A stick's footprint in plan view: its line and its length and width, cm. */
+export interface PlanFootprint extends PlanLine {
+  readonly length: number;
+  readonly width: number;
+}
+
+/**
+ * How deep two sticks' plan-view footprints (L × w rectangles) overlap, cm: the smallest overlap
+ * of their projections on the four edge directions (the separating-axis theorem in 2D). Zero or
+ * less means they are apart, or just touch. `planWeave` refuses a pair that overlaps like this
+ * without crossing (#149).
+ */
+export function planOverlap(a: PlanFootprint, b: PlanFootprint): number {
+  const da = planDirection(a.heading);
+  const db = planDirection(b.heading);
+  const tx = b.center.x - a.center.x;
+  const tz = b.center.z - a.center.z;
+  // Half extent of a footprint along the unit direction (ux, uz).
+  const extent = (f: PlanFootprint, d: Vec3, ux: number, uz: number) => {
+    const along = Math.abs(d.x * ux + d.z * uz);
+    const across = Math.abs(-d.z * ux + d.x * uz);
+    return (f.length / 2) * along + (f.width / 2) * across;
+  };
+  let least = Number.POSITIVE_INFINITY;
+  for (const d of [da, db]) {
+    for (const [ux, uz] of [
+      [d.x, d.z],
+      [-d.z, d.x],
+    ] as const) {
+      const overlap = extent(a, da, ux, uz) + extent(b, db, ux, uz) - Math.abs(tx * ux + tz * uz);
+      least = Math.min(least, overlap);
+    }
+  }
+  return least;
+}
+
 /** A pair of a description's sticks that cross in plan view. */
 export interface CrossingPair {
   /** Stick ids, `a` before `b` in the description's order. */

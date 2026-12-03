@@ -26,12 +26,14 @@ import {
   planWeave,
   slopeAt,
   weaveDesignFromDescription,
+  wovenBombDesign,
   xWingDesign,
   type Weave,
   type WeaveCrossingSpec,
   type WeaveDesign,
 } from './weave';
 import { crowdedWeave, crowdedWeaveTurned } from './testing/crowded-weave';
+import { WEAVE_PERTURBATIONS, perturbedDesign } from './testing/woven-bombs';
 import { BODY_DEFAULTS, DEFAULT_PHYSICS_SETTINGS, PhysicsWorld } from './world';
 
 /** Loading ramp: the rest shapes straighten over this long, s. */
@@ -555,13 +557,47 @@ describe('planWeave refuses sticks lying on each other without crossing (#149)',
     );
   });
 
-  it('plans every shipped bomb', () => {
-    for (const design of [
-      BASKET_WEAVE,
-      arrowheadDesign(STICK_PRESETS.standard),
-      xWingDesign(STICK_PRESETS.standard),
-    ]) {
-      expect(() => planWeave(design, sizesFor(design))).not.toThrow();
+  it('refuses past the 0.1 mm tolerance, not within it', () => {
+    // Side by side: across them, the footprints overlap by the width less the centres' gap.
+    const within = pair(4, size.width - 0.009);
+    const past = pair(4, size.width - 0.011);
+    expect(() => planWeave(within, sizesFor(within))).not.toThrow();
+    expect(() => planWeave(past, sizesFor(past))).toThrow(/left and right lie on each other/);
+  });
+
+  it('never refuses a shipped bomb, in any stick preset or perturbed layout, for a lap', () => {
+    // Some perturbed jumbo and mini layouts are refused for other reasons (#119, #142); none
+    // for this one. Measured: every non-crossing pair at least 0.45 cm apart.
+    for (const definition of Object.values(STICK_PRESETS)) {
+      const p = mapStickToSim(definition);
+      const sizeOf = {
+        length: p.length,
+        thickness: 2 * p.segmentHalfExtents.y,
+        width: 2 * p.segmentHalfExtents.z,
+      };
+      for (const base of [
+        wovenBombDesign(definition),
+        arrowheadDesign(definition),
+        xWingDesign(definition),
+      ]) {
+        for (const perturbation of WEAVE_PERTURBATIONS) {
+          const design = perturbedDesign(base, perturbation);
+          try {
+            planWeave(
+              design,
+              design.sticks.map(() => sizeOf),
+            );
+          } catch (error) {
+            expect(String(error)).not.toMatch(/lie on each other/);
+          }
+        }
+        expect(() =>
+          planWeave(
+            base,
+            base.sticks.map(() => sizeOf),
+          ),
+        ).not.toThrow();
+      }
     }
   });
 });

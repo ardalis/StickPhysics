@@ -453,8 +453,9 @@ export function xWingDesign(definition: StickDefinition = DEFAULT_STICK): WeaveD
  * Only crossings are planned. Two sticks lying along each other (a lengthwise lap, as the Spear's
  * two centre sticks either side of a shared bar, #149), or one whose end reaches into another's
  * side short of its centreline, overlap in plan view without crossing: nothing keeps them apart,
- * and under tension they press face to face in a contact the plan knows nothing about (in the
- * Spear, releases of up to 1.16× the energy stored). So a pair that does not cross must not
+ * and under tension they can press face to face in a contact the plan knows nothing about. Spear
+ * layouts with such a lap released up to 1.16× the energy they stored; the planned sticks did not
+ * start inside each other, and why the energy grew is not known. So a pair that does not cross must not
  * overlap by more than `OVERLAP_TOLERANCE`, the builder's overlap warning's (#49), which side by
  * side sticks just touching stay within.
  */

@@ -72,10 +72,25 @@ the edit ("Not applied: …", taken back) instead of building it.
 
 ## Phase 4: independent review
 
-- [ ] Review of the full diff by a separate agent (correctness, regressions in the builder, test
+- [x] Review of the full diff by a separate agent (correctness, regressions in the builder, test
       gaps, security, performance, accessibility); address significant findings.
+
+Review outcome (no defects in the geometry; shipped and perturbed layouts measured ≥ 0.45 cm
+clear of the tolerance):
+
+- Addressed: the `planWeave` doc comment no longer claims the lap caused the energy gain (not
+  confirmed); tests now cover every stick preset × every `WEAVE_PERTURBATIONS` layout of the
+  three shipped bombs, and the tolerance boundary (0.009 vs 0.011 cm).
+- Filed, out of scope: #160 (builder: Duplicate of a column and Add stick in crowded weaves now
+  land on a stick and are refused; a 0.45 cm refused band past stick ends for drags and nudges)
+  and #161 (the energy gain's root cause, and a lap constraint if a design ever needs one).
+- Noted in the PR: woven files with laps or T's that loaded before (with the #49 warning) are now
+  refused on import.
+- The release-energy test the issue asks for already exists for every shipped bomb
+  (`peakKe ≤ stored + gravityWork` in `arrowhead-bomb.test.ts`, `explosion.test.ts`, and
+  `weave.test.ts`); a lapping layout can no longer be built to test.
 
 ## Phase 5: verification
 
-- [ ] `npm run verify` clean.
-- [ ] `npm run test:e2e` (builder specs touch woven scenes).
+- [x] `npm run verify` clean.
+- [x] `npm run test:e2e` (builder specs touch woven scenes).

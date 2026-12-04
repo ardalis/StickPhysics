@@ -23,6 +23,7 @@ import {
 import { STICK_PRESETS } from './stick-definition';
 import { mapStickToSim } from './stick-mapping';
 import { planWeave, weaveDesignFromDescription } from './weave';
+import { crowdedWeave } from './testing/crowded-weave';
 import { basketWeaveDescription } from './woven-scenes';
 
 const STANDARD = STICK_PRESETS.standard;
@@ -323,12 +324,14 @@ describe('planOverlap (#149)', () => {
 });
 
 describe('a woven scene with sticks lying on each other (#149)', () => {
-  it('refuses a turned stick’s Duplicate, which laps the original along its length', () => {
-    // A column of the basket weave runs along z; Duplicate offsets the copy along z (#12), so
-    // the copy lies along the column, overlapping it by most of a length.
+  it('refuses a copy of a column laid along it, which laps the original along its length', () => {
+    // A column of the basket weave runs along z; a copy 2 cm further along z (where Duplicate
+    // put it before #160) lies along the column, overlapping it by most of a length.
     const column = BASKET.sticks[3]!;
     expect(column.pose.yaw).toBeCloseTo(Math.PI / 2, 12);
-    const copied = syncCrossings(duplicateStick(BASKET, column.id).scene);
+    const copied = syncCrossings(
+      addStick(BASKET, column.definition, { ...column.pose, z: column.pose.z + 2 }).scene,
+    );
     const copy = copied.sticks.at(-1)!.id;
     expect(() => plan(copied)).toThrow(/lie on each other without crossing/);
     // Moved off the weave's end, clear of the column and every row, it plans.
@@ -342,5 +345,64 @@ describe('a woven scene with sticks lying on each other (#149)', () => {
     const copied = syncCrossings(duplicateStick(BASKET, BASKET.sticks[0]!.id).scene);
     expect(copied.crossings!.length).toBeGreaterThan(BASKET.crossings!.length);
     expect(() => plan(copied)).not.toThrow();
+  });
+});
+
+describe('Duplicate and Add stick in a woven scene land clear of the other sticks (#160)', () => {
+  const CROWDED = crowdedWeave();
+  const layouts: readonly (readonly [string, SceneDescription])[] = [
+    ...(['standard', 'jumbo', 'mini'] as const).flatMap((preset) =>
+      [3, 2].map(
+        (count) =>
+          [
+            `${count}×${count} basket, ${preset} sticks`,
+            basketWeaveDescription(STICK_PRESETS[preset], count),
+          ] as const,
+      ),
+    ),
+    ['the crowded weave (#119)', CROWDED],
+  ];
+
+  describe.each(layouts)('%s', (_name, layout) => {
+    it('plans as laid out', () => {
+      expect(() => plan(layout)).not.toThrow();
+    });
+
+    it.each(layout.sticks.map((s) => s.id))('plans a Duplicate of %s', (id) => {
+      const { scene, id: copy } = duplicateStick(layout, id);
+      const synced = syncCrossings(scene);
+      if (layout === CROWDED && id === 'stick-5') {
+        // The crowded weave's one column: beside it, 2 cm either side, the copy no longer laps
+        // anything, but crosses the four rows 2 cm from where the column does, too close for a
+        // gentle bend. The builder places by the lap rule only (`planWeave` runs in the
+        // physics worker), so this one is still refused, for the bend.
+        expect(() => plan(synced)).toThrow(/bend too steeply/);
+        return;
+      }
+      expect(() => plan(synced)).not.toThrow();
+      expect(scene.sticks.find((s) => s.id === copy)!.pose.yaw).toBe(
+        layout.sticks.find((s) => s.id === id)!.pose.yaw,
+      );
+    });
+
+    it('plans an added stick', () => {
+      const { scene } = addStick(layout, layout.sticks[0]!.definition);
+      expect(() => plan(syncCrossings(scene))).not.toThrow();
+    });
+  });
+
+  it('puts a column’s copy beside it, at right angles to its heading', () => {
+    const column = BASKET.sticks[3]!;
+    const { scene, id } = duplicateStick(BASKET, column.id);
+    const copy = scene.sticks.find((s) => s.id === id)!.pose;
+    // A column runs along z, so beside it is along x: same z, x one width plus 1 cm or more away.
+    expect(copy.z).toBeCloseTo(column.pose.z, 9);
+    expect(Math.abs(copy.x - column.pose.x)).toBeGreaterThanOrEqual(2 - 1e-9);
+  });
+
+  it('keeps Add stick where it was when that spot is clear (the basket continues)', () => {
+    const last = BASKET.sticks.at(-1)!;
+    const { scene } = addStick(BASKET, STANDARD);
+    expect(scene.sticks.at(-1)!.pose).toMatchObject({ x: 0, z: last.pose.z + 2 });
   });
 });

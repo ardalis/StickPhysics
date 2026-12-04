@@ -75,16 +75,19 @@ describe('scene description', () => {
     });
   });
 
-  it('duplicates a stick one width plus 1 cm along z, with its held flag', () => {
+  it('duplicates a stick one width plus 1 cm beside it, across its heading, with its held flag', () => {
     let scene = updateStick(sceneWith(1), 'stick-1', { pose: { x: 2, yaw: 1 }, held: false });
     const dup = duplicateStick(scene, 'stick-1');
     scene = dup.scene;
     expect(dup.id).toBe('stick-2');
-    expect(scene.sticks[1]).toMatchObject({
-      held: false,
-      pose: { x: 2, z: 2, yaw: 1 },
-      definition: standard,
-    });
+    expect(scene.sticks[1]).toMatchObject({ held: false, pose: { yaw: 1 }, definition: standard });
+    // Across the stick: its z axis turned by the yaw, (sin yaw, cos yaw) in plan (#160).
+    const { x, z } = scene.sticks[1]!.pose;
+    expect(x).toBeCloseTo(2 + 2 * Math.sin(1), 12);
+    expect(z).toBeCloseTo(2 * Math.cos(1), 12);
+    // An unturned stick's copy still goes along +z.
+    const flat = duplicateStick(sceneWith(1), 'stick-1').scene.sticks[1]!.pose;
+    expect(flat).toMatchObject({ x: 0, z: 2 });
   });
 
   it('keeps a bend frozen and leaves a straight one out (#47)', () => {

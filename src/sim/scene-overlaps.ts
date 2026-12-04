@@ -34,7 +34,7 @@ import {
   type Quat,
   type Vec3,
 } from './math';
-import { crossingKey } from './scene-crossings';
+import { OVERLAP_TOLERANCE, crossingKey } from './scene-crossings';
 import {
   MAX_START_HEIGHT,
   isWoven,
@@ -46,11 +46,7 @@ import {
 } from './scene-description';
 import { mapStickToSim } from './stick-mapping';
 
-/**
- * How deep two sticks may overlap and still count as touching, cm (0.1 mm): rounding in typed
- * millimetres, and the engine's contact slop, are smaller than any overlap worth a warning.
- */
-export const OVERLAP_TOLERANCE = 0.01;
+export { OVERLAP_TOLERANCE };
 /** Gap {@link raiseClear} leaves above the sticks it clears, cm (0.05 mm). */
 export const RAISE_CLEARANCE = 0.005;
 

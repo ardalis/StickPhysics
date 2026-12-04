@@ -27,8 +27,9 @@ crossing. Two builder actions land there on their own:
 - Placement checks the lap rule only, not the full `planWeave`: that (and its bend check) runs
   in the physics worker and is not in the main bundle. One known case is still refused, for a
   steep bend rather than a lap: Duplicate of the crowded weave's column (`stick-5`). Pinned in
-  the test and recorded in #166. Candidates stay within `MAX_HORIZONTAL_OFFSET`; if none is clear, the
-  first candidate is used and the builder refuses it as today.
+  the test and recorded in #166.
+- Candidates stay within `MAX_HORIZONTAL_OFFSET`; if none is clear, the first candidate is used
+  and the builder refuses it as today.
 - Plain scenes keep Add stick's placement unchanged (heights and the #49 overlap warning handle
   them).
 - The search is pure data in `src/sim` (no Jolt, no DOM), so the UI can use it.

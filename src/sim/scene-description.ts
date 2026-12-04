@@ -13,6 +13,7 @@
  */
 import { bendErrors, bentMinimumHeight, isStraight, type BendPoint } from './bend-profile';
 import { multiplyQuat, quatFromAxisAngle, vec3, type Quat } from './math';
+import { lapsWithoutCrossing, stickFootprint } from './scene-crossings';
 import { mmToMetres, stickDefinitionErrors, type StickDefinition } from './stick-definition';
 import { lengthToSim } from './units';
 
@@ -131,7 +132,9 @@ export function nextStickId(scene: SceneDescription): string {
 
 /**
  * Adds a held stick. Without a pose it lies flat on the ground, a little further along +z than
- * the last stick, so new sticks do not start inside each other.
+ * the last stick, so new sticks do not start inside each other. In a woven scene, if that spot
+ * lies on another stick without crossing it (which the weave cannot plan, #149), it goes further
+ * along +z, a step at a time, to the first spot clear of them all (#160).
  */
 export function addStick(
   scene: SceneDescription,
@@ -139,15 +142,54 @@ export function addStick(
   pose?: StickPose,
 ): { scene: SceneDescription; id: string } {
   const id = nextStickId(scene);
-  const last = scene.sticks.at(-1);
-  const spacing = lengthToSim(mmToMetres(definition.widthMm)) + 1;
+  const placed =
+    pose ??
+    clearPlacement(scene, definition, (step) => {
+      const last = scene.sticks.at(-1);
+      const z = last
+        ? last.pose.z + (step + 1) * stickSpacing(definition)
+        : step * stickSpacing(definition);
+      return restingPose(definition, 0, z);
+    });
   const stick: SceneStickDescription = Object.freeze({
     id,
     definition,
-    pose: freezePose(pose ?? restingPose(definition, 0, last ? last.pose.z + spacing : 0)),
+    pose: freezePose(placed),
     held: true,
   });
   return { scene: withSticks(scene, [...scene.sticks, stick]), id };
+}
+
+/** How far apart Add stick and Duplicate set sticks side by side: one width plus 1 cm. */
+function stickSpacing(definition: StickDefinition): number {
+  return lengthToSim(mmToMetres(definition.widthMm)) + 1;
+}
+
+/** Most spots {@link clearPlacement} tries before giving up. */
+const PLACEMENT_TRIES = 2 * MAX_SCENE_STICKS;
+
+/**
+ * Where to put a new stick: `candidate(0)` in a plain scene. In a woven scene, the first of
+ * `candidate(0)`, `candidate(1)`, … that stays within {@link MAX_HORIZONTAL_OFFSET} and lies on no
+ * stick without crossing it (`lapsWithoutCrossing`, the rule `planWeave` refuses by, #149); if none of
+ * the first {@link PLACEMENT_TRIES} is, `candidate(0)`, which the builder then refuses as before.
+ */
+function clearPlacement(
+  scene: SceneDescription,
+  definition: StickDefinition,
+  candidate: (step: number) => StickPose,
+): StickPose {
+  if (!isWoven(scene)) return candidate(0);
+  const others = scene.sticks.map(stickFootprint);
+  for (let step = 0; step < PLACEMENT_TRIES; step++) {
+    const pose = candidate(step);
+    if (Math.abs(pose.x) > MAX_HORIZONTAL_OFFSET || Math.abs(pose.z) > MAX_HORIZONTAL_OFFSET) {
+      continue;
+    }
+    const footprint = stickFootprint({ definition, pose });
+    if (!others.some((o) => lapsWithoutCrossing(footprint, o))) return pose;
+  }
+  return candidate(0);
 }
 
 export interface StickPatch {
@@ -195,19 +237,40 @@ export function isWoven(scene: SceneDescription): boolean {
 }
 
 /**
- * Copies the stick `id` (definition, pose, held), moved one stick width plus 1 cm along +z so
- * the copy does not start inside the original. The copy goes last.
+ * Copies the stick `id` (definition, pose, held), moved one stick width plus 1 cm beside it, at
+ * right angles to its heading (+z for an unturned stick), so the copy does not start inside the
+ * original (#160: before, always along +z, which laid a turned stick's copy along it). In a
+ * woven scene, if that spot lies on another stick without crossing it, the copy tries the other
+ * side, then two widths out on either side, and so on, to the first clear spot. The copy goes
+ * last.
  */
 export function duplicateStick(
   scene: SceneDescription,
   id: string,
 ): { scene: SceneDescription; id: string } {
   const source = scene.sticks[indexOf(scene, id)]!;
-  const offset = lengthToSim(mmToMetres(source.definition.widthMm)) + 1;
-  const pose = { ...source.pose, z: source.pose.z + offset };
+  const offset = stickSpacing(source.definition);
+  // Across the stick in plan view: its z axis turned by its yaw (+z for an unturned stick).
+  const acrossX = withoutNoise(Math.sin(source.pose.yaw));
+  const acrossZ = withoutNoise(Math.cos(source.pose.yaw));
+  // Beside the original: 1, −1, 2, −2, … spacings across it.
+  const pose = clearPlacement(scene, source.definition, (step) => {
+    const k = (step % 2 === 0 ? 1 : -1) * (Math.floor(step / 2) + 1);
+    return {
+      ...source.pose,
+      x: source.pose.x + k * offset * acrossX,
+      z: source.pose.z + k * offset * acrossZ,
+    };
+  });
   const added = addStick(scene, source.definition, pose);
   return { scene: updateStick(added.scene, added.id, { held: source.held }), id: added.id };
 }
+
+/**
+ * `v`, or 0 if it is rounding noise (cos 90° is 6e-17, not 0), so a turned stick's copy keeps
+ * the original's exact x or z rather than one a few ulps off.
+ */
+const withoutNoise = (v: number): number => (Math.abs(v) < 1e-12 ? 0 : v);
 
 /** Holds or releases every stick. */
 export function setAllHeld(scene: SceneDescription, held: boolean): SceneDescription {

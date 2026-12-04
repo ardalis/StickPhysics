@@ -16,7 +16,7 @@
  * Sim units (cm, rad).
  */
 import { quatFromAxisAngle, rotateVec3, vec3, type Vec3 } from './math';
-import type { SceneCrossing, SceneDescription } from './scene-description';
+import type { SceneCrossing, SceneDescription, SceneStickDescription } from './scene-description';
 import { mapStickToSim } from './stick-mapping';
 
 /** A stick's place in plan view: centre on the ground plane and heading (`WeaveStickSpec`). */
@@ -98,6 +98,37 @@ export function planOverlap(a: PlanFootprint, b: PlanFootprint): number {
     }
   }
   return least;
+}
+
+/**
+ * How deep two sticks may overlap and still count as touching, cm (0.1 mm): rounding in typed
+ * millimetres, and the engine's contact slop, are smaller than any overlap worth a warning. The
+ * builder's overlap warning (#49, `scene-overlaps.ts`) and {@link lapsWithoutCrossing} use it.
+ */
+export const OVERLAP_TOLERANCE = 0.01;
+
+/**
+ * Whether two sticks' plan-view footprints overlap (past {@link OVERLAP_TOLERANCE}) although
+ * their centrelines do not cross within both sticks: a lengthwise lap, or an end reaching into
+ * the other's side. `planWeave` refuses such a pair (#149); the builder places new sticks clear
+ * of it (#160).
+ */
+export function lapsWithoutCrossing(a: PlanFootprint, b: PlanFootprint): boolean {
+  if (crossesWithin(planCrossing(a, b), a.length, b.length)) return false;
+  return planOverlap(a, b) > OVERLAP_TOLERANCE;
+}
+
+/** A description stick's plan-view footprint, sized as `planWeave` sizes it. */
+export function stickFootprint(
+  stick: Pick<SceneStickDescription, 'definition' | 'pose'>,
+): PlanFootprint {
+  const p = mapStickToSim(stick.definition);
+  return {
+    center: { x: stick.pose.x, z: stick.pose.z },
+    heading: stick.pose.yaw,
+    length: p.length,
+    width: 2 * p.segmentHalfExtents.z,
+  };
 }
 
 /** A pair of a description's sticks that cross in plan view. */

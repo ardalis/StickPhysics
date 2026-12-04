@@ -103,10 +103,11 @@ describe('sceneOverlaps', () => {
     expect(through[0]!.depth).toBeGreaterThan(0.05);
   });
 
-  it('finds the copy Duplicate makes of a turned stick (#12 offsets it along its length)', () => {
+  it('finds nothing between a turned stick and its Duplicate, which goes beside it (#160)', () => {
+    // Before #160 Duplicate offset the copy along +z, so a stick along z overlapped its copy.
     const turned = updateStick(scene({}), 'stick-1', { pose: { yaw: HALF_PI } });
     const { scene: copied } = duplicateStick(turned, 'stick-1');
-    expect(sceneOverlaps(copied).map((o) => [o.a, o.b])).toEqual([['stick-1', 'stick-2']]);
+    expect(sceneOverlaps(copied)).toEqual([]);
   });
 
   it('leaves out a woven scene’s crossings, but finds woven sticks placed on top of each other', () => {

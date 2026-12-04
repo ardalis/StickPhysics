@@ -41,9 +41,8 @@ import {
   vec3,
   type Quat,
 } from './math';
-import { crossesWithin, planCrossing, planOverlap } from './scene-crossings';
+import { crossesWithin, lapsWithoutCrossing, planCrossing } from './scene-crossings';
 import type { SceneDescription } from './scene-description';
-import { OVERLAP_TOLERANCE } from './scene-overlaps';
 import {
   createStick,
   type CreateStickOptions,
@@ -570,7 +569,7 @@ export function planWeave(
       }
       if (!within) {
         const footprint = (i: number) => ({ ...design.sticks[i]!, ...sizes[i]! });
-        if (planOverlap(footprint(a), footprint(b)) > OVERLAP_TOLERANCE) {
+        if (lapsWithoutCrossing(footprint(a), footprint(b))) {
           throw new RangeError(
             `${name(a)} and ${name(b)} lie on each other without crossing, which a weave cannot ` +
               'plan: move them apart, or turn one so they cross.',

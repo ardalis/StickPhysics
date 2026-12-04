@@ -437,7 +437,7 @@ const stickCentreX = (id: string) => (page: Page) =>
   }, `${id}/`);
 
 // The T band (#166): moving the column of `tBandWeave()` past the rows' ends crosses about
-// x = 5.8–6.1 cm, where its side lies on stick 1's end without crossing it, which the weave
+// x = 5.7–6.1 cm, where its side lies on stick 1's end without crossing it, which the weave
 // planner refuses. Before #166 a rebuild in the band took back the whole edit.
 test.describe('moving a woven stick past another stick’s end (#166)', () => {
   test.beforeEach(async ({ page }) => {
@@ -452,8 +452,10 @@ test.describe('moving a woven stick past another stick’s end (#166)', () => {
     // One millimetre at a time, slower than the field rebuilds (0.1 s), so some land in the band.
     for (let mm = 56; mm <= 65; mm++) {
       await x.press('ArrowUp');
-      await page.waitForTimeout(150);
       expect(await columnX(page)).toBeCloseTo(mm / 10, 9);
+      // Before the band the field run is rebuilt as it goes; in it, it waits.
+      if (mm === 56) await expect.poll(() => builtColumnX()(page)).toBeCloseTo(5.6, 3);
+      else await page.waitForTimeout(150);
     }
     await x.press('Enter');
     await expect.poll(() => builtColumnX()(page)).toBeCloseTo(6.5, 3);
@@ -480,12 +482,30 @@ test.describe('moving a woven stick past another stick’s end (#166)', () => {
     // Back before the band, not to where the run began (4 cm).
     const back = await columnX(page);
     expect(back).toBeGreaterThanOrEqual(5.5);
-    expect(back).toBeLessThan(5.8);
+    expect(back).toBeLessThan(5.7);
     await expect(x).toHaveValue(String(Math.round(back * 10)));
     await expect.poll(() => builtColumnX()(page)).toBeCloseTo(back, 3);
     // Still one undo step: the run, now ending at its clear step.
     await page.getByRole('button', { name: 'Undo' }).click();
     await expect.poll(() => columnX(page)).toBe(4);
+  });
+
+  test('arrow keys alone: a coarse nudge into the band goes back to the one before', async ({
+    page,
+  }) => {
+    const x = page.getByRole('spinbutton', { name: 'X (mm)' });
+    await x.focus();
+    await x.press('Shift+ArrowUp'); // 50 mm
+    await expect.poll(() => builtColumnX()(page)).toBeCloseTo(5, 3);
+    await x.press('Shift+ArrowUp'); // 60 mm, in the band
+    expect(await columnX(page)).toBeCloseTo(6, 9);
+    await x.press('Tab');
+    await expect(page.locator('#builder-status')).toContainText(
+      'Not applied: Stick 5 would lie on Stick 1 without crossing',
+    );
+    await expect.poll(() => columnX(page)).toBeCloseTo(5, 9);
+    await expect(x).toHaveValue('50');
+    await expect.poll(() => builtColumnX()(page)).toBeCloseTo(5, 3);
   });
 
   test('a drag released in the band goes on to the next clear grid point', async ({ page }) => {

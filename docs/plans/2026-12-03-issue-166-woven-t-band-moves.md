@@ -44,8 +44,8 @@ builder can see the band before asking the worker.
 
 - [x] Field runs remember their last clear description; timed rebuilds wait while the present
       laps; ending the run falls back to the last clear one.
-- [x] Every path that ends a run (field done, select, discrete commit, Settle, drag) goes through
-      the fallback.
+- [x] Every path that ends a run (field done or blur, select, discrete actions, Settle, undo/redo,
+      load/restore, drag begin/release/abandon) goes through the fallback.
 - [x] Gizmo release snaps clear before rebuilding.
 
 ## Phase 3: Tests
@@ -55,16 +55,36 @@ builder can see the band before asking the worker.
 - [x] Vitest: `clearDragRelease` — snapped release at 6.0 cm goes to 7.0 when dragged rightward
       and 5.0 leftward; free release lands just outside the band; clear release unchanged;
       turn case; nothing clear within reach → undefined.
-- [x] E2E (`e2e/builder.spec.ts`): in the crowded weave, arrow-nudging stick 5's X across the
-      band ends past it (not taken back), and a field run that ends in the band keeps the last
-      clear value.
+- [x] E2E (`e2e/builder.spec.ts`, `tBandWeave()`): nudging the column's X across the band ends
+      past it; a run that ends in the band (typed + nudged, and arrow keys alone) keeps its last
+      clear step; a snapped drag released in the band goes on to the next grid point. All four
+      fail on the old builder (the first three checked before the blur fix).
 
 ## Phase 4: Independent review
 
-- [ ] Separate review agent (fresh context) reviews the full diff: correctness, missed
+- [x] Separate review agent (fresh context) reviews the full diff: correctness, missed
       requirements, tests, regressions, security, performance, accessibility.
-- [ ] Address significant findings (or record why not).
+- [x] Address significant findings (or record why not).
 
 ## Phase 5: Verification
 
-- [ ] `npm run verify` passes; affected e2e specs pass.
+- [x] `npm run verify` passes; affected e2e specs pass (builder, save-load, recovery,
+      refused-loads, mobile, stick-panel: 70 passed).
+
+## Review notes
+
+Independent review (fresh-context agent), all addressed:
+
+- A note from ending a run in another field was dropped when the commit set a status: now joined.
+- After a refused build mid-run, `clear` could point at the refused step: `notBuilt` resets it.
+- Falling back to a run's base no longer rebuilds (nothing of it was built), so a refused rebuild
+  cannot discard an earlier edit; a drag that only ever lay in the band does the same.
+- Wording "last step that weaves"; `begin` wrapped in `run()`; redundant `endFieldRun` removed;
+  an abandoned drag (rebuild mid-drag) ends its run.
+- Arrow-only nudges set the value from script, so Tab fired no `change` and the run never ended:
+  the fields now also end the run on `blur`. New e2e covers arrow keys alone.
+- `clearDragRelease` builds the patch only for candidates it checks.
+- Remaining `waitForTimeout(150)` in the nudge tests paces key presses so timed rebuilds can
+  happen; the crossing test also polls that the world caught up just before the band.
+
+Part 2 (Duplicate refused for a steep bend) is deliberately left as is; see Decisions.

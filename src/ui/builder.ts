@@ -234,16 +234,20 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     const lap = run && run.clear !== history.present ? lapOf(history.present) : undefined;
     if (!run || !lap) return '';
     // The run is one undo step on top of its base: back to the base, then to the clear step.
+    // Back at the base, nothing of the run was built (every step lay in the band), so the world
+    // still has the base.
     history.discard();
-    if (run.clear !== run.base) history.push(run.clear);
-    rebuildPending = true;
+    if (run.clear !== run.base) {
+      history.push(run.clear);
+      rebuildPending = true;
+    }
     settleWarnedFor = undefined;
     const id = run.key.slice(0, run.key.indexOf(':'));
     const other = lap.a === id ? lap.b : lap.b === id ? lap.a : undefined;
     const pair = other
       ? `${stickLabel(id)} would lie on ${stickLabel(other)}`
       : `${stickLabel(lap.a)} and ${stickLabel(lap.b)} would lie on each other`;
-    return `Not applied: ${pair} without crossing, which a weave cannot plan. Went back to the last value that weaves.`;
+    return `Not applied: ${pair} without crossing, which a weave cannot plan. Went back to the last step that weaves.`;
   };
 
   /**
@@ -290,6 +294,8 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
   const notBuilt = (revert: () => void, error: string) => {
     lastRevert = undefined;
     revert();
+    // A run's refused step is gone: its last clear step is no longer one to fall back to.
+    if (fieldRun) fieldRun.clear = fieldRun.base;
     if (!history.present.sticks.some((s) => s.id === selectedId)) {
       selectedId = history.present.sticks.at(-1)?.id;
     }
@@ -358,8 +364,8 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     const stick = history.present.sticks.find((s) => s.id === id);
     if (!stick) return;
     commit(updateStick(history.present, id, patch(stick)), '', key);
-    if (note && !status) {
-      status = note;
+    if (note) {
+      status = status ? `${note} ${status}` : note;
       render();
     }
   };
@@ -659,26 +665,27 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       // The weave sets a woven stick's height and tilt (#14).
       handles: isWoven(scene) ? ['move', 'turn'] : ['move', 'lift', 'turn', 'tilt'],
       ...(snapDrags ? { snapAngle: (GIZMO_SNAP.angleDeg * Math.PI) / 180 } : {}),
-      begin: (handle) => {
-        // A field run ends here (the drag is its own undo step), maybe going back a few steps.
-        const note = endFieldRun();
-        if (note) {
-          status = note;
-          render();
-        }
-        // The present, not `stick`: a field edit may have changed it since the last rebuild.
-        const start = history.present.sticks.find((s) => s.id === id);
-        if (!start) return;
-        gizmoDrag = {
-          id,
-          handle,
-          before: history.present,
-          start,
-          rebuildWasPending: rebuildPending,
-          pushed: false,
-          snapped: snapDrags,
-        };
-      },
+      begin: (handle) =>
+        run(() => {
+          // A field run ends here (the drag is its own undo step), maybe going back a few steps.
+          const note = endFieldRun();
+          if (note) {
+            status = note;
+            render();
+          }
+          // The present, not `stick`: a field edit may have changed it since the last rebuild.
+          const start = history.present.sticks.find((s) => s.id === id);
+          if (!start) return;
+          gizmoDrag = {
+            id,
+            handle,
+            before: history.present,
+            start,
+            rebuildWasPending: rebuildPending,
+            pushed: false,
+            snapped: snapDrags,
+          };
+        }),
       drag: (drag, free) => {
         shown = undefined;
         run(() => (shown = gizmoDragTo(id, drag, free)));
@@ -696,7 +703,6 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
   function gizmoDragTo(id: string, drag: GizmoDrag, free: boolean): GizmoPose | undefined {
     // The gizmo is replaced on every rebuild, so its target always fits the present.
     if (gizmoDrag?.id !== id) return undefined;
-    if (!gizmoDrag.pushed) endFieldRun(); // the drag is its own undo step
     gizmoDrag.snapped = snapDrags && !free;
     const patch = gizmoPosePatch(gizmoDrag.start, drag, gizmoDrag.snapped);
     const was = history.present;
@@ -746,6 +752,14 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       message += ` That is the nearest spot where it does not lie on ${stickLabel(other)} without crossing it.`;
     }
     if (note) message = `${note} ${message}`;
+    if (present === drag.before) {
+      // Every step of the drag lay in the band: back where it began, which the world still has.
+      rebuildPending = drag.rebuildWasPending;
+      status = message;
+      paintSelection();
+      render();
+      return;
+    }
     if (isWoven(drag.before) && !isWoven(present)) {
       message += ' No sticks cross now, so the scene is no longer woven.';
     } else if (!isWoven(drag.before) && isWoven(present)) {
@@ -807,8 +821,12 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     attach(next) {
       attached = undefined;
       // A rebuild during a drag hides its gizmo without ending it (`SceneHandle.setGizmo`); the
-      // moves so far stay committed, as one undo step.
-      gizmoDrag = undefined;
+      // moves so far stay committed, as one undo step, unless they end in the band (#166).
+      if (gizmoDrag) {
+        gizmoDrag = undefined;
+        const note = endFieldRun();
+        if (note) status = note;
+      }
       // A woven scene (#14) is loaded by Settle, and settles for longer (all in the worker).
       const settler = next?.scene.build;
       if (next && settler) {

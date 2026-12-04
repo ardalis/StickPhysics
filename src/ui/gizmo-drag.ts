@@ -162,7 +162,7 @@ export function clearDragRelease(
   if (clear({})) return undefined;
 
   /** Candidates, nearest first: offset (display units) and how much it goes on with the drag. */
-  const candidates: { patch: Partial<StickPose>; distance: number; along: number }[] = [];
+  const candidates: { patch: () => Partial<StickPose>; distance: number; along: number }[] = [];
   if (handle === 'move') {
     const step = snap ? GIZMO_SNAP.positionMm : CLEAR_RELEASE.freePositionMm;
     const reach = Math.floor(CLEAR_RELEASE.reachMm / step);
@@ -179,7 +179,7 @@ export function clearDragRelease(
         const cz = z + j * step;
         if (cx < spec.min || cx > spec.max || cz < spec.min || cz > spec.max) continue;
         candidates.push({
-          patch: { ...posePatch(stick, 'x', cx), ...posePatch(stick, 'z', cz) },
+          patch: () => ({ ...posePatch(stick, 'x', cx), ...posePatch(stick, 'z', cz) }),
           distance,
           along: i * dx + j * dz,
         });
@@ -193,7 +193,7 @@ export function clearDragRelease(
     for (let k = 1; k <= reach; k++) {
       for (const sign of [1, -1]) {
         candidates.push({
-          patch: posePatch(stick, 'yaw', yaw + sign * k * step),
+          patch: () => posePatch(stick, 'yaw', yaw + sign * k * step),
           distance: k * step,
           along: sign * turned,
         });
@@ -201,5 +201,9 @@ export function clearDragRelease(
     }
   }
   candidates.sort((a, b) => a.distance - b.distance || b.along - a.along);
-  return candidates.find((c) => clear(c.patch))?.patch;
+  for (const candidate of candidates) {
+    const patch = candidate.patch();
+    if (clear(patch)) return patch;
+  }
+  return undefined;
 }

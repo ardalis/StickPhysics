@@ -37,8 +37,8 @@ export function crowdedWeaveTurned(yawDegrees: number): SceneDescription {
 
 /**
  * {@link crowdedWeave} with stick 4 moved 3 cm along +x, so the column (stick 5) still crosses it
- * after passing the other rows' ends (x ≈ 5.7 cm): the scene stays woven, and from about
- * x = 5.75 to 6.15 cm the column's side lies on stick 1's end without crossing it, the band
+ * after passing the other rows' ends (x ≈ 5.7 cm): the scene stays woven, and from x = 5.7 to
+ * about 6.15 cm the column's side lies on the ends of sticks 1–3 without crossing them, the band
  * `planWeave` refuses (#149, #166). Stick 5 at x = 4 cm (where it starts) and 6.5 cm plans.
  */
 export function tBandWeave(): SceneDescription {

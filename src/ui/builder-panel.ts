@@ -192,14 +192,17 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
     inputs.set(spec.key, input);
 
     input.addEventListener('input', () => submit(spec, input, parseDisplay(input.value)));
-    input.addEventListener('change', () => {
+    const done = () => {
       callbacks.onFieldDone();
       // Leaving the field: show the applied value again (rounded, or undoing invalid text).
       const stick = selected();
       if (stick && input.getAttribute('aria-invalid') !== 'true') {
         input.value = formatDisplay(displayValue(stick, spec.key));
       }
-    });
+    };
+    input.addEventListener('change', done);
+    // Arrow-key nudges set the value from script, so leaving the field fires no `change`.
+    input.addEventListener('blur', done);
     input.addEventListener('keydown', (event) => {
       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
       if (event.ctrlKey || event.metaKey || event.altKey || input.readOnly) return;
@@ -278,13 +281,16 @@ export function bindBuilderPanel(callbacks: BuilderPanelCallbacks): BuilderPanel
       input.addEventListener('input', () =>
         submitBend(spec, index, input, parseDisplay(input.value)),
       );
-      input.addEventListener('change', () => {
+      const done = () => {
         callbacks.onFieldDone();
         const value = applied();
         if (value !== undefined && input.getAttribute('aria-invalid') !== 'true') {
           input.value = formatDisplay(value);
         }
-      });
+      };
+      input.addEventListener('change', done);
+      // Arrow-key nudges set the value from script, so leaving the field fires no `change`.
+      input.addEventListener('blur', done);
       input.addEventListener('keydown', (event) => {
         if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
         if (event.ctrlKey || event.metaKey || event.altKey) return;

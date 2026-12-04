@@ -8,9 +8,18 @@ import {
   type SceneStickDescription,
   type StickPose,
 } from '../sim/scene-description';
+import { sceneLap, syncCrossings, unweaveScene } from '../sim/scene-crossings';
 import { STICK_PRESETS } from '../sim/stick-definition';
+import { T_BAND_STICK, tBandWeave } from '../sim/testing/crowded-weave';
 import { liftOf } from './builder-format';
-import { GIZMO_SNAP, gizmoDragMessage, gizmoPosePatch, snapTo } from './gizmo-drag';
+import {
+  CLEAR_RELEASE,
+  GIZMO_SNAP,
+  clearDragRelease,
+  gizmoDragMessage,
+  gizmoPosePatch,
+  snapTo,
+} from './gizmo-drag';
 
 const deg = (d: number) => (d * Math.PI) / 180;
 
@@ -134,5 +143,80 @@ describe('gizmoDragMessage', () => {
     expect(gizmoDragMessage('Stick 2', 'turn', s)).toBe('Turned Stick 2 to 45°.');
     expect(gizmoDragMessage('Stick 2', 'tilt', s)).toBe('Tilted Stick 2 to -15°.');
     expect(gizmoDragMessage('Stick 2', 'lift', stickAt())).toBe('Lifted Stick 2 to 0 mm.');
+  });
+});
+
+describe('clearDragRelease: a woven stick released lying on another (#166)', () => {
+  const T_BAND = tBandWeave();
+  const column = T_BAND.sticks.find((s) => s.id === T_BAND_STICK)!;
+  /** {@link T_BAND} with the column moved by `pose`, crossings kept in step. */
+  const released = (pose: Partial<StickPose>) =>
+    syncCrossings(updateStick(T_BAND, T_BAND_STICK, { pose }), T_BAND.crossings);
+  const withPatch = (scene: ReturnType<typeof released>, patch: Partial<StickPose>) =>
+    syncCrossings(updateStick(scene, T_BAND_STICK, { pose: patch }), T_BAND.crossings);
+  /** The column as it was before a drag, at `x` cm. */
+  const startAt = (x: number) => ({ ...column, pose: { ...column.pose, x } });
+
+  it('moves a snapped release past the band, on the grid, going on with the drag', () => {
+    const scene = released({ x: 6 });
+    expect(sceneLap(scene)).toBeDefined();
+    const patch = clearDragRelease(scene, T_BAND_STICK, startAt(4), 'move', true)!;
+    expect(patch.x).toBeCloseTo(7, 9);
+    expect(patch.z).toBeCloseTo(column.pose.z, 9);
+    expect(sceneLap(withPatch(scene, patch))).toBeUndefined();
+  });
+
+  it('moves a snapped release back before the band when dragged the other way', () => {
+    const scene = released({ x: 6 });
+    const patch = clearDragRelease(scene, T_BAND_STICK, startAt(8), 'move', true)!;
+    expect(patch.x).toBeCloseTo(5, 9);
+    expect(patch.z).toBeCloseTo(column.pose.z, 9);
+  });
+
+  it('moves a free release to the nearest clear spot, just outside the band', () => {
+    const scene = released({ x: 6 });
+    const patch = clearDragRelease(scene, T_BAND_STICK, startAt(4), 'move', false)!;
+    expect(patch.z).toBeCloseTo(column.pose.z, 9);
+    expect(Math.abs(patch.x! - 6)).toBeLessThanOrEqual(0.3);
+    expect(sceneLap(withPatch(scene, patch))).toBeUndefined();
+    // The nearest: half a search step closer would still lie on the row.
+    const step = CLEAR_RELEASE.freePositionMm / 10;
+    const closer = patch.x! + (patch.x! > 6 ? -step : step);
+    expect(sceneLap(withPatch(scene, { x: closer }))).toBeDefined();
+  });
+
+  it('turns a release that lies on a row to the nearest clear angle', () => {
+    // At x = 7 cm the column turned 105° and more lays its side on the rows' ends.
+    const scene = released({ x: 7, yaw: deg(105) });
+    expect(sceneLap(scene)).toBeDefined();
+    const start = { ...column, pose: { ...column.pose, x: 7 } };
+    // Snapped: back to 90° (120° still lies on them).
+    const snapped = clearDragRelease(scene, T_BAND_STICK, start, 'turn', true)!;
+    expect(Object.keys(snapped)).toEqual(['yaw']);
+    expect(snapped.yaw).toBeCloseTo(deg(90), 9);
+    // Free: a few degrees back, clear.
+    const free = clearDragRelease(scene, T_BAND_STICK, start, 'turn', false)!;
+    expect(free.yaw!).toBeLessThan(deg(105));
+    expect(free.yaw!).toBeGreaterThanOrEqual(deg(90));
+    expect(sceneLap(withPatch(scene, free))).toBeUndefined();
+  });
+
+  it('gives up when nothing within reach is clear', () => {
+    // In the band, turning the column up to 30° either way still lays it on a row's end.
+    const scene = released({ x: 6 });
+    expect(clearDragRelease(scene, T_BAND_STICK, startAt(6), 'turn', true)).toBeUndefined();
+  });
+
+  it('leaves a clear release, a plain scene, and the lift and tilt handles alone', () => {
+    expect(
+      clearDragRelease(released({ x: 6.5 }), T_BAND_STICK, startAt(4), 'move', true),
+    ).toBeUndefined();
+    const plain = unweaveScene(released({ x: 6 }));
+    expect(clearDragRelease(plain, T_BAND_STICK, startAt(4), 'move', true)).toBeUndefined();
+    for (const handle of ['lift', 'tilt'] as const) {
+      expect(
+        clearDragRelease(released({ x: 6 }), T_BAND_STICK, startAt(4), handle, true),
+      ).toBeUndefined();
+    }
   });
 });

@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { DEFAULT_SURFACE } from '../src/sim/ground';
 import { serializeSceneFile } from '../src/sim/scene-file';
 import { STICK_PRESETS } from '../src/sim/stick-definition';
-import { crowdedWeave } from '../src/sim/testing/crowded-weave';
+import { T_BAND_STICK, crowdedWeave, tBandWeave } from '../src/sim/testing/crowded-weave';
 import { STANDARD_GRAVITY_SI } from '../src/sim/units';
 import { basketWeaveDescription } from '../src/sim/woven-scenes';
 import { waitForSim } from './support/sim';
@@ -405,4 +405,136 @@ test('turning a woven stick into a crossing no bend can weave is refused, not a 
   // The worker logs the refused build; nothing else went wrong.
   expect(errors.filter((e) => e.includes('the scene could not be built'))).not.toHaveLength(0);
   errors = errors.filter((e) => !e.includes('the scene could not be built'));
+});
+
+/** Loads `description` into the builder through Import file, as a saved builder scene. */
+async function importBuilderScene(page: Page, description: ReturnType<typeof tBandWeave>) {
+  const file = serializeSceneFile({
+    preset: 'builder',
+    stick: STICK_PRESETS.standard,
+    settings: { surface: DEFAULT_SURFACE, gravitySI: STANDARD_GRAVITY_SI },
+    description,
+  });
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Import file' }).click();
+  await (
+    await chooser
+  ).setFiles({ name: 'scene.json', mimeType: 'application/json', buffer: Buffer.from(file) });
+  await expect
+    .poll(async () => (await builder(page)).crossings.length)
+    .toBe(description.crossings!.length);
+}
+
+/** The x of the column's pose in the description, and of its segments in the running world, cm. */
+const columnX = async (page: Page) => (await builder(page)).sticks[4]!.pose.x;
+const builtColumnX = () => stickCentreX(T_BAND_STICK);
+const stickCentreX = (id: string) => (page: Page) =>
+  page.evaluate((prefix) => {
+    const xs = window
+      .__stickPhysics!.sim!.bodies.filter((b) => b.name.startsWith(prefix))
+      .map((b) => b.position.x);
+    return xs.reduce((a, b) => a + b, 0) / xs.length;
+  }, `${id}/`);
+
+// The T band (#166): moving the column of `tBandWeave()` past the rows' ends crosses about
+// x = 5.7–6.1 cm, where its side lies on stick 1's end without crossing it, which the weave
+// planner refuses. Before #166 a rebuild in the band took back the whole edit.
+test.describe('moving a woven stick past another stick’s end (#166)', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.getByRole('button', { name: 'Pause' }).click();
+    await importBuilderScene(page, tBandWeave());
+    await page.getByRole('radio', { name: /^Stick 5\b/ }).check();
+  });
+
+  test('arrow-key nudges cross the band without being taken back', async ({ page }) => {
+    const x = page.getByRole('spinbutton', { name: 'X (mm)' });
+    await x.fill('55');
+    // One millimetre at a time, slower than the field rebuilds (0.1 s), so some land in the band.
+    for (let mm = 56; mm <= 65; mm++) {
+      await x.press('ArrowUp');
+      expect(await columnX(page)).toBeCloseTo(mm / 10, 9);
+      // Before the band the field run is rebuilt as it goes; in it, it waits.
+      if (mm === 56) await expect.poll(() => builtColumnX()(page)).toBeCloseTo(5.6, 3);
+      else await page.waitForTimeout(150);
+    }
+    await x.press('Enter');
+    await expect.poll(() => builtColumnX()(page)).toBeCloseTo(6.5, 3);
+    expect(await columnX(page)).toBeCloseTo(6.5, 9);
+    await expect(page.locator('#builder-status')).not.toContainText('Not applied');
+    // It still crosses stick 4; the rows' crossings are gone.
+    expect((await builder(page)).crossings).toHaveLength(1);
+  });
+
+  test('a run of nudges that ends in the band goes back to its last clear step', async ({
+    page,
+  }) => {
+    const x = page.getByRole('spinbutton', { name: 'X (mm)' });
+    await x.fill('55');
+    for (let i = 0; i < 5; i++) {
+      await x.press('ArrowUp');
+      await page.waitForTimeout(150);
+    }
+    expect(await columnX(page)).toBeCloseTo(6, 9);
+    await x.press('Tab');
+    await expect(page.locator('#builder-status')).toContainText(
+      'Not applied: Stick 5 would lie on Stick 1 without crossing',
+    );
+    // Back before the band, not to where the run began (4 cm).
+    const back = await columnX(page);
+    expect(back).toBeGreaterThanOrEqual(5.5);
+    expect(back).toBeLessThan(5.7);
+    await expect(x).toHaveValue(String(Math.round(back * 10)));
+    await expect.poll(() => builtColumnX()(page)).toBeCloseTo(back, 3);
+    // Still one undo step: the run, now ending at its clear step.
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => columnX(page)).toBe(4);
+  });
+
+  test('arrow keys alone: a coarse nudge into the band goes back to the one before', async ({
+    page,
+  }) => {
+    const x = page.getByRole('spinbutton', { name: 'X (mm)' });
+    await x.focus();
+    await x.press('Shift+ArrowUp'); // 50 mm
+    await expect.poll(() => builtColumnX()(page)).toBeCloseTo(5, 3);
+    await x.press('Shift+ArrowUp'); // 60 mm, in the band
+    expect(await columnX(page)).toBeCloseTo(6, 9);
+    await x.press('Tab');
+    await expect(page.locator('#builder-status')).toContainText(
+      'Not applied: Stick 5 would lie on Stick 1 without crossing',
+    );
+    await expect.poll(() => columnX(page)).toBeCloseTo(5, 9);
+    await expect(x).toHaveValue('50');
+    await expect.poll(() => builtColumnX()(page)).toBeCloseTo(5, 3);
+  });
+
+  test('a drag released in the band goes on to the next clear grid point', async ({ page }) => {
+    // Grab the column beyond the rows (they lie at z 0–6 cm; it runs from z ≈ −1.7 to 9.7 cm)
+    // and drag it 2 cm along x: the 10 mm grid puts it at 6 cm, in the band.
+    const start = (await builder(page)).sticks[4]!.pose;
+    const y = await page.evaluate(() => {
+      const ys = window
+        .__stickPhysics!.sim!.bodies.filter((b) => b.name.startsWith('stick-5/'))
+        .map((b) => b.position.y);
+      return ys.reduce((a, b) => a + b, 0) / ys.length;
+    });
+    const [from, to] = await page.evaluate(
+      ({ p, y }) => {
+        const c = window.__stickPhysics!.camera!;
+        return [c.project({ x: p.x, y, z: p.z + 3.6 }), c.project({ x: p.x + 2, y, z: p.z + 3.6 })];
+      },
+      { p: start, y },
+    );
+    await page.mouse.move(from!.x, from!.y);
+    await page.mouse.down();
+    await page.mouse.move(to!.x, to!.y, { steps: 8 });
+    await page.mouse.up();
+
+    await expect(page.locator('#builder-status')).toContainText(
+      'nearest spot where it does not lie on Stick 1 without crossing it',
+    );
+    await expect.poll(() => columnX(page)).toBeCloseTo(7, 9);
+    await expect.poll(() => builtColumnX()(page)).toBeCloseTo(7, 3);
+    expect((await builder(page)).sticks[4]!.pose.z).toBeCloseTo(start.z, 9);
+  });
 });

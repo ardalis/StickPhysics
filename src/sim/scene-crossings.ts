@@ -307,3 +307,31 @@ function withCrossings(
   if (crossings.length === 0) return unweaveScene(scene);
   return Object.freeze({ ...scene, crossings: Object.freeze([...crossings]) });
 }
+
+/** Two of a description's sticks, by id, that lie on each other without crossing (#149). */
+export interface StickLap {
+  readonly a: string;
+  readonly b: string;
+}
+
+/**
+ * The first pair of `scene`'s sticks (in description order) that lie on each other in plan view
+ * without crossing ({@link lapsWithoutCrossing}), which `planWeave` refuses (#149); with `id`,
+ * only pairs that include that stick. Undefined when there is none, and always in a plain scene
+ * (heights stack a plain scene's sticks; nothing plans it). The builder uses it to keep such a
+ * step from being built (#166).
+ */
+export function sceneLap(scene: SceneDescription, id?: string): StickLap | undefined {
+  if ((scene.crossings?.length ?? 0) === 0) return undefined;
+  const sticks = scene.sticks;
+  const footprints = sticks.map(stickFootprint);
+  for (let i = 0; i < sticks.length; i++) {
+    for (let j = i + 1; j < sticks.length; j++) {
+      if (id !== undefined && sticks[i]!.id !== id && sticks[j]!.id !== id) continue;
+      if (lapsWithoutCrossing(footprints[i]!, footprints[j]!)) {
+        return { a: sticks[i]!.id, b: sticks[j]!.id };
+      }
+    }
+  }
+  return undefined;
+}

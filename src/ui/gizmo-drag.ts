@@ -8,9 +8,12 @@
  * pose changes go through `posePatch`, like a typed value: tilt keeps the lift, turn wraps.
  */
 import type { GizmoDrag } from '../render/gizmo-math';
+import { lapsWithoutCrossing, stickFootprint } from '../sim/scene-crossings';
 import {
   MAX_START_HEIGHT,
+  isWoven,
   minimumHeight,
+  type SceneDescription,
   type SceneStickDescription,
   type StickPose,
 } from '../sim/scene-description';
@@ -20,6 +23,7 @@ import {
   fieldSpec,
   formatDisplay,
   posePatch,
+  wrapDegrees,
   type PoseField,
 } from './builder-format';
 
@@ -31,6 +35,21 @@ export const GIZMO_SNAP = Object.freeze({
   liftMm: 5,
   /** Turn and tilt, degrees. */
   angleDeg: 15,
+});
+
+/**
+ * How a release that lands a woven stick on another (#166) looks for a clear spot: the grid it
+ * searches when the drag is not snapped (display units), and how far from the release it looks.
+ */
+export const CLEAR_RELEASE = Object.freeze({
+  /** Free-drag search grid for X and Z, mm. */
+  freePositionMm: 0.5,
+  /** Free-drag search grid for a turn, degrees. */
+  freeAngleDeg: 0.5,
+  /** The farthest a move is shifted, mm. */
+  reachMm: 20,
+  /** The farthest a turn is shifted, degrees. */
+  reachDeg: 30,
 });
 
 /** `value` to the nearest multiple of `step`, never −0. */
@@ -111,4 +130,76 @@ export function gizmoDragMessage(
     case 'tilt':
       return `Tilted ${label} to ${show('tilt')}.`;
   }
+}
+
+/**
+ * Where to release a drag that left woven stick `id` lying on another stick without crossing it
+ * (the band past another stick's end, which `planWeave` refuses: #149, #166): the pose change to
+ * the nearest clear spot on the drag grid (snapped, or {@link CLEAR_RELEASE}'s finer grid when
+ * free) within reach, a tie going on in the direction of the drag. `scene` has the stick at its
+ * released pose; `start` is the stick before the drag.
+ *
+ * Undefined when there is nothing to do (a plain scene, a release already clear, a lift or tilt
+ * handle, which a woven stick does not have) or no spot within reach is clear.
+ */
+export function clearDragRelease(
+  scene: SceneDescription,
+  id: string,
+  start: Pick<SceneStickDescription, 'definition' | 'pose'>,
+  handle: GizmoDrag['handle'],
+  snap: boolean,
+): Partial<StickPose> | undefined {
+  if (!isWoven(scene) || (handle !== 'move' && handle !== 'turn')) return undefined;
+  const stick = scene.sticks.find((s) => s.id === id);
+  if (!stick) return undefined;
+  const others = scene.sticks.filter((s) => s.id !== id).map(stickFootprint);
+  const own = stickFootprint(stick);
+  const clear = (patch: Partial<StickPose>) => {
+    const pose = { ...stick.pose, ...patch };
+    const footprint = { ...own, center: { x: pose.x, z: pose.z }, heading: pose.yaw };
+    return !others.some((o) => lapsWithoutCrossing(footprint, o));
+  };
+  if (clear({})) return undefined;
+
+  /** Candidates, nearest first: offset (display units) and how much it goes on with the drag. */
+  const candidates: { patch: Partial<StickPose>; distance: number; along: number }[] = [];
+  if (handle === 'move') {
+    const step = snap ? GIZMO_SNAP.positionMm : CLEAR_RELEASE.freePositionMm;
+    const reach = Math.floor(CLEAR_RELEASE.reachMm / step);
+    const x = displayValue(stick, 'x');
+    const z = displayValue(stick, 'z');
+    const dx = x - displayValue(start, 'x');
+    const dz = z - displayValue(start, 'z');
+    const spec = fieldSpec('x'); // z has the same range
+    for (let i = -reach; i <= reach; i++) {
+      for (let j = -reach; j <= reach; j++) {
+        const distance = Math.hypot(i, j) * step;
+        if ((i === 0 && j === 0) || distance > CLEAR_RELEASE.reachMm) continue;
+        const cx = x + i * step;
+        const cz = z + j * step;
+        if (cx < spec.min || cx > spec.max || cz < spec.min || cz > spec.max) continue;
+        candidates.push({
+          patch: { ...posePatch(stick, 'x', cx), ...posePatch(stick, 'z', cz) },
+          distance,
+          along: i * dx + j * dz,
+        });
+      }
+    }
+  } else {
+    const step = snap ? GIZMO_SNAP.angleDeg : CLEAR_RELEASE.freeAngleDeg;
+    const reach = Math.floor(CLEAR_RELEASE.reachDeg / step);
+    const yaw = displayValue(stick, 'yaw');
+    const turned = wrapDegrees(yaw - displayValue(start, 'yaw'));
+    for (let k = 1; k <= reach; k++) {
+      for (const sign of [1, -1]) {
+        candidates.push({
+          patch: posePatch(stick, 'yaw', yaw + sign * k * step),
+          distance: k * step,
+          along: sign * turned,
+        });
+      }
+    }
+  }
+  candidates.sort((a, b) => a.distance - b.distance || b.along - a.along);
+  return candidates.find((c) => clear(c.patch))?.patch;
 }

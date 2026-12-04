@@ -15,6 +15,7 @@ import {
   findCrossing,
   flipCrossing,
   planOverlap,
+  sceneLap,
   sceneCrossingPairs,
   syncCrossings,
   unweaveScene,
@@ -23,7 +24,7 @@ import {
 import { STICK_PRESETS } from './stick-definition';
 import { mapStickToSim } from './stick-mapping';
 import { planWeave, weaveDesignFromDescription } from './weave';
-import { crowdedWeave } from './testing/crowded-weave';
+import { T_BAND_STICK, crowdedWeave, tBandWeave } from './testing/crowded-weave';
 import { basketWeaveDescription } from './woven-scenes';
 
 const STANDARD = STICK_PRESETS.standard;
@@ -449,5 +450,51 @@ describe('Duplicate and Add stick in a woven scene land clear of the other stick
     const last = BASKET.sticks.at(-1)!;
     const { scene } = addStick(BASKET, STANDARD);
     expect(scene.sticks.at(-1)!.pose).toMatchObject({ x: 0, z: last.pose.z + 2 });
+  });
+});
+
+describe('sceneLap: sticks lying on each other in a woven scene (#166)', () => {
+  const T_BAND = tBandWeave();
+  /** {@link T_BAND} with the column at `x`, crossings kept in step as the builder keeps them. */
+  const columnAt = (x: number) =>
+    syncCrossings(updateStick(T_BAND, T_BAND_STICK, { pose: { x } }), T_BAND.crossings);
+
+  it('finds none in a weave that plans', () => {
+    expect(sceneLap(T_BAND)).toBeUndefined();
+    expect(() => plan(T_BAND)).not.toThrow();
+  });
+
+  it('agrees with planWeave on every step across the band past a stick’s end', () => {
+    let lapping = 0;
+    for (let mm = 50; mm <= 66; mm++) {
+      const scene = columnAt(mm / 10);
+      expect(isWoven(scene)).toBe(true);
+      const lap = sceneLap(scene);
+      if (lap) {
+        lapping++;
+        expect(lap).toEqual({ a: 'stick-1', b: T_BAND_STICK });
+        expect(() => plan(scene), `x = ${mm} mm`).toThrow(/lie on each other without crossing/);
+      } else {
+        expect(() => plan(scene), `x = ${mm} mm`).not.toThrow();
+      }
+    }
+    // A band about 4 mm wide, from where the column passes the rows' ends.
+    expect(lapping).toBeGreaterThanOrEqual(4);
+    expect(lapping).toBeLessThanOrEqual(5);
+    for (const x of [5.8, 6, 6.1]) expect(sceneLap(columnAt(x))).toBeDefined();
+    for (const x of [5.6, 6.2]) expect(sceneLap(columnAt(x))).toBeUndefined();
+  });
+
+  it('looks only at pairs with the stick given', () => {
+    const scene = columnAt(6);
+    expect(sceneLap(scene, T_BAND_STICK)).toEqual({ a: 'stick-1', b: T_BAND_STICK });
+    expect(sceneLap(scene, 'stick-1')).toBeDefined();
+    expect(sceneLap(scene, 'stick-2')).toEqual({ a: 'stick-2', b: T_BAND_STICK });
+    // Stick 4 still crosses the column, and laps nothing.
+    expect(sceneLap(scene, 'stick-4')).toBeUndefined();
+  });
+
+  it('finds none in a plain scene, whatever lies on what', () => {
+    expect(sceneLap(unweaveScene(columnAt(6)))).toBeUndefined();
   });
 });

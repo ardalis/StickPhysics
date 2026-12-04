@@ -17,6 +17,13 @@
  * rebuilding; the release rebuilds once, and Escape takes the drag back. Snapping to the drag grid
  * (`gizmo-drag.ts`) is on unless the Build panel's "Snap drags" is off or Shift is held.
  *
+ * Laps in a woven scene (#166): moving a woven stick past another's end crosses a narrow band
+ * where the two lie on each other without crossing, which the weave planner refuses (#149). The
+ * builder sees the band itself (`sceneLap`) rather than letting the worker take the whole edit
+ * back: a drag released in it goes to the nearest clear spot (`clearDragRelease`), and a run of
+ * field edits (typing, arrow-key nudges) is not rebuilt while in it; if the run ends there, only
+ * the steps since its last clear one are taken back.
+ *
  * Keyboard: Delete removes the selected stick; Ctrl/⌘ + Z undoes, Ctrl/⌘ + Shift + Z or
  * Ctrl + Y redoes. They are not single-character shortcuts (WCAG 2.1.4), and they are left to
  * text fields when one has focus.
@@ -35,6 +42,7 @@ import {
   updateStick,
   type SceneDescription,
   type SceneStickDescription,
+  type StickPatch,
 } from '../sim/scene-description';
 import {
   crossingChanges,
@@ -43,9 +51,11 @@ import {
   flipCrossing,
   planDirection,
   sceneCrossingPairs,
+  sceneLap,
   syncCrossings,
   unweaveScene,
   weaveScene,
+  type StickLap,
 } from '../sim/scene-crossings';
 import { History } from '../sim/scene-history';
 import { raiseClear, sceneOverlaps, type StickOverlap } from '../sim/scene-overlaps';
@@ -53,7 +63,7 @@ import type { StickDefinition } from '../sim/stick-definition';
 import type { BuilderTestHook } from '../test-hook';
 import { addBendPointPatch, bendPatch, posePatch, removeBendPointPatch } from './builder-format';
 import { bindBuilderPanel, stickLabel, type CrossingView } from './builder-panel';
-import { GIZMO_SNAP, gizmoDragMessage, gizmoPosePatch } from './gizmo-drag';
+import { GIZMO_SNAP, clearDragRelease, gizmoDragMessage, gizmoPosePatch } from './gizmo-drag';
 import { settleOutcomeMessage } from './settle-format';
 import { acceptsShortcut } from './sim-controls';
 
@@ -166,6 +176,8 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
         readonly start: SceneStickDescription;
         readonly rebuildWasPending: boolean;
         pushed: boolean;
+        /** Whether the last move snapped to the drag grid (Shift drags freely). */
+        snapped: boolean;
       }
     | undefined;
   /** {@link sceneOverlaps} of each description asked about (descriptions are immutable). */
@@ -174,6 +186,13 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     let overlaps = overlapMemo.get(scene);
     if (!overlaps) overlapMemo.set(scene, (overlaps = sceneOverlaps(scene)));
     return overlaps;
+  };
+  /** {@link sceneLap} of each description asked about (none: null). */
+  const lapMemo = new WeakMap<SceneDescription, StickLap | null>();
+  const lapOf = (scene: SceneDescription): StickLap | undefined => {
+    let lap = lapMemo.get(scene);
+    if (lap === undefined) lapMemo.set(scene, (lap = sceneLap(scene) ?? null));
+    return lap ?? undefined;
   };
 
   const addDefinition = () => attached?.scene.stickDefinition ?? options.definition();
@@ -192,16 +211,58 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
    * The run of field edits under way (one field, typed or nudged: one undo step) and the
    * description before it began. A woven scene's crossings are kept in step against that one,
    * so a value typed on the way (turning through parallel, moving past an end) neither loses a
-   * flipped crossing nor un-weaves the scene for good.
+   * flipped crossing nor un-weaves the scene for good. `clear` is the run's last description
+   * with no sticks lying on each other ({@link lapOf}): the one it falls back to if it ends in
+   * such a band (#166).
    */
-  let fieldRun: { readonly key: string; readonly base: SceneDescription } | undefined;
-  const endFieldRun = () => {
-    fieldRun = undefined;
-    history.breakCoalescing();
-  };
+  let fieldRun:
+    { readonly key: string; readonly base: SceneDescription; clear: SceneDescription } | undefined;
 
   /** Replaces "stick-3" with "Stick 3" in a validation message. */
   const readable = (message: string) => message.replace(/(?<![\w-])stick-(\d+)/g, 'Stick $1');
+
+  /**
+   * Ends the run of field edits under way. If it ended with sticks lying on each other without
+   * crossing (a woven stick moved into the band past another's end, #166), which the weave
+   * planner refuses, it goes back to its last clear step instead, taking back only the steps
+   * after it, and that is rebuilt. Returns what to tell the user then; otherwise ''.
+   */
+  const endFieldRun = (): string => {
+    const run = fieldRun;
+    fieldRun = undefined;
+    history.breakCoalescing();
+    const lap = run && run.clear !== history.present ? lapOf(history.present) : undefined;
+    if (!run || !lap) return '';
+    // The run is one undo step on top of its base: back to the base, then to the clear step.
+    history.discard();
+    if (run.clear !== run.base) history.push(run.clear);
+    rebuildPending = true;
+    settleWarnedFor = undefined;
+    const id = run.key.slice(0, run.key.indexOf(':'));
+    const other = lap.a === id ? lap.b : lap.b === id ? lap.a : undefined;
+    const pair = other
+      ? `${stickLabel(id)} would lie on ${stickLabel(other)}`
+      : `${stickLabel(lap.a)} and ${stickLabel(lap.b)} would lie on each other`;
+    return `Not applied: ${pair} without crossing, which a weave cannot plan. Went back to the last value that weaves.`;
+  };
+
+  /**
+   * Runs a discrete action (a button, a shortcut, a selection) after ending the field run under
+   * way, so the action starts from a description that can be built; says so first if ending the
+   * run took steps back.
+   */
+  const discrete = (action: () => void) =>
+    run(() => {
+      const note = endFieldRun();
+      if (!note) {
+        action();
+        return;
+      }
+      status = note;
+      action();
+      if (status !== note) status = `${note} ${status}`;
+      render();
+    });
 
   /**
    * Rebuilds the world from the present description now. If that fails, the present is
@@ -265,13 +326,17 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       fieldRun = undefined;
       next = syncCrossings(edited);
     } else {
-      if (fieldRun?.key !== coalesceKey) fieldRun = { key: coalesceKey, base: history.present };
+      if (fieldRun?.key !== coalesceKey) {
+        const base = history.present;
+        fieldRun = { key: coalesceKey, base, clear: base };
+      }
       next = isWoven(fieldRun.base) ? syncCrossings(edited, fieldRun.base.crossings) : edited;
     }
     if (announceCrossings) message = withCrossingNews(edited, next, message);
     if (refuse(sceneDescriptionErrors(next))) return;
     message = withOverlapNews(history.present, next, message);
     history.push(next, coalesceKey);
+    if (fieldRun && !lapOf(next)) fieldRun.clear = next;
     settleWarnedFor = undefined;
     status = message;
     if (coalesceKey === undefined) {
@@ -280,6 +345,23 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       rebuildPending = true;
     }
     render();
+  };
+
+  /**
+   * A field edit (`key`: the stick's id, a colon, the field): ends a run in another field first,
+   * then commits `patch` of the stick as it is now as a step of this field's run. No status
+   * message: the field shows the value, and typing would flood a screen reader.
+   */
+  const fieldEdit = (key: string, patch: (stick: SceneStickDescription) => StickPatch) => {
+    const note = fieldRun && fieldRun.key !== key ? endFieldRun() : '';
+    const id = key.slice(0, key.indexOf(':'));
+    const stick = history.present.sticks.find((s) => s.id === id);
+    if (!stick) return;
+    commit(updateStick(history.present, id, patch(stick)), '', key);
+    if (note && !status) {
+      status = note;
+      render();
+    }
   };
 
   /** Shows an undone or redone description; `back` returns to where it was if building fails. */
@@ -365,7 +447,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
 
   const panel = bindBuilderPanel({
     onAdd: () =>
-      run(() => {
+      discrete(() => {
         const { scene, id } = addStick(history.present, addDefinition());
         selectedId = id;
         commit(scene, `Added ${stickLabel(id)}.`);
@@ -376,21 +458,18 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
         const stick = history.present.sticks.find((s) => s.id === id);
         if (!stick) return;
         if ((field === 'lift' || field === 'tilt') && refuseInWeave()) return;
-        const next = updateStick(history.present, id, { pose: posePatch(stick, field, display) });
-        // No status message: the field shows the value, and typing would flood a screen reader.
-        commit(next, '', `${id}:${field}`);
+        fieldEdit(`${id}:${field}`, (s) => ({ pose: posePatch(s, field, display) }));
       }),
     onBendEdit: (id, index, field, display) =>
       run(() => {
         const stick = history.present.sticks.find((s) => s.id === id);
         if (!stick?.pose.bend?.[index] || refuseInWeave()) return;
-        const next = updateStick(history.present, id, {
-          pose: bendPatch(stick, index, field, display),
-        });
-        commit(next, '', `${id}:bend-${index}-${field}`);
+        fieldEdit(`${id}:bend-${index}-${field}`, (s) => ({
+          pose: bendPatch(s, index, field, display),
+        }));
       }),
     onBendAdd: (id) =>
-      run(() => {
+      discrete(() => {
         if (refuseInWeave()) return;
         const stick = history.present.sticks.find((s) => s.id === id);
         const patch = stick && addBendPointPatch(stick);
@@ -402,7 +481,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
         );
       }),
     onBendRemove: (id, index) =>
-      run(() => {
+      discrete(() => {
         const stick = history.present.sticks.find((s) => s.id === id);
         if (!stick?.pose.bend?.[index]) return;
         commit(
@@ -411,28 +490,28 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
         );
       }),
     onHeld: (id, held) =>
-      run(() => {
+      discrete(() => {
         commit(
           updateStick(history.present, id, { held }),
           held ? `${stickLabel(id)} is held in place.` : `${stickLabel(id)} is released.`,
         );
       }),
     onDuplicate: (id) =>
-      run(() => {
+      discrete(() => {
         const { scene, id: copy } = duplicateStick(history.present, id);
         selectedId = copy;
         commit(scene, `Duplicated ${stickLabel(id)} as ${stickLabel(copy)}.`);
       }),
-    onDelete: (id) => run(() => deleteStick(id)),
+    onDelete: (id) => discrete(() => deleteStick(id)),
     onFlip: (a, b) =>
-      run(() => {
+      discrete(() => {
         const next = flipCrossing(history.present, a, b);
         const over = findCrossing(next, a, b)!.over;
         const under = over === a ? b : a;
         commit(next, `${stickLabel(over)} now goes over ${stickLabel(under)}.`);
       }),
     onWeave: (woven) =>
-      run(() => {
+      discrete(() => {
         if (woven === isWoven(history.present)) return;
         if (!woven) {
           commit(
@@ -459,7 +538,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
         );
       }),
     onRaise: (id) =>
-      run(() => {
+      discrete(() => {
         const height = raiseClear(history.present, id);
         if (height === undefined) {
           status = `${stickLabel(id)} cannot be raised clear: move it instead.`;
@@ -471,17 +550,23 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
           `Raised ${stickLabel(id)} to rest on the sticks it overlapped.`,
         );
       }),
-    onFieldDone: () => endFieldRun(),
+    onFieldDone: () => {
+      const note = endFieldRun();
+      if (note) {
+        status = note;
+        render();
+      }
+    },
     onSnapChange: (on) => {
       snapDrags = on;
       refreshGizmo();
       render();
     },
-    onUndo: () => run(undo),
-    onRedo: () => run(redo),
-    onSettle: () => run(settle),
+    onUndo: () => discrete(undo),
+    onRedo: () => discrete(redo),
+    onSettle: () => discrete(settle),
     onBackToBuilding: () =>
-      run(() => {
+      discrete(() => {
         status = 'Back to building: sticks are where you placed them.';
         rebuildNow(() => undefined);
         render();
@@ -527,7 +612,8 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
   function select(id: string): void {
     if (!history.present.sticks.some((s) => s.id === id) || id === selectedId) return;
     selectedId = id;
-    endFieldRun();
+    const note = endFieldRun();
+    if (note) status = note;
     paintSelection();
     render();
   }
@@ -574,6 +660,12 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       handles: isWoven(scene) ? ['move', 'turn'] : ['move', 'lift', 'turn', 'tilt'],
       ...(snapDrags ? { snapAngle: (GIZMO_SNAP.angleDeg * Math.PI) / 180 } : {}),
       begin: (handle) => {
+        // A field run ends here (the drag is its own undo step), maybe going back a few steps.
+        const note = endFieldRun();
+        if (note) {
+          status = note;
+          render();
+        }
         // The present, not `stick`: a field edit may have changed it since the last rebuild.
         const start = history.present.sticks.find((s) => s.id === id);
         if (!start) return;
@@ -584,6 +676,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
           start,
           rebuildWasPending: rebuildPending,
           pushed: false,
+          snapped: snapDrags,
         };
       },
       drag: (drag, free) => {
@@ -604,7 +697,8 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     // The gizmo is replaced on every rebuild, so its target always fits the present.
     if (gizmoDrag?.id !== id) return undefined;
     if (!gizmoDrag.pushed) endFieldRun(); // the drag is its own undo step
-    const patch = gizmoPosePatch(gizmoDrag.start, drag, snapDrags && !free);
+    gizmoDrag.snapped = snapDrags && !free;
+    const patch = gizmoPosePatch(gizmoDrag.start, drag, gizmoDrag.snapped);
     const was = history.present;
     // No message while dragging: the fields show the values, and the release announces them.
     // The release announces a change in weaving too.
@@ -633,10 +727,25 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       render();
       return;
     }
-    endFieldRun();
+    // Released lying on another stick without crossing it (#166): go to the nearest clear spot.
+    const lap = lapOf(history.present);
+    const clear =
+      lap && clearDragRelease(history.present, drag.id, drag.start, drag.handle, drag.snapped);
+    if (clear) {
+      commit(updateStick(history.present, drag.id, { pose: clear }), '', `${drag.id}:gizmo`, {
+        announceCrossings: false,
+      });
+    }
+    // With no clear spot within reach, the drag goes back to the last clear spot it passed.
+    const note = endFieldRun();
     const present = history.present;
     const stick = present.sticks.find((s) => s.id === drag.id);
     let message = stick ? gizmoDragMessage(stickLabel(drag.id), drag.handle, stick) : '';
+    if (clear && !lapOf(present)) {
+      const other = lap.a === drag.id ? lap.b : lap.a;
+      message += ` That is the nearest spot where it does not lie on ${stickLabel(other)} without crossing it.`;
+    }
+    if (note) message = `${note} ${message}`;
     if (isWoven(drag.before) && !isWoven(present)) {
       message += ' No sticks cross now, so the scene is no longer woven.';
     } else if (!isWoven(drag.before) && isWoven(present)) {
@@ -674,14 +783,14 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
     const key = event.key.toLowerCase();
     if (mod && key === 'z') {
       event.preventDefault();
-      run(event.shiftKey ? redo : undo);
+      discrete(event.shiftKey ? redo : undo);
     } else if (mod && key === 'y' && !event.metaKey) {
       event.preventDefault();
-      run(redo);
+      discrete(redo);
     } else if (!mod && !event.shiftKey && event.key === 'Delete' && selectedId) {
       event.preventDefault();
       const id = selectedId;
-      run(() => deleteStick(id));
+      discrete(() => deleteStick(id));
     }
   });
 
@@ -715,7 +824,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       if (revert) run(() => notBuilt(revert, error));
     },
     restore(description, message) {
-      fieldRun = undefined;
+      endFieldRun();
       gizmoDrag = undefined;
       rebuildPending = false;
       // The scene the next build makes is not any edit's: nothing for `rebuildFailed` to undo.
@@ -730,7 +839,7 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       render();
     },
     load(description) {
-      fieldRun = undefined;
+      endFieldRun();
       gizmoDrag = undefined;
       // The rebuild that follows is the load's, not an edit's: a refusal takes the load back
       // (`main.ts`), never an earlier edit (#128).
@@ -753,9 +862,11 @@ export function createBuilder(options: BuilderOptions): BuilderHandle {
       };
     },
     update() {
-      // A gizmo drag rebuilds once, on release.
+      // A gizmo drag rebuilds once, on release. A field run waits while it has sticks lying on
+      // each other (#166): the weave planner would refuse that, taking back the whole run.
       const due = performance.now() / 1000 - lastRebuildAt >= FIELD_REBUILD_INTERVAL;
-      if (rebuildPending && !gizmoDrag && due) {
+      const lapping = fieldRun !== undefined && lapOf(history.present) !== undefined;
+      if (rebuildPending && !gizmoDrag && due && !lapping) {
         run(() => {
           if (rebuildNow(() => history.discard())) render();
         });

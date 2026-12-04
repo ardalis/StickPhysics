@@ -34,3 +34,16 @@ export function crowdedWeaveTurned(yawDegrees: number): SceneDescription {
   });
   return syncCrossings(turned, start.crossings);
 }
+
+/**
+ * {@link crowdedWeave} with stick 4 moved 3 cm along +x, so the column (stick 5) still crosses it
+ * after passing the other rows' ends (x ≈ 5.7 cm): the scene stays woven, and from about
+ * x = 5.75 to 6.15 cm the column's side lies on stick 1's end without crossing it, the band
+ * `planWeave` refuses (#149, #166). Stick 5 at x = 4 cm (where it starts) and 6.5 cm plans.
+ */
+export function tBandWeave(): SceneDescription {
+  return syncCrossings(updateStick(crowdedWeave(), CROWDED_TURNED_STICK, { pose: { x: 3 } }));
+}
+
+/** The stick {@link tBandWeave} moves through the band. */
+export const T_BAND_STICK = 'stick-5';

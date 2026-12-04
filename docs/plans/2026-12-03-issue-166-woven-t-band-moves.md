@@ -36,8 +36,10 @@ builder can see the band before asking the worker.
 
 ## Phase 1: Pure helpers (headless)
 
-- [x] `sceneLap(scene)` / `stickLaps(scene, id)` in `src/sim/scene-crossings.ts`: the first
-      pair lapping without crossing in a woven scene (none in a plain one).
+- [x] `sceneLap(scene, id?)` in `src/sim/scene-crossings.ts`: the first pair lapping without
+      crossing in a woven scene (none in a plain one); `tBandWeave()` fixture in
+      `src/sim/testing/crowded-weave.ts` (the crowded weave with stick 4 moved so the scene stays
+      woven past the rows' ends).
 - [x] `clearDragRelease(...)` in `src/ui/gizmo-drag.ts`: the nearest clear move or turn.
 
 ## Phase 2: Builder wiring (`src/ui/builder.ts`)
@@ -50,8 +52,8 @@ builder can see the band before asking the worker.
 
 ## Phase 3: Tests
 
-- [x] Vitest: `sceneLap`/`stickLaps` on `crowdedWeave()` (in band 6.0 cm laps, 5.7/6.2 do not,
-      plain scene never laps).
+- [x] Vitest: `sceneLap` on `tBandWeave()` agrees with `planWeave` at every millimetre from 5.0
+      to 6.6 cm (band 5.7–6.1 cm); pairs filter by stick; a plain scene never laps.
 - [x] Vitest: `clearDragRelease` — snapped release at 6.0 cm goes to 7.0 when dragged rightward
       and 5.0 leftward; free release lands just outside the band; clear release unchanged;
       turn case; nothing clear within reach → undefined.

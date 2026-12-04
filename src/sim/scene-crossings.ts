@@ -131,18 +131,6 @@ export function stickFootprint(
   };
 }
 
-/**
- * Whether `stick` (not yet in `scene`) would lie on one of `scene`'s sticks without crossing it
- * ({@link lapsWithoutCrossing}), which a woven scene cannot plan.
- */
-export function lapsAnyStick(
-  scene: SceneDescription,
-  stick: Pick<SceneStickDescription, 'definition' | 'pose'>,
-): boolean {
-  const footprint = stickFootprint(stick);
-  return scene.sticks.some((s) => lapsWithoutCrossing(footprint, stickFootprint(s)));
-}
-
 /** A pair of a description's sticks that cross in plan view. */
 export interface CrossingPair {
   /** Stick ids, `a` before `b` in the description's order. */

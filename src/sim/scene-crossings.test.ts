@@ -400,6 +400,51 @@ describe('Duplicate and Add stick in a woven scene land clear of the other stick
     expect(Math.abs(copy.x - column.pose.x)).toBeGreaterThanOrEqual(2 - 1e-9);
   });
 
+  it('tries the other side of the original when the first is not clear', () => {
+    // The basket's middle row (stick-2, along x) with a stick lying along it 2 cm towards +z:
+    // its copy goes 2 cm towards −z instead.
+    const row = BASKET.sticks[1]!;
+    const blocked = addStick(BASKET, STANDARD, { ...row.pose, z: row.pose.z + 2 }).scene;
+    const { scene, id } = duplicateStick(blocked, row.id);
+    expect(scene.sticks.find((s) => s.id === id)!.pose).toMatchObject({
+      x: row.pose.x,
+      z: row.pose.z - 2,
+    });
+  });
+
+  it('keeps a turned stick’s exact z (no rounding noise from cos 90°)', () => {
+    const column = BASKET.sticks[3]!;
+    const { scene, id } = duplicateStick(BASKET, column.id);
+    expect(scene.sticks.find((s) => s.id === id)!.pose.z).toBe(column.pose.z);
+  });
+
+  it('skips spots past ±90 cm, and falls back to the first spot when none is clear', () => {
+    // Row stick-1 along x at z = 85, woven with a column across it. Its copy goes along z, to
+    // z = 87, 83, 89, 81, 91, 79, … Rows at every odd z from 5 to 83 block the −z side as far as
+    // the search goes; blockers at 87 and 89 leave only 91 and beyond, past the ±90 cm limit.
+    const row = restingPose(STANDARD, 0, 85);
+    let scene = weaveScene(
+      addStick(
+        addStick({ ...BASKET, sticks: [], crossings: [] }, STANDARD, row).scene,
+        STANDARD,
+        restingPose(STANDARD, 0, 85, Math.PI / 2),
+      ).scene,
+    );
+    for (let z = 5; z <= 83; z += 2) {
+      scene = addStick(scene, STANDARD, restingPose(STANDARD, 0, z)).scene;
+    }
+    expect(isWoven(scene)).toBe(true);
+    const copyZ = (s: SceneDescription) => {
+      const { scene: copied, id } = duplicateStick(s, 'stick-1');
+      return copied.sticks.find((c) => c.id === id)!.pose.z;
+    };
+    scene = addStick(scene, STANDARD, restingPose(STANDARD, 0, 87)).scene;
+    expect(copyZ(scene)).toBe(89); // the first clear spot
+    scene = addStick(scene, STANDARD, restingPose(STANDARD, 0, 89)).scene;
+    // 91 is clear but out of bounds: the copy falls back to 87, which the builder refuses.
+    expect(copyZ(scene)).toBe(87);
+  });
+
   it('keeps Add stick where it was when that spot is clear (the basket continues)', () => {
     const last = BASKET.sticks.at(-1)!;
     const { scene } = addStick(BASKET, STANDARD);

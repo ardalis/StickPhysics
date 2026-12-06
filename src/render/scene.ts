@@ -426,6 +426,13 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     interpolator: SegmentPoseInterpolator;
     deformer: StickMeshDeformer;
     colorizer: TensionColorizer;
+    /**
+     * The colour the view was added with (linear RGB) and the unstressed colour it shows now
+     * (`setColor`: the builder's selection or overlap colour). A clean capture draws the base
+     * (#171).
+     */
+    baseColor: Rgb;
+    shownColor: Rgb;
     geometry: THREE.BufferGeometry;
     material: THREE.MeshStandardMaterial;
     highlight: (() => boolean) | undefined;
@@ -485,6 +492,15 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     // computeBoundingSphere() over every vertex (#36). Culling and picking read it.
     deformer.boundingSphere(simToRender(1), geometry.boundingSphere!);
     material.emissiveIntensity = glowing ? SLIP_GLOW_INTENSITY : 0;
+  };
+
+  /** Repaints a stick view's vertex colours from its held stresses, in `relaxed`. */
+  const paintStickView = (view: StickView, relaxed: Rgb, emissiveIntensity: number) => {
+    const colors = view.geometry.getAttribute('color') as THREE.BufferAttribute;
+    view.colorizer.setRelaxedColor(relaxed);
+    view.colorizer.repaint(colors.array as Float32Array);
+    colors.needsUpdate = true;
+    view.material.emissiveIntensity = emissiveIntensity;
   };
 
   const syncViews = () => {
@@ -1058,11 +1074,21 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     }
     const background = scene.background;
     scene.background = null;
+    // UI highlights are not the bomb (#171): draw each stick in its base colour, keeping the
+    // tension colours, with no slip glow.
+    const highlighted = stickViews.filter(
+      (v) => v.mesh.visible && (v.glowing || !sameRgb(v.shownColor, v.baseColor)),
+    );
     try {
+      for (const view of highlighted) paintStickView(view, view.baseColor, 0);
       r.render(scene, captureCamera);
     } finally {
       scene.background = background;
       for (const child of hidden) child.visible = true;
+      // The view's next frame draws as before; nothing is redrawn now.
+      for (const view of highlighted) {
+        paintStickView(view, view.shownColor, view.glowing ? SLIP_GLOW_INTENSITY : 0);
+      }
     }
 
     const thumbnailScale = Math.min(
@@ -1166,6 +1192,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
         interpolator: new SegmentPoseInterpolator(source.segmentCount),
         deformer,
         colorizer,
+        baseColor: linearRgb(color),
+        shownColor: linearRgb(color),
         geometry,
         material,
         highlight: options.highlight,
@@ -1186,7 +1214,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
           // draw repaints them (`syncViews`).
           if (relaxedColor.equals(scratchColor.set(c))) return;
           relaxedColor.copy(scratchColor);
-          colorizer.setRelaxedColor(linearRgb(c));
+          view.shownColor = linearRgb(c);
+          colorizer.setRelaxedColor(view.shownColor);
           requestRender();
         },
       };
@@ -1371,4 +1400,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
 function linearRgb(color: THREE.ColorRepresentation): Rgb {
   const c = new THREE.Color(color);
   return [c.r, c.g, c.b];
+}
+
+function sameRgb(a: Rgb, b: Rgb): boolean {
+  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 }

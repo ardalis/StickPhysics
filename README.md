@@ -31,17 +31,19 @@ served under `/StickPhysics/` locally too, matching GitHub Pages.
 
 ## Commands
 
-| Command             | What it does                                                          |
-| ------------------- | --------------------------------------------------------------------- |
-| `npm run dev`       | Start the Vite dev server with hot reload                             |
-| `npm run verify`    | **The gate:** typecheck, lint, format check, unit tests, and build    |
-| `npm run test`      | Run Vitest unit tests once (`npm run test:watch` to watch)            |
-| `npm run test:e2e`  | Build, serve the production bundle, and run Playwright tests          |
-| `npm run lint`      | Run ESLint                                                            |
-| `npm run format`    | Format all files with Prettier (`npm run format:check` to only check) |
-| `npm run typecheck` | Type-check with `tsc`                                                 |
-| `npm run build`     | Production build into `dist/`                                         |
-| `npm run preview`   | Serve the production build locally                                    |
+| Command                | What it does                                                          |
+| ---------------------- | --------------------------------------------------------------------- |
+| `npm run dev`          | Start the Vite dev server with hot reload                             |
+| `npm run verify`       | **The gate:** typecheck, lint, format check, unit tests, and build    |
+| `npm run test`         | Run Vitest unit tests once (`npm run test:watch` to watch)            |
+| `npm run test:e2e`     | Build, serve the production bundle, and run Playwright tests          |
+| `npm run lint`         | Run ESLint                                                            |
+| `npm run format`       | Format all files with Prettier (`npm run format:check` to only check) |
+| `npm run typecheck`    | Type-check with `tsc`                                                 |
+| `npm run build`        | Production build into `dist/`                                         |
+| `npm run preview`      | Serve the production build locally                                    |
+| `npm run bench`        | Run the performance benchmarks (not part of `verify`)                 |
+| `npm run bench:settle` | Settle time and idle motion per scene under candidate settings (#132) |
 
 `npm run verify` must pass before opening a pull request; CI runs the same command.
 

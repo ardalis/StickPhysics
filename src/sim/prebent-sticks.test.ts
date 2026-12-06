@@ -25,6 +25,7 @@ import { SimController } from './sim-controller';
 import type { SegmentPose } from './stick-body';
 import { STICK_PRESETS, createStickDefinition, stickDefinitionToSI } from './stick-definition';
 import { MIN_TWIST_SEGMENT_COUNT, STICK_SIM_TUNING, mapStickToSim } from './stick-mapping';
+import { builderBasketWeave } from './testing/builder-scenes';
 import { stepFor } from './testing/helpers';
 import { energyFromSim, energyToSim } from './units';
 import { DEFAULT_PHYSICS_SETTINGS } from './world';
@@ -137,50 +138,6 @@ function lowestY(pose: SegmentPose, h: { x: number; y: number; z: number }): num
     }
   }
   return lowest;
-}
-
-/**
- * A 3 × 3 basket weave (as `weave.ts`'s `BASKET_WEAVE`: crossings three segment lengths apart, so
- * on segment centres) described the way a user would in the builder: six held sticks, each with
- * an over/under bend point at every crossing. Where a row and a column cross, the upper one is
- * offset up and the lower one down by half the stick thickness plus a clearance, so the sticks
- * start touching nowhere.
- */
-function builderBasketWeave(): SceneDescription {
-  const spacing = 3 * params.segmentLength;
-  const offsets = [-spacing, 0, spacing];
-  const thickness = 2 * params.segmentHalfExtents.y;
-  const a = thickness / 2 + 0.01; // 0.1 mm clearance either side
-  const rowOver = (i: number, j: number) => (i + j) % 2 === 0;
-  const sticks: { pose: Omit<StickPose, 'height'> }[] = [];
-  offsets.forEach((z, i) =>
-    sticks.push({
-      pose: {
-        x: 0,
-        z,
-        yaw: 0,
-        tilt: 0,
-        bend: offsets.map((x, j) => ({ at: x, offset: rowOver(i, j) ? a : -a })),
-      },
-    }),
-  );
-  // A column turned by +90° runs along −z, so a row at z lies at s = −z along it.
-  offsets.forEach((x, j) =>
-    sticks.push({
-      pose: {
-        x,
-        z: 0,
-        yaw: Math.PI / 2,
-        tilt: 0,
-        bend: offsets.map((z, i) => ({ at: -z, offset: rowOver(i, j) ? -a : a })),
-      },
-    }),
-  );
-  // One reference height for all, so the crossings line up: the lowest stick just clears the ground.
-  const height = Math.max(...sticks.map((s) => minimumHeight(standard, 0, s.pose.bend))) + 0.01;
-  let d = EMPTY_SCENE;
-  for (const s of sticks) d = addStick(d, standard, { ...s.pose, height }).scene;
-  return d;
 }
 
 describe('a short, stiff custom stick spawned bent (#86)', () => {

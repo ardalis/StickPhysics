@@ -17,6 +17,7 @@
  */
 import { test } from 'vitest';
 import {
+  IDLE_REST_SPEED,
   PERTURBED_SETTLE_SCENES,
   SETTLE_SCENES,
   markdownTable,
@@ -94,15 +95,28 @@ for (const group of ['perturbed basket-weave', 'perturbed arrowhead', 'perturbed
       const results = members.map((s) => measureSettleQuality(s, v));
       const armed = results.filter((q) => q.settled);
       const times = armed.map((q) => q.settleSeconds);
+      /** A statistic over the armed layouts, or '—' when none armed. */
+      const over = (xs: readonly number[], f: (xs: readonly number[]) => number) =>
+        xs.length ? r3(f(xs)) : '—';
+      const max = (xs: readonly number[]) => Math.max(...xs);
+      const peaks = armed.map((q) => q.idlePeakSpeed);
       return {
         variant: v.name,
         armed: `${armed.length} of ${results.length}`,
-        'settle s min': times.length ? r3(Math.min(...times)) : '—',
-        'settle s median': times.length ? r3(median(times)) : '—',
-        'settle s max': times.length ? r3(Math.max(...times)) : '—',
-        'idle peak cm/s max': r3(Math.max(...armed.map((q) => q.idlePeakSpeed))),
-        'idle mean KE µJ median': r3(median(armed.map((q) => q.idleMeanKineticEnergyMicroJ))),
-        'idle drift µm max': r3(Math.max(...armed.map((q) => q.idleDriftMicrons))),
+        'settle s min': over(times, (xs) => Math.min(...xs)),
+        'settle s median': over(times, median),
+        'settle s max': over(times, max),
+        // Armed, then moving faster than the rest speed again at play damping (#84's flapping).
+        'moved again': peaks.filter((p) => p > IDLE_REST_SPEED).length,
+        'idle peak cm/s max': over(peaks, max),
+        'idle mean KE µJ median': over(
+          armed.map((q) => q.idleMeanKineticEnergyMicroJ),
+          median,
+        ),
+        'idle drift µm max': over(
+          armed.map((q) => q.idleDriftMicrons),
+          max,
+        ),
       };
     });
     print(`${group} (${members.length} layouts)`, rows);

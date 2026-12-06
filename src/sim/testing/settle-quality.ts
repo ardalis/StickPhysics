@@ -8,8 +8,13 @@
  * it. Used by `src/bench/settle-quality.bench.ts`; it reports numbers and asserts nothing. Sim time only: the bench adds the wall-clock time.
  */
 import { DemoScene } from '../demo-scene';
-import { EquilibriumDetector } from '../equilibrium';
-import { SceneSettler, settleUntilEquilibrium, type SettleOutcome } from '../scene-settler';
+import { DEFAULT_REST_SPEED, EquilibriumDetector } from '../equilibrium';
+import {
+  MIN_SETTLE_SECONDS,
+  SceneSettler,
+  settleUntilEquilibrium,
+  type SettleOutcome,
+} from '../scene-settler';
 import type { ScenePreset } from '../scene-presets';
 import type { SceneDescription } from '../scene-description';
 import type { SegmentedStick } from '../stick-body';
@@ -148,6 +153,9 @@ export interface SettleQuality {
   readonly storedEnergyRatio: number;
 }
 
+/** The rest speed the idle peak speed is judged against, cm/s. */
+export const IDLE_REST_SPEED = DEFAULT_REST_SPEED;
+
 /** Settle time cap for `play` scenes, s of sim time (the builder's `MAX_SETTLE_SECONDS`). */
 const PLAY_MAX_SECONDS = 20;
 
@@ -207,8 +215,10 @@ function settleAtPlay(
   const maxFrames = Math.ceil(PLAY_MAX_SECONDS / world.frameDt);
   for (let i = 0; i < maxFrames; i++) {
     world.step();
-    // As Settle: rest in the first half second (a stick about to fall) does not count.
-    if (world.time - start >= 0.5 && detector.update(world.time).settled) {
+    // As `SceneSettler` with nothing to load: sampled every frame, at rest once the detector says
+    // so and no sooner than `MIN_SETTLE_SECONDS` (a stick about to fall is at rest for an instant).
+    const settled = detector.update(world.time).settled;
+    if (settled && world.time - start >= MIN_SETTLE_SECONDS) {
       return { settled: true, seconds: world.time - start };
     }
   }

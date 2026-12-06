@@ -210,9 +210,10 @@ three stay headless and testable in Vitest. The only new protocol fields are two
 
 ## Future Considerations
 
-- #132 (gentler contact correction) and #133 (Jolt sleeping) may make the hidden Settle shorter
-  and the post-explosion scene cheaper. #132 would change the settled states, so it must rerun
-  `npm run bake:settled`.
+- #133 (Jolt sleeping) may make the post-explosion scene cheaper. #132 (gentler contact
+  correction) measured softer contact correction, more settling damping and other solver
+  iterations and changed nothing (ADR 001's #132 amendment), so the settled states stand. A
+  future physics change must rerun `npm run bake:settled`.
 - A builder scene's Settle could use the same cache, keyed by its description.
 
 ## Related Links

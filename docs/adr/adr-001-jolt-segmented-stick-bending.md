@@ -487,12 +487,12 @@ reports peak and mean kinetic energy, peak point speed and drift. A woven bomb's
 depends on the last bits of its layout (#84), so `SETTLE_PERTURBED=1` also runs the basket weave
 over #84's 20 perturbed layouts, and the Arrowhead and the X-Wing over the 5 their hold tests use.
 
-Settle time, s (one layout each; idle motion after rest was µm-level and far under the rest speed
-in every scene, so it is left out of this table):
+Settle time, s (one layout each; idle motion after rest stayed under the rest speed in every
+scene a variant settled, so it is left out of this table):
 
 | Scene                             | shipped | `mBaumgarte` 0.05 | settle ζ 0.7 | settle ζ 1.0 | 4 position steps | 10 velocity steps |
 | --------------------------------- | ------- | ----------------- | ------------ | ------------ | ---------------- | ----------------- |
-| drop                              | 1.00    | 1.00              | —            | —            | 1.00             | 1.00              |
+| drop                              | 0.68    | 0.69              | —            | —            | 0.68             | 0.69              |
 | three-point bend                  | 1.21    | 1.05              | —            | —            | 1.58             | 1.33              |
 | basket weave                      | 4.13    | (already 0.05)    | 2.76         | 3.23         | never            | never             |
 | Arrowhead                         | 3.12    | (already 0.05)    | 2.81         | 4.80         | 2.82             | came apart        |
@@ -503,9 +503,12 @@ in every scene, so it is left out of this table):
 | builder: bent-stick basket (flat) | 1.14    | 2.32              | 1.06         | 1.10         | 1.41             | 6.66              |
 | builder: woven five sticks (#119) | 1.00    | (already 0.05)    | 1.00         | 1.00         | 1.00             | 1.00              |
 
-1.00 s is the floor: the 0.5 s bend or tension ramp, or the shortest settle, plus 0.5 s at rest.
+1.00 s is the floor for a scene that loads: the 0.5 s bend or tension ramp, then 0.5 s at rest.
+A scene with nothing to load can end at 0.5 s (`MIN_SETTLE_SECONDS`).
 "Never" and "came apart": not at rest within the loader's 10 s, or at rest storing nothing
-(`relaxed`, #143). Play ζ 0.1 changed no settle time by more than 0.3 s either way.
+(`relaxed`, #143). Play ζ 0.1 only takes over once Settle ends in the woven and builder scenes,
+so it cannot change their settle time; on `drop` and the three-point bend it changed it by under
+0.05 s.
 
 The single-layout gains at settling ζ 0.7 did not survive the perturbed layouts:
 
@@ -525,12 +528,13 @@ with a weave keeps 0.05 (#84), and `STICK_SIM_TUNING.settlingDampingRatio` stays
 stays 0 and play damping stays each stick's own ζ. Each candidate failed the issue's bar:
 
 - **`mBaumgarte` 0.05 for every world.** It only changes scenes without a weave, and there it is
-  mixed: the three-point bend and two crossed sticks come to rest 0.2–0.3 s sooner, but the
+  mixed: the three-point bend and two crossed sticks come to rest 0.16 and 0.29 s sooner, but the
   builder's bent-stick basket (bent sticks pressing each other, no weave) takes twice as long
-  (1.14 → 2.32 s). Idle motion in those scenes is already at the float floor (≤ 6e-4 cm/s), so
-  there was nothing to calm. The full sim suite still fails as #84 found:
+  (1.14 → 2.32 s). Idle motion in those scenes was already small at 0.2 (peak ≤ 0.004 cm/s,
+  drift ≤ 0.3 µm over 3 s), so there was little to calm. The full sim suite still fails as #84 found:
   `user-press-layout.test.ts`'s frictionless stick, held only by a press guide (#55), reaches
-  4.4e-4 against its 1e-6 kinetic-energy bound while held. Passing it would need a wider
+  a kinetic energy of 4.4e-4 of its stored energy while held, against the test's bound of 1e-6
+  of it. Passing it would need a wider
   tolerance, which #132 rules out.
 - **Settling ζ above 0.5.** On the 20 perturbed basket weaves, ζ 0.7 moves the median settle
   only 2.98 → 2.78 s, and the other ratios do not follow a trend (0.6 and 0.8 have slower worst
@@ -548,8 +552,9 @@ stays 0 and play damping stays each stick's own ζ. Each candidate failed the is
 
 **Consequences.** The physics, the shipped settled states (ADR 007) and every test are
 unchanged. Settle's cost is already hidden by ADR 007 (shipped settled bombs, Settle out of
-sight, frozen settled scenes), and a scene that has come to rest moves at µm/s or less under
-every setting measured. `npm run bench:settle` stays for the next change to contact or damping
+sight, frozen settled scenes), and under the shipped settings every scene measured that came to
+rest stayed under 0.012 cm/s (drift ≤ 1.3 µm) over the 3 s idle. ADR 007's note that #132 would
+change the settled states no longer applies. `npm run bench:settle` stays for the next change to contact or damping
 settings. Plan:
 [`docs/plans/2026-12-06-issue-132-gentler-contact-correction.md`](../plans/2026-12-06-issue-132-gentler-contact-correction.md).
 

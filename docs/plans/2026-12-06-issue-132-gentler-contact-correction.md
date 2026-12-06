@@ -8,8 +8,9 @@ merged.
 ## Assumptions
 
 - "Every preset" means the app's presets (`drop`, `three-point-bend`, the four woven bombs).
-  "Builder fixtures" are builder scenes the tests already use: two crossed sticks, a held bent
-  stick, the bent-stick (unwoven) basket weave from `prebent-sticks.test.ts`, and the woven
+  "Builder fixtures" are four builder scenes modelled on the tests': two crossed sticks and a
+  held bent stick (as `builder-scene.test.ts` and `prebent-sticks.test.ts` set them up), the
+  bent-stick (unwoven) basket weave from `prebent-sticks.test.ts` (now shared), and the woven
   five-stick layout from #119 (`crowdedWeave`).
 - `drop` and `three-point-bend` never run Settle in the app; for them "settle time" is the time
   until the equilibrium detector reports rest at play damping. The settling damping ratio does not
@@ -57,16 +58,24 @@ merged.
 
 - Unit (Vitest): existing physics tests are the gate — three-point bend (`stick-validation`),
   release/flight, `explosion.test.ts`, `energy.test.ts`, press-layout holds, woven arming/hold.
-  Tests pinning the shipped settings are updated to the new values.
+  No setting shipped, so no test changed beyond moving the shared fixture.
 - The benchmark itself reports numbers and never fails on them (physics-testing skill).
 - No e2e change expected (no UI change).
 
 ## Review
 
-- [ ] Independent review of the full diff by a separate agent (correctness, missed acceptance
-      criteria, test coverage, performance, security, accessibility).
-- [ ] Address all significant findings or record why not.
+- [x] Independent review of the full diff by a separate agent (correctness, missed acceptance
+      criteria, test coverage, performance, security, accessibility). No correctness bugs; it
+      reproduced the ADR's numbers.
+- [x] Address all significant findings or record why not. Fixed: `npm run bench` no longer runs
+      the ~15 min settle sweep (it is limited to `src/sim` and `src/render`); `play` scenes now
+      settle as `SceneSettler` does (sampled from the first frame, `MIN_SETTLE_SECONDS`), so
+      `drop` is no longer stuck at a 1.0 s floor (re-measured: 0.68 s); the perturbed summary
+      prints "—" when nothing arms and counts layouts that moved again after arming (confirming
+      one Arrowhead and one X-Wing layout at ζ 0.7); ADR wording corrected (idle-motion claims,
+      the press-guide test's bound, the play-ζ caveat, the floor note); ADR 007's #132 note
+      updated; plan assumptions and Tests section corrected.
 
 ## Verification
 
-- [ ] `npm run verify` passes after the last change.
+- [x] `npm run verify` passes after the last change.

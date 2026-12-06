@@ -1069,3 +1069,276 @@ body,
   cursor: progress;
   opacity: 0.7;
 }
+
+/*
+ * Clean image capture (#169): the camera and Photo Booth buttons beside Help, a message line above
+ * them, and the Photo Booth dialog (which reuses the Help dialog's header, body and close button).
+ * Wide screens: a row left of the Help button. Narrow screens: a column under it (mobile.css
+ * places it on phones).
+ */
+.capture-tools {
+  position: absolute;
+  right: calc(1rem + 44px + 0.5rem);
+  bottom: 1rem;
+  display: flex;
+  gap: 0.5rem;
+}
+
+.capture-tool {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, CanvasText 30%, transparent);
+  border-radius: 50%;
+  background: color-mix(in srgb, Canvas 88%, transparent);
+  color: CanvasText;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 20%);
+  cursor: pointer;
+}
+
+.capture-tool svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.capture-tool:focus-visible,
+.photo-booth-dialog :is(button, select, input):focus-visible {
+  outline: 3px solid Highlight;
+  outline-offset: 2px;
+}
+
+.photo-booth-dialog[aria-busy='true'],
+#app:has(.photo-booth-dialog[aria-busy='true']) .capture-tool {
+  cursor: progress;
+}
+
+.photo-booth-count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 1.125rem;
+  padding: 0 0.25rem;
+  box-sizing: border-box;
+  border-radius: 0.5625rem;
+  background: #2f6fbf;
+  color: #fff;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1.125rem;
+  text-align: center;
+}
+
+.photo-booth-count:empty {
+  display: none;
+}
+
+/* Invisible while empty, but always rendered so it is announced (role="status"). Wide screens:
+   left of the button row, clear of the debug overlay and stick panel above it. */
+.capture-toast {
+  position: absolute;
+  right: calc(1rem + 3 * 44px + 1.5rem);
+  bottom: calc(1rem + 2px);
+  max-width: min(20rem, calc(100% - 3 * 44px - 3.5rem));
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, Canvas 94%, transparent);
+  color: CanvasText;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 20%);
+  font-size: 0.875rem;
+  pointer-events: none;
+}
+
+.capture-toast:empty {
+  padding: 0;
+  box-shadow: none;
+  opacity: 0;
+}
+
+@media (max-width: 40rem) {
+  .capture-tools {
+    top: calc(1rem + 44px + 0.5rem);
+    right: 1rem;
+    bottom: auto;
+    flex-direction: column;
+  }
+
+  .capture-toast {
+    top: 1rem;
+    right: calc(1rem + 44px + 0.5rem);
+    bottom: auto;
+    z-index: 12;
+    max-width: calc(100% - 44px - 2.5rem);
+  }
+}
+
+.photo-booth-dialog {
+  width: min(40rem, calc(100vw - 2rem));
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border: none;
+  border-radius: 0.75rem;
+  background: Canvas;
+  color: CanvasText;
+  box-shadow: 0 4px 24px rgb(0 0 0 / 35%);
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  overflow: hidden;
+}
+
+.photo-booth-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.photo-booth-dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.photo-booth-dialog p {
+  margin: 0.5rem 0;
+}
+
+.photo-booth-dialog .hint {
+  font-size: 0.875rem;
+  opacity: 0.8;
+}
+
+.photo-booth-dialog .hint:empty {
+  display: none;
+}
+
+.photo-booth-dialog .button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.photo-booth-dialog button:not(.help-close),
+.photo-booth-dialog select {
+  min-height: 44px;
+  font: inherit;
+}
+
+.photo-booth-dialog .button-row button {
+  padding: 0 1rem;
+}
+
+.photo-booth-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: 0.75rem;
+  margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.photo-booth-item {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid color-mix(in srgb, CanvasText 20%, transparent);
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.photo-booth-item:has(input:checked) {
+  border-color: #2f6fbf;
+  box-shadow: 0 0 0 2px #2f6fbf;
+}
+
+.photo-booth-pick {
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+}
+
+/* A checkerboard behind the thumbnail shows that the background is transparent. */
+.photo-booth-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  background-color: #fff;
+  background-image:
+    linear-gradient(45deg, #ddd 25%, transparent 25%, transparent 75%, #ddd 75%),
+    linear-gradient(45deg, #ddd 25%, transparent 25%, transparent 75%, #ddd 75%);
+  background-position:
+    0 0,
+    6px 6px;
+  background-size: 12px 12px;
+}
+
+.photo-booth-caption {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 44px;
+  padding: 0 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.photo-booth-caption input {
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0;
+}
+
+.photo-booth-item-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+  padding: 0 0.25rem 0.25rem 0.5rem;
+  font-size: 0.75rem;
+}
+
+.photo-booth-size {
+  opacity: 0.75;
+}
+
+.photo-booth-dialog .photo-booth-delete {
+  padding: 0 0.5rem;
+}
+
+.photo-booth-export {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem 1rem;
+  margin: 0.75rem 0 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid color-mix(in srgb, CanvasText 20%, transparent);
+  border-radius: 0.5rem;
+}
+
+.photo-booth-export .button-row {
+  margin: 0;
+}
+
+.photo-booth-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.875rem;
+}
+
+.photo-booth-footer {
+  justify-content: flex-end;
+  border-top: 1px solid color-mix(in srgb, CanvasText 15%, transparent);
+  padding-top: 0.5rem;
+}
+
+.photo-booth-dialog .photo-booth-clear {
+  color: #c62828;
+}

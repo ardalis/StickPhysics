@@ -9,7 +9,7 @@
  * src/ui/panel-drawer.ts; CSS cannot import it.
  *
  * Stacking on compact screens: the drawer (its header and panels) is z-index 10; the quick bar and
- * the Help button (#112) 11. The welcome dialog is a modal <dialog>, in the top layer above all.
+ * the Help and snapshot buttons (#112, #169) 11. The welcome dialog is a modal <dialog>, in the top layer above all.
  */
 
 .drawer-header,
@@ -233,6 +233,26 @@
     right: max(0.5rem, env(safe-area-inset-right));
     bottom: auto;
     z-index: 11;
+  }
+
+  /* The snapshot buttons (#169): a column under the Help button, its message beside them. */
+  .capture-tools {
+    top: calc(0.5rem + 44px + 0.5rem + env(safe-area-inset-top));
+    right: max(0.5rem, env(safe-area-inset-right));
+    bottom: auto;
+    z-index: 11;
+    flex-direction: column;
+  }
+
+  .capture-toast {
+    top: calc(0.5rem + env(safe-area-inset-top));
+    right: calc(max(0.5rem, env(safe-area-inset-right)) + 44px + 0.5rem);
+    bottom: auto;
+    z-index: 12;
+    max-width: calc(
+      100% - max(0.5rem, env(safe-area-inset-right)) - 44px - 1rem -
+        max(0.5rem, env(safe-area-inset-left))
+    );
   }
 
   /* The debug overlay: the top-left corner (under the sheet in landscape while it is open). */

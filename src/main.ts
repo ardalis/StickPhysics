@@ -1,4 +1,6 @@
 import { FpsMeter } from './app/fps-meter';
+import { MASTER_LONG_EDGE, THUMBNAIL_LONG_EDGE } from './app/photo-booth';
+import { openSnapshotStore } from './app/photo-booth-db';
 import { RecoveryPlanner } from './app/recovery';
 import { hasSharedScene } from './app/share-link';
 import { startFrameDriver } from './app/frame-driver';
@@ -32,6 +34,7 @@ import { createHelp } from './ui/help';
 import { bindRecoveryPanel } from './ui/recovery-panel';
 import { bindPanelDrawer } from './ui/panel-drawer';
 import { bindPanelLayout } from './ui/panel-layout';
+import { bindPhotoBooth } from './ui/photo-booth';
 import { bindQuickBar } from './ui/quick-bar';
 import { bindSceneControls } from './ui/scene-controls';
 import { bindSceneFilePanel } from './ui/scene-file-panel';
@@ -216,6 +219,14 @@ const help = createHelp({
   },
 });
 help.setMode(sceneControls.preset);
+// Clean image capture (#169): needs the 3D view; without WebGL there is nothing to capture.
+if (view) {
+  const sceneView = view;
+  bindPhotoBooth({
+    capture: () => sceneView.capture(MASTER_LONG_EDGE, THUMBNAIL_LONG_EDGE),
+    store: openSnapshotStore(),
+  });
+}
 const stickPanel = bindStickPanel({
   // If the worker refuses it (a woven bomb it cannot weave, #128), `loadFailed` shows the stick
   // the running scene was built with again, and the panel says why.

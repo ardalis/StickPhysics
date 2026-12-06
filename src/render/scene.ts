@@ -6,7 +6,9 @@ import { GROUND_HALF_SIZE } from '../sim/ground';
 import { lengthFromSim, lengthToSim } from '../sim/units';
 import { stressRatioPerRadian } from '../sim/tension';
 import { cameraZoomAllowed, holdCamera, releaseCamera } from './camera-hold';
+import { captureFrame, type CaptureFramePoint } from './capture-frame';
 import { createGizmo } from './gizmo';
+import { canvasToBlob, releaseCanvas, scaleImage } from './image-canvas';
 import { createPokeRod } from './poke-rod';
 import { PokeStrike, type StrikePhase } from './poke-strike';
 import type { GizmoTarget } from './gizmo-math';
@@ -249,6 +251,13 @@ export interface SceneHandle {
    * state that is not a step: a Reset or snapshot restore. (New views snap by themselves.)
    */
   snapPoses(): void;
+  /**
+   * A clean image of the sticks (#169): the stick and box views as drawn now, from the current
+   * camera, on a transparent background (no ground, grid, press points, poke rod or gizmo),
+   * cropped to the sticks and rendered so its long edge is `longEdge` px (or the GPU's limit).
+   * Undefined when there is nothing to capture. Does not change the view or its next frame.
+   */
+  capture(longEdge: number, thumbnailLongEdge: number): Promise<SceneCapture | undefined>;
   /** Frames drawn so far (for the debug overlay's render rate and the e2e test hook). */
   readonly renderedFrames: number;
   /**
@@ -257,6 +266,14 @@ export interface SceneHandle {
    */
   readonly quality: SceneQuality;
   dispose(): void;
+}
+
+/** A clean capture (#169): a transparent PNG and a small PNG thumbnail of it. */
+export interface SceneCapture {
+  readonly image: Blob;
+  readonly width: number;
+  readonly height: number;
+  readonly thumbnail: Blob;
 }
 
 /** Rendering quality (#57): the probed renderer, the tier, and the settings in effect. */
@@ -953,6 +970,119 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     return true;
   };
 
+  // Clean captures (#169) draw the shared scene on their own renderer: a transparent, antialiased
+  // canvas whose drawing buffer survives until it is encoded. The view's renderer stays opaque and
+  // on demand. Made on the first capture and kept; a lost context makes a new one.
+  let captureRenderer: THREE.WebGLRenderer | undefined;
+  const captureCamera = new THREE.PerspectiveCamera();
+  const capturePoint = new THREE.Vector3();
+  const captureViewPoint = new THREE.Vector3();
+  const captureRendererReady = (): THREE.WebGLRenderer => {
+    if (captureRenderer && !captureRenderer.getContext().isContextLost()) return captureRenderer;
+    captureRenderer?.dispose();
+    const r = new THREE.WebGLRenderer({
+      canvas: document.createElement('canvas'),
+      alpha: true,
+      antialias: true,
+      preserveDrawingBuffer: true,
+    });
+    r.setPixelRatio(1);
+    r.setClearColor(0x000000, 0);
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFShadowMap;
+    captureRenderer = r;
+    return r;
+  };
+  /** The largest image the capture renderer can draw, px. */
+  const captureLimit = (r: THREE.WebGLRenderer): number => {
+    const gl = r.getContext();
+    const dims = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as ArrayLike<number> | null;
+    return Math.min(
+      gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number,
+      r.capabilities.maxTextureSize,
+      dims?.[0] ?? Infinity,
+      dims?.[1] ?? Infinity,
+    );
+  };
+
+  const capture = async (
+    longEdge: number,
+    thumbnailLongEdge: number,
+  ): Promise<SceneCapture | undefined> => {
+    const subjects = [...views.map((v) => v.mesh), ...stickViews.map((v) => v.mesh)].filter(
+      (mesh) => mesh.visible,
+    );
+    const { clientWidth: width, clientHeight: height } = canvas;
+    if (subjects.length === 0 || width === 0 || height === 0) return undefined;
+
+    // Frame the sticks: project every vertex as the view's camera sees it.
+    scene.updateMatrixWorld();
+    camera.updateMatrixWorld();
+    const points: CaptureFramePoint[] = [];
+    let allInFront = true;
+    for (const mesh of subjects) {
+      const position = mesh.geometry.getAttribute('position');
+      for (let i = 0; i < position.count; i++) {
+        capturePoint.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
+        captureViewPoint.copy(capturePoint).applyMatrix4(camera.matrixWorldInverse);
+        if (captureViewPoint.z > -camera.near) allInFront = false;
+        capturePoint.project(camera);
+        points.push({
+          x: ((capturePoint.x + 1) / 2) * width,
+          y: ((1 - capturePoint.y) / 2) * height,
+        });
+      }
+    }
+
+    const r = captureRendererReady();
+    const frame = captureFrame({
+      viewWidth: width,
+      viewHeight: height,
+      points,
+      allInFront,
+      longEdge: Math.min(longEdge, captureLimit(r)),
+    });
+    captureCamera.copy(camera);
+    captureCamera.setViewOffset(width, height, frame.x, frame.y, frame.width, frame.height);
+    captureCamera.updateMatrixWorld();
+    r.setSize(frame.outputWidth, frame.outputHeight, false);
+
+    // Only the sticks and the lights; put everything back before the view's next frame.
+    const keep = new Set<THREE.Object3D>(subjects);
+    const hidden: THREE.Object3D[] = [];
+    for (const child of scene.children) {
+      if (child.visible && !keep.has(child) && !(child instanceof THREE.Light)) {
+        child.visible = false;
+        hidden.push(child);
+      }
+    }
+    const background = scene.background;
+    scene.background = null;
+    try {
+      r.render(scene, captureCamera);
+    } finally {
+      scene.background = background;
+      for (const child of hidden) child.visible = true;
+    }
+
+    const thumbnailScale = Math.min(
+      1,
+      thumbnailLongEdge / Math.max(frame.outputWidth, frame.outputHeight),
+    );
+    const thumbnailCanvas = scaleImage(
+      r.domElement,
+      Math.max(1, Math.round(frame.outputWidth * thumbnailScale)),
+      Math.max(1, Math.round(frame.outputHeight * thumbnailScale)),
+    );
+    // Both copy the canvas now (`toBlob` snapshots its bitmap when called); encoding is async.
+    const encoding = Promise.all([canvasToBlob(r.domElement), canvasToBlob(thumbnailCanvas)]);
+    // Give back the 3000 px colour, depth and MSAA buffers between captures (phones, #169).
+    r.setSize(1, 1, false);
+    releaseCanvas(thumbnailCanvas);
+    const [image, thumbnail] = await encoding;
+    return { image, width: frame.outputWidth, height: frame.outputHeight, thumbnail };
+  };
+
   const resize = () => {
     const { clientWidth: width, clientHeight: height } = canvas;
     if (width === 0 || height === 0) return;
@@ -1191,6 +1321,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     },
     requestRender,
     render,
+    capture,
     snapPoses() {
       for (const view of stickViews) view.interpolator.snap();
       requestRender();
@@ -1230,6 +1361,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       gizmo.dispose();
       controls.dispose();
       for (const d of [...viewDisposables, ...disposables]) d.dispose();
+      captureRenderer?.dispose();
       renderer.dispose();
     },
   };

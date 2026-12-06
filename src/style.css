@@ -1141,12 +1141,13 @@ body,
   display: none;
 }
 
-/* Invisible while empty, but always rendered so it is announced (role="status"). */
+/* Invisible while empty, but always rendered so it is announced (role="status"). Wide screens:
+   left of the button row, clear of the debug overlay and stick panel above it. */
 .capture-toast {
   position: absolute;
-  right: 1rem;
-  bottom: calc(1rem + 44px + 0.5rem);
-  max-width: min(20rem, calc(100% - 2rem));
+  right: calc(1rem + 3 * 44px + 1.5rem);
+  bottom: calc(1rem + 2px);
+  max-width: min(20rem, calc(100% - 3 * 44px - 3.5rem));
   margin: 0;
   padding: 0.5rem 0.75rem;
   border-radius: 0.5rem;
@@ -1176,6 +1177,7 @@ body,
     right: calc(1rem + 44px + 0.5rem);
     bottom: auto;
     z-index: 12;
+    max-width: calc(100% - 44px - 2.5rem);
   }
 }
 

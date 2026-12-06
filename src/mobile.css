@@ -249,6 +249,10 @@
     right: calc(max(0.5rem, env(safe-area-inset-right)) + 44px + 0.5rem);
     bottom: auto;
     z-index: 12;
+    max-width: calc(
+      100% - max(0.5rem, env(safe-area-inset-right)) - 44px - 1rem -
+        max(0.5rem, env(safe-area-inset-left))
+    );
   }
 
   /* The debug overlay: the top-left corner (under the sheet in landscape while it is open). */

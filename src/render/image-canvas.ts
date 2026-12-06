@@ -24,6 +24,7 @@ export function scaleImage(
     half.height = Math.max(1, Math.floor(current.height / 2));
     const ctx = context(half);
     ctx.drawImage(current, 0, 0, half.width, half.height);
+    if (current !== source) releaseCanvas(current as HTMLCanvasElement);
     current = half;
   }
   const out = document.createElement('canvas');
@@ -35,7 +36,17 @@ export function scaleImage(
     ctx.fillRect(0, 0, width, height);
   }
   ctx.drawImage(current, 0, 0, width, height);
+  if (current !== source) releaseCanvas(current as HTMLCanvasElement);
   return out;
+}
+
+/**
+ * Frees a canvas's pixels now. Safari caps the memory all canvases may hold and frees a dropped
+ * one only when garbage is collected, so a run of large exports could otherwise fail.
+ */
+export function releaseCanvas(canvas: HTMLCanvasElement): void {
+  canvas.width = 0;
+  canvas.height = 0;
 }
 
 function context(canvas: HTMLCanvasElement): CanvasRenderingContext2D {

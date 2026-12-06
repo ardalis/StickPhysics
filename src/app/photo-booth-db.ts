@@ -36,19 +36,41 @@ function isSnapshot(value: unknown): value is Snapshot {
   );
 }
 
+/** A newer version of the page in another tab upgraded the database: reload to use it. */
+export class SnapshotStoreClosedError extends Error {
+  constructor() {
+    super('The Photo Booth storage was upgraded by another tab');
+    this.name = 'SnapshotStoreClosedError';
+  }
+}
+
 class IndexedDbSnapshotStore implements SnapshotStore {
   readonly persistent = true;
 
-  constructor(private readonly db: IDBDatabase) {}
+  /** Set once another tab (a newer version of the page) upgrades the database. */
+  private closed = false;
+
+  constructor(private readonly db: IDBDatabase) {
+    // Let the upgrade happen; this page's store then refuses with a reason it can show.
+    db.onversionchange = () => {
+      this.closed = true;
+      db.close();
+    };
+  }
+
+  private transaction(mode: IDBTransactionMode): IDBTransaction {
+    if (this.closed) throw new SnapshotStoreClosedError();
+    return this.db.transaction(STORE, mode);
+  }
 
   async list(): Promise<Snapshot[]> {
-    const tx = this.db.transaction(STORE, 'readonly');
+    const tx = this.transaction('readonly');
     const all = await request(tx.objectStore(STORE).getAll());
     return keepNewest(all.filter(isSnapshot), Infinity).kept;
   }
 
   async add(snapshot: Snapshot): Promise<Snapshot[]> {
-    const tx = this.db.transaction(STORE, 'readwrite');
+    const tx = this.transaction('readwrite');
     const store = tx.objectStore(STORE);
     store.put(snapshot);
     const all = (await request(store.getAll())).filter(isSnapshot);
@@ -59,13 +81,13 @@ class IndexedDbSnapshotStore implements SnapshotStore {
   }
 
   async delete(id: string): Promise<void> {
-    const tx = this.db.transaction(STORE, 'readwrite');
+    const tx = this.transaction('readwrite');
     tx.objectStore(STORE).delete(id);
     await done(tx);
   }
 
   async clear(): Promise<void> {
-    const tx = this.db.transaction(STORE, 'readwrite');
+    const tx = this.transaction('readwrite');
     tx.objectStore(STORE).clear();
     await done(tx);
   }
@@ -86,8 +108,6 @@ export async function openSnapshotStore(): Promise<SnapshotStore> {
       }
     };
     const db = await request(open);
-    // Another tab upgrading the database later: let it, and fall back to nothing here.
-    db.onversionchange = () => db.close();
     const store = new IndexedDbSnapshotStore(db);
     await store.list(); // fails now, not on the first snapshot, if the store is unusable
     return store;

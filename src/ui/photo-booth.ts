@@ -15,9 +15,11 @@ import {
   type Snapshot,
   type SnapshotStore,
 } from '../app/photo-booth';
+import { setJpegDpi, setPngDpi } from '../app/image-density';
+import { SnapshotStoreClosedError } from '../app/photo-booth-db';
 import { createZip } from '../app/zip';
 import type { SceneCapture } from '../render/scene';
-import { canvasToBlob, scaleImage } from '../render/image-canvas';
+import { canvasToBlob, releaseCanvas, scaleImage } from '../render/image-canvas';
 import { pageStorage } from './first-visit';
 
 /**
@@ -196,6 +198,7 @@ export function bindPhotoBooth(options: PhotoBoothOptions): PhotoBoothHandle {
         const index = snapshots.findIndex((x) => x.id === s.id);
         await store!.delete(s.id);
         snapshots = snapshots.filter((x) => x.id !== s.id);
+        changed = true;
         selected.delete(s.id);
         refresh();
         setStatus(`Deleted the snapshot taken ${when}.`);
@@ -212,9 +215,15 @@ export function bindPhotoBooth(options: PhotoBoothOptions): PhotoBoothHandle {
     return item;
   };
 
+  /** Set by any action that changed `snapshots`; the startup load then leaves them alone. */
+  let changed = false;
+
   /** Runs one action at a time; errors are logged and reported in `report`. */
   const run = async (task: () => Promise<void>, report: (message: string) => void = setStatus) => {
-    if (busy) return;
+    if (busy) {
+      report('Still working on the last action. Try again in a moment.');
+      return;
+    }
     busy = true;
     refresh();
     try {
@@ -222,7 +231,13 @@ export function bindPhotoBooth(options: PhotoBoothOptions): PhotoBoothHandle {
       await task();
     } catch (error) {
       console.error('StickPhysics: Photo Booth action failed', error);
-      report('Something went wrong. Try again.');
+      report(
+        error instanceof DOMException && error.name === 'QuotaExceededError'
+          ? 'There is not enough storage space. Delete some snapshots, or clear the Photo Booth.'
+          : error instanceof SnapshotStoreClosedError
+            ? 'StickPhysics was updated in another tab. Reload this page to use the Photo Booth.'
+            : 'Something went wrong. Try again.',
+      );
     } finally {
       busy = false;
       refresh();
@@ -239,15 +254,22 @@ export function bindPhotoBooth(options: PhotoBoothOptions): PhotoBoothHandle {
           return;
         }
         const takenAt = Date.now();
+        const id = snapshotId(takenAt);
         snapshots = await store!.add({
-          id: snapshotId(takenAt),
+          id,
           takenAt,
           width: shot.width,
           height: shot.height,
           image: shot.image,
           thumbnail: shot.thumbnail,
         });
+        changed = true;
         refresh();
+        if (!snapshots.some((x) => x.id === id)) {
+          // Older than all ten kept (the clock went back): it was dropped at once.
+          say('The snapshot was not kept: the ten in the Photo Booth are all newer.');
+          return;
+        }
         say(
           `Snapshot saved to the Photo Booth (${snapshots.length} of ${PHOTO_BOOTH_LIMIT}).` +
             (snapshots.length === PHOTO_BOOTH_LIMIT
@@ -311,6 +333,7 @@ export function bindPhotoBooth(options: PhotoBoothOptions): PhotoBoothHandle {
     void run(async () => {
       await store!.clear();
       snapshots = [];
+      changed = true;
       selected.clear();
       refresh();
       setStatus('Cleared the Photo Booth.');
@@ -377,7 +400,9 @@ export function bindPhotoBooth(options: PhotoBoothOptions): PhotoBoothHandle {
   void options.store
     .then(async (s) => {
       store = s;
-      snapshots = await s.list();
+      const kept = await s.list();
+      if (changed) return; // an action already showed a newer list
+      snapshots = kept;
       refresh();
     })
     .catch((error: unknown) => console.error('StickPhysics: Photo Booth failed to load', error));
@@ -392,19 +417,30 @@ async function exportImage(
   format: ImageFormat,
 ): Promise<{ blob: Blob; format: ImageFormat }> {
   const { width, height } = downscaleSize(s.width, s.height, IMAGE_QUALITIES[quality].longEdge);
-  if (format === 'png' && width === s.width && height === s.height) {
-    return { blob: s.image, format };
-  }
   const info = IMAGE_FORMATS[format];
-  const bitmap = await createImageBitmap(s.image);
-  let canvas: HTMLCanvasElement;
-  try {
-    canvas = scaleImage(bitmap, width, height, info.transparent ? undefined : '#ffffff');
-  } finally {
-    bitmap.close();
+  let blob: Blob;
+  if (format === 'png' && width === s.width && height === s.height) {
+    blob = s.image;
+  } else {
+    const bitmap = await createImageBitmap(s.image);
+    let canvas: HTMLCanvasElement;
+    try {
+      canvas = scaleImage(bitmap, width, height, info.transparent ? undefined : '#ffffff');
+    } finally {
+      bitmap.close();
+    }
+    try {
+      blob = await canvasToBlob(canvas, info.mime, info.encoderQuality);
+    } finally {
+      releaseCanvas(canvas);
+    }
   }
-  const blob = await canvasToBlob(canvas, info.mime, info.encoderQuality);
-  return { blob, format: blob.type === info.mime ? format : 'png' };
+  const actual: ImageFormat = blob.type === info.mime ? format : 'png';
+  if (quality !== 'print' || actual === 'webp') return { blob, format: actual };
+  // Print: say 300 dpi, so documents place the image at its print size.
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const patched = actual === 'png' ? setPngDpi(bytes) : setJpegDpi(bytes);
+  return { blob: new Blob([patched as BlobPart], { type: blob.type }), format: actual };
 }
 
 function saveFile(blob: Blob, name: string): void {

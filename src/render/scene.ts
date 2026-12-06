@@ -8,7 +8,7 @@ import { stressRatioPerRadian } from '../sim/tension';
 import { cameraZoomAllowed, holdCamera, releaseCamera } from './camera-hold';
 import { captureFrame, type CaptureFramePoint } from './capture-frame';
 import { createGizmo } from './gizmo';
-import { canvasToBlob, scaleImage } from './image-canvas';
+import { canvasToBlob, releaseCanvas, scaleImage } from './image-canvas';
 import { createPokeRod } from './poke-rod';
 import { PokeStrike, type StrikePhase } from './poke-strike';
 import type { GizmoTarget } from './gizmo-math';
@@ -1075,10 +1075,11 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       Math.max(1, Math.round(frame.outputHeight * thumbnailScale)),
     );
     // Both copy the canvas now (`toBlob` snapshots its bitmap when called); encoding is async.
-    const [image, thumbnail] = await Promise.all([
-      canvasToBlob(r.domElement),
-      canvasToBlob(thumbnailCanvas),
-    ]);
+    const encoding = Promise.all([canvasToBlob(r.domElement), canvasToBlob(thumbnailCanvas)]);
+    // Give back the 3000 px colour, depth and MSAA buffers between captures (phones, #169).
+    r.setSize(1, 1, false);
+    releaseCanvas(thumbnailCanvas);
+    const [image, thumbnail] = await encoding;
     return { image, width: frame.outputWidth, height: frame.outputHeight, thumbnail };
   };
 

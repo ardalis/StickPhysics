@@ -117,14 +117,9 @@ export function perturbedDesign(
   };
 }
 
-export interface LoadedWovenBomb {
-  readonly world: PhysicsWorld;
-  readonly weave: Weave;
-  readonly loader: WeaveLoader;
+export interface LoadedWovenBomb extends BuiltWovenBomb {
   /** Sim time it armed at, s; infinite if it had not after {@link WOVEN_BOMB_MAX_ARM_TIME}. */
   readonly armedAfter: number;
-  /** The ground slab (its friction is solved against the sticks' μ for the surface). */
-  readonly ground: SimBody;
 }
 
 /** Where a woven bomb is loaded: the app's defaults unless given. */
@@ -137,13 +132,21 @@ export interface WovenBombGround {
   readonly gravitySI?: number;
 }
 
+/** A woven bomb built by {@link buildWovenBomb}, loading but not yet stepped. */
+export interface BuiltWovenBomb {
+  readonly world: PhysicsWorld;
+  readonly weave: Weave;
+  readonly loader: WeaveLoader;
+  /** The ground slab (its friction is solved against the sticks' μ for the surface). */
+  readonly ground: SimBody;
+}
+
 /**
  * Builds `design` (its sticks are `design.definition`, default the standard stick) as
  * `DemoScene`'s `buildWovenBomb` does, on the table surface and the app's ground unless told
- * otherwise, and steps until the loader arms or {@link WOVEN_BOMB_MAX_ARM_TIME} runs out. The
- * caller disposes `world`.
+ * otherwise. The loader has started; nothing has stepped. The caller disposes `world`.
  */
-export function loadWovenBomb(design: WeaveDesign, options: WovenBombGround = {}): LoadedWovenBomb {
+export function buildWovenBomb(design: WeaveDesign, options: WovenBombGround = {}): BuiltWovenBomb {
   const definition = design.definition ?? DEFAULT_STICK;
   const world = new PhysicsWorld(
     options.gravitySI === undefined
@@ -166,10 +169,25 @@ export function loadWovenBomb(design: WeaveDesign, options: WovenBombGround = {}
       },
     });
     const loader = new WeaveLoader(world, weave, { playDampingRatio: definition.dampingRatio });
+    return { world, weave, loader, ground };
+  } catch (error) {
+    world.dispose();
+    throw error;
+  }
+}
+
+/**
+ * {@link buildWovenBomb}, then steps until the loader arms or {@link WOVEN_BOMB_MAX_ARM_TIME} runs
+ * out. The caller disposes `world`.
+ */
+export function loadWovenBomb(design: WeaveDesign, options: WovenBombGround = {}): LoadedWovenBomb {
+  const bomb = buildWovenBomb(design, options);
+  const { world, loader } = bomb;
+  try {
     const maxFrames = Math.round(WOVEN_BOMB_MAX_ARM_TIME / world.frameDt);
     for (let i = 0; i < maxFrames && loader.phase === 'loading'; i++) world.step();
     const armedAfter = loader.armed ? world.time : Number.POSITIVE_INFINITY;
-    return { world, weave, loader, armedAfter, ground };
+    return { ...bomb, armedAfter };
   } catch (error) {
     world.dispose();
     throw error;

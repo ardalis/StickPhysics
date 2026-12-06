@@ -469,6 +469,90 @@ measured at 0.2 and still describe every world without a weave.
 8 s, four of them on 2, 4 and 20 m grounds. Plan:
 [`docs/plans/2026-11-30-issue-084-woven-settling.md`](../plans/2026-11-30-issue-084-woven-settling.md).
 
+## Amendment: Gentler Contact Correction Measured, Nothing Changed (#132)
+
+- **Date:** 2026-12-06
+
+**Question.** [#132](https://github.com/ardalis/StickPhysics/issues/132) asked whether the #84
+setting (`mBaumgarte` 0.05) should run in every scene, and whether more settling damping, play
+damping or solver iterations would make Settle end sooner or scenes sit stiller, without hurting
+the physics tests.
+
+**How it was measured.** `npm run bench:settle` (`src/bench/settle-quality.bench.ts`, outside
+`npm run verify`) builds every preset and four builder fixtures and applies each candidate to the
+built scene. It reports the sim time until the scene is at rest: the equilibrium detector's
+0.05 cm/s for 0.5 s, through `WeaveLoader`, the builder's `SceneSettler`, or for `drop` and
+`three-point-bend` (which never run Settle) at play damping. It then idles 3 s at play damping and
+reports peak and mean kinetic energy, peak point speed and drift. A woven bomb's settle time
+depends on the last bits of its layout (#84), so `SETTLE_PERTURBED=1` also runs the basket weave
+over #84's 20 perturbed layouts, and the Arrowhead and the X-Wing over the 5 their hold tests use.
+
+Settle time, s (one layout each; idle motion after rest was µm-level and far under the rest speed
+in every scene, so it is left out of this table):
+
+| Scene                             | shipped | `mBaumgarte` 0.05 | settle ζ 0.7 | settle ζ 1.0 | 4 position steps | 10 velocity steps |
+| --------------------------------- | ------- | ----------------- | ------------ | ------------ | ---------------- | ----------------- |
+| drop                              | 1.00    | 1.00              | —            | —            | 1.00             | 1.00              |
+| three-point bend                  | 1.21    | 1.05              | —            | —            | 1.58             | 1.33              |
+| basket weave                      | 4.13    | (already 0.05)    | 2.76         | 3.23         | never            | never             |
+| Arrowhead                         | 3.12    | (already 0.05)    | 2.81         | 4.80         | 2.82             | came apart        |
+| X-Wing                            | 3.33    | (already 0.05)    | 2.58         | 2.88         | 2.65             | 6.34              |
+| 4-stick                           | 2.73    | (already 0.05)    | 2.67         | 2.85         | 1.77             | came apart        |
+| builder: crossed sticks           | 1.52    | 1.23              | 1.51         | 1.49         | 1.23             | 2.57              |
+| builder: held bent stick          | 1.00    | 1.00              | 1.00         | 1.00         | 1.00             | 1.00              |
+| builder: bent-stick basket (flat) | 1.14    | 2.32              | 1.06         | 1.10         | 1.41             | 6.66              |
+| builder: woven five sticks (#119) | 1.00    | (already 0.05)    | 1.00         | 1.00         | 1.00             | 1.00              |
+
+1.00 s is the floor: the 0.5 s bend or tension ramp, or the shortest settle, plus 0.5 s at rest.
+"Never" and "came apart": not at rest within the loader's 10 s, or at rest storing nothing
+(`relaxed`, #143). Play ζ 0.1 changed no settle time by more than 0.3 s either way.
+
+The single-layout gains at settling ζ 0.7 did not survive the perturbed layouts:
+
+| Woven bomb, perturbed layouts | Settle ζ | Armed    | Settle s (min / median / max) | Peak idle speed after arming |
+| ----------------------------- | -------- | -------- | ----------------------------- | ---------------------------- |
+| basket weave, 20              | 0.5      | 20 of 20 | 2.45 / 2.98 / 4.18            | 0.012 cm/s                   |
+| basket weave, 20              | 0.6      | 20 of 20 | 2.60 / 2.94 / 4.90            | 0.011 cm/s                   |
+| basket weave, 20              | **0.7**  | 20 of 20 | 2.61 / 2.78 / 4.01            | 0.011 cm/s                   |
+| basket weave, 20              | 0.8      | 20 of 20 | 2.40 / 2.85 / 4.93            | 0.010 cm/s                   |
+| Arrowhead, 5                  | 0.5      | 5 of 5   | 2.85 / 3.12 / 3.40            | 0.010 cm/s                   |
+| Arrowhead, 5                  | **0.7**  | 5 of 5   | 2.81 / 3.52 / 3.83            | **0.83 cm/s** (56 µm drift)  |
+| X-Wing, 5                     | 0.5      | 5 of 5   | 2.22 / 3.33 / 6.70            | 0.007 cm/s                   |
+| X-Wing, 5                     | **0.7**  | 5 of 5   | 2.33 / 2.58 / 3.51            | **0.33 cm/s** (10 µm drift)  |
+
+**Decision.** No setting changes. Every world keeps §4's settings with `mBaumgarte` 0.2, a world
+with a weave keeps 0.05 (#84), and `STICK_SIM_TUNING.settlingDampingRatio` stays 0.5. Body damping
+stays 0 and play damping stays each stick's own ζ. Each candidate failed the issue's bar:
+
+- **`mBaumgarte` 0.05 for every world.** It only changes scenes without a weave, and there it is
+  mixed: the three-point bend and two crossed sticks come to rest 0.2–0.3 s sooner, but the
+  builder's bent-stick basket (bent sticks pressing each other, no weave) takes twice as long
+  (1.14 → 2.32 s). Idle motion in those scenes is already at the float floor (≤ 6e-4 cm/s), so
+  there was nothing to calm. The full sim suite still fails as #84 found:
+  `user-press-layout.test.ts`'s frictionless stick, held only by a press guide (#55), reaches
+  4.4e-4 against its 1e-6 kinetic-energy bound while held. Passing it would need a wider
+  tolerance, which #132 rules out.
+- **Settling ζ above 0.5.** On the 20 perturbed basket weaves, ζ 0.7 moves the median settle
+  only 2.98 → 2.78 s, and the other ratios do not follow a trend (0.6 and 0.8 have slower worst
+  cases than 0.5). On the Arrowhead it is slower (median 3.12 → 3.52 s). On the Arrowhead and the
+  X-Wing it also gives one layout each that "arms" and then moves again at play damping
+  (0.83 and 0.33 cm/s, over the 0.05 cm/s rest speed), which is #84's flapping failure. The
+  flat bent-stick basket's idle kinetic energy rose 4× at ζ 0.6–0.7. ζ 0.3 made that scene take
+  11.3 s.
+- **Play damping (ζ 0.1 instead of 0.05).** No scene settled or sat measurably stiller, and any
+  play damping takes energy from a release (§4's energy bound, #2's flight), so it is not worth
+  the cost.
+- **Solver iterations.** 4 position steps broke the basket weave (rocking at 5.9 cm/s after 10 s),
+  and Jolt's default 10 velocity steps let the Arrowhead and the 4-stick bomb come apart and the
+  flat basket never settle. 20 velocity steps (§4) and 2 position steps stay.
+
+**Consequences.** The physics, the shipped settled states (ADR 007) and every test are
+unchanged. Settle's cost is already hidden by ADR 007 (shipped settled bombs, Settle out of
+sight, frozen settled scenes), and a scene that has come to rest moves at µm/s or less under
+every setting measured. `npm run bench:settle` stays for the next change to contact or damping
+settings. Plan:
+[`docs/plans/2026-12-06-issue-132-gentler-contact-correction.md`](../plans/2026-12-06-issue-132-gentler-contact-correction.md).
+
 ## Related Links
 
 - Issue [#5](https://github.com/ardalis/StickPhysics/issues/5) (this spike), plan

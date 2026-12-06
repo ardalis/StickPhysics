@@ -20,6 +20,9 @@ labeled `story` and the tasks that implement them are their sub-issues.
 - `npm run bake:settled` — regenerates the shipped settled woven bomb states
   (`src/sim/settled-states.data.ts`, ADR 007). Run it after any change to the physics; until then
   `settled-states.test.ts` fails.
+- `npm run bench:settle` — settle time and idle motion for every preset and builder fixture under
+  candidate contact/damping settings (ADR 001's #132 amendment). Outside `verify`; run it before
+  changing Baumgarte, damping ratios or solver iterations.
 - `npm run test:e2e` — Playwright tests. Each local run builds into its own gitignored
   `.e2e-dist/<port>-<pid>/` and serves it on a free port, so parallel worktrees never share a
   server (#45) and two runs in one checkout never rebuild each other's files (#53); `dist/` is

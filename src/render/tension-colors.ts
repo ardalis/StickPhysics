@@ -65,6 +65,8 @@ export const COLOR_EPSILON = 1e-3;
 export class TensionColorizer {
   private ratios = new Float64Array(0);
   private written = false;
+  /** True once a colorize has computed the ratios (stays true when the colours are stale). */
+  private painted = false;
   private readonly ringColors: Float32Array;
   /** Reused rotations for {@link colorizeBuffer}'s bend angles. */
   private readonly qa: MutableQuat = { x: 0, y: 0, z: 0, w: 1 };
@@ -85,6 +87,16 @@ export class TensionColorizer {
   setRelaxedColor(relaxed: Rgb): void {
     this.stops = { ...this.stops, relaxed };
     this.written = false;
+  }
+
+  /**
+   * Writes the colours for the stress ratios already held (from the last {@link colorize} or
+   * {@link colorizeBuffer}) with the current stops into `colors`, without reading poses: a
+   * clean capture repaints a highlighted stick in its base colour and back (#171). Writes
+   * nothing before the first colorize.
+   */
+  repaint(colors: Float32Array): void {
+    if (this.painted) this.paint(colors);
   }
 
   /** The joint stress ratios from the last {@link colorize} or {@link colorizeBuffer}. */
@@ -146,6 +158,7 @@ export class TensionColorizer {
   /** Writes the colours for the current ratios into `colors`; returns true. */
   private paint(colors: Float32Array): boolean {
     this.written = true;
+    this.painted = true;
     for (let r = 0; r < this.ringS.length; r++) {
       tensionColor(
         stressRatioAt(this.ringS[r]!, this.segmentLength, this.ratios),

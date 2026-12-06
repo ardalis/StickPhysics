@@ -62,4 +62,39 @@ describe('TensionColorizer', () => {
     // Unchanged poses: nothing to upload.
     expect(colorizer.colorize(poses, out)).toBe(false);
   });
+
+  it('repaints with a new relaxed colour from the held ratios, keeping the tension colours (#171)', () => {
+    const poses = [
+      { position: vec3(-0.5, 0, 0), rotation: quatFromAxisAngle(vec3(0, 0, 1), 0) },
+      { position: vec3(0.5, 0, 0), rotation: quatFromAxisAngle(vec3(0, 0, 1), 0.05) },
+    ];
+    const ringS = [-1, 0, 1];
+    const vertexRing = [0, 1, 1, 2];
+    // 5 per radian: the joint is at 0.25, halfway to the half stop.
+    const colorizer = new TensionColorizer(ringS, vertexRing, 1, 5, STOPS);
+    const out = new Float32Array(vertexRing.length * 3);
+    colorizer.colorize(poses, out);
+    const round = (a: Float32Array) => [...a].map((v) => Number(v.toFixed(6)));
+    expect(round(out.slice(3, 6))).toEqual([1, 0.75, 0.5]);
+
+    colorizer.setRelaxedColor([0, 0, 1]);
+    colorizer.repaint(out);
+    expect(colorizer.jointRatios[0]).toBeCloseTo(0.25, 9);
+    expect([...out.slice(0, 3)]).toEqual([0, 0, 1]); // unstressed tip: the new relaxed colour
+    expect(round(out.slice(3, 6))).toEqual([0.5, 0.25, 0.5]); // the joint: blended from it
+    expect([...out.slice(9, 12)]).toEqual([0, 0, 1]);
+
+    colorizer.setRelaxedColor([1, 1, 1]);
+    colorizer.repaint(out);
+    expect(round(out.slice(3, 6))).toEqual([1, 0.75, 0.5]);
+    // The poses did not move, so the next frame has nothing to upload.
+    expect(colorizer.colorize(poses, out)).toBe(false);
+  });
+
+  it('repaint writes nothing before the first colorize', () => {
+    const colorizer = new TensionColorizer([-1, 1], [0, 1], 1, 5, STOPS);
+    const out = new Float32Array(6).fill(7);
+    colorizer.repaint(out);
+    expect([...out]).toEqual([7, 7, 7, 7, 7, 7]);
+  });
 });

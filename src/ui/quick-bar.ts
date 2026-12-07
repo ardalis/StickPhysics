@@ -52,8 +52,8 @@ export function bindQuickBar(): QuickBarHandle {
   const pressSection = requireElement('#press-points', HTMLElement);
   const pressList = requireElement('#press-point-list', HTMLUListElement);
   const status = requireElement('#status', HTMLParagraphElement);
-  // Created by `createHelp` under the Scene select; bind the quick bar after it.
-  const gameStatus = document.querySelector<HTMLElement>('#game-status');
+  // Created by `createHelp` under the Scene select: bind the quick bar after it.
+  const gameStatus = requireElement('#game-status', HTMLParagraphElement);
 
   /** The Remove button of the first press point still in place, if it can be pressed now. */
   const nextRelease = (): HTMLButtonElement | undefined =>
@@ -95,7 +95,7 @@ export function bindQuickBar(): QuickBarHandle {
 
     // The block tower's status (#180): empty, and so hidden, outside the game. Shown only, as
     // `#quick-status` is: `#game-status` (or the relay below) is the one region that announces it.
-    const game = gameStatus?.textContent?.trim() ?? '';
+    const game = gameStatus.textContent?.trim() ?? '';
     setText(quickGameStatus, game);
     quickGameStatus.hidden = game === '';
   };
@@ -173,9 +173,7 @@ export function bindQuickBar(): QuickBarHandle {
     characterData: true,
     subtree: true,
   });
-  if (gameStatus) {
-    observer.observe(gameStatus, { childList: true, characterData: true, subtree: true });
-  }
+  observer.observe(gameStatus, { childList: true, characterData: true, subtree: true });
   for (const element of [pokeTool, frictionInput, timeScale]) {
     element.addEventListener('change', refresh);
     element.addEventListener('input', refresh);

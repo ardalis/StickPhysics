@@ -96,8 +96,9 @@ export function createHelp(callbacks: HelpCallbacks): HelpHandle {
 
   const hint = element('p', { id: 'scene-hint', className: 'hint scene-hint' });
   const status = element('p', { id: 'game-status', className: 'hint game-status' });
+  // Always rendered, empty when there is no game, so the first status is announced too
+  // (role="status" regions must exist before their text changes).
   status.setAttribute('role', 'status');
-  status.hidden = true;
   document.querySelector('#scene-preset')?.closest('label')?.after(hint, status);
 
   /** Where focus goes back to when the dialog closes. */
@@ -162,7 +163,6 @@ export function createHelp(callbacks: HelpCallbacks): HelpHandle {
       hint.textContent = modeHint(preset);
     },
     setStatus(text) {
-      status.hidden = text === undefined;
       status.textContent = text ?? '';
     },
   };

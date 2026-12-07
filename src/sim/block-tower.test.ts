@@ -15,11 +15,12 @@ import { DemoScene } from './demo-scene';
 import { SURFACES, combinedFriction } from './ground';
 import { vec3, type Vec3 } from './math';
 import { pokeStick } from './poke';
+import { createStickDefinition, type StickDefinition } from './stick-definition';
 import { relativeError, stepFor } from './testing/helpers';
 
 // These tests step seconds of sim time at 3840 Hz with 54 blocks.
 const SLOW_TEST = { timeout: 120_000 };
-// "Standing still" (physics-testing rule 6): after a second to settle, five more seconds in which
+// "Standing still" (physics-testing rule 6): after half a second to settle, five more seconds in which
 // no block moves more than 0.1 mm and the tower's kinetic energy stays below 1 µJ.
 const STILL_DRIFT = 0.01; // cm
 const STILL_KINETIC_ENERGY = 0.01; // sim energy units (1e-4 J): 1 µJ
@@ -27,8 +28,8 @@ const STILL_KINETIC_ENERGY = 0.01; // sim energy units (1e-4 J): 1 µJ
 const MAX_POKES = 30;
 
 const scenes: DemoScene[] = [];
-function towerScene(): DemoScene {
-  const scene = new DemoScene({ preset: 'block-tower' });
+function towerScene(stick?: StickDefinition): DemoScene {
+  const scene = new DemoScene({ preset: 'block-tower', ...(stick && { stick }) });
   scenes.push(scene);
   return scene;
 }
@@ -83,7 +84,8 @@ describe('tower blocks', () => {
 
 describe('the block tower scene', () => {
   it('builds the tower as 54 one-segment bodies and keeps the blocks’ own friction', () => {
-    const scene = towerScene();
+    // The stick panel's stick grips twice as hard; the blocks keep their wood's μ.
+    const scene = towerScene(createStickDefinition({ staticFriction: 0.8, kineticFriction: 0.6 }));
     expect(scene.sticks).toHaveLength(54);
     expect(scene.bodies).toHaveLength(54);
     expect(scene.sticks.every((s) => s.stick.segmentCount === 1)).toBe(true);
@@ -97,7 +99,7 @@ describe('the block tower scene', () => {
 
   it('stands still on its own for 5 s', SLOW_TEST, () => {
     const scene = towerScene();
-    stepFor(scene.world, 1);
+    stepFor(scene.world, 0.5);
     const settled = scene.sticks.map((s) => s.stick.centerOfMass());
     let peakKe = 0;
     for (let i = 0; i < 50; i++) {
@@ -188,7 +190,10 @@ describe('towerStatus', () => {
       '1 block pulled. The tower is standing.',
     );
     expect(towerStatusText({ pulled: 3, fallen: true })).toBe(
-      'The tower fell after 3 blocks. Reset simulation to rebuild it.',
+      'The tower fell after 3 blocks pulled. Reset simulation to rebuild it.',
+    );
+    expect(towerStatusText({ pulled: 0, fallen: true })).toBe(
+      'The tower fell before any block was pulled. Reset simulation to rebuild it.',
     );
   });
 });

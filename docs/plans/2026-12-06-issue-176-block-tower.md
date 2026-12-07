@@ -71,8 +71,26 @@ has fallen.
 
 ## Phase 4 — Independent review
 
-- [ ] A separate agent reviews the full diff (correctness, security, performance, accessibility);
-      address significant findings.
+- [x] A separate agent reviewed the full diff (correctness, security, performance,
+      accessibility). Findings and what was done:
+  1. The tower never froze at rest and stepped forever: the worker now watches it for rest and
+     freezes it (#131), and a poke thaws it (`sim-host-freeze.test.ts`).
+  2. "Fallen" was not latched and could flip back, and the pulled count grew with the rubble: the
+     game is over once the tower falls, with the count from before the fall (`tower-game.ts`).
+  3. Reset to a state saved after a fall reported it standing: on Reset only blocks outside the
+     footprint count as pulled, so rubble still reads as fallen.
+  4. The "lower level" pull criterion: equal blocks hold low levels too hard for the poke range;
+     the issue's criterion was narrowed to a middle block near the top, and loosening low blocks
+     is #177.
+  5. Accessibility: the status line now stays rendered (empty) so its first text is announced.
+     Keyboard play and the status on phones are #178 (out of scope here).
+  6. The friction test now builds the scene with a μ = 0.8 stick, so the blocks' own μ is
+     actually checked.
+  7. The Stick panel stays enabled in this scene (Apply rebuilds the tower): left as is, noted in
+     the PR; it matches how other presets treat the panel.
+  8. Test time: the standing test settles 0.5 s instead of 1 s.
+  9. The e2e spec locates `#game-status` directly.
+  10. "The tower fell after 0 blocks" now reads "fell before any block was pulled".
 
 ## Phase 5 — Verification
 

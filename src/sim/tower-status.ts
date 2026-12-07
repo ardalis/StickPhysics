@@ -43,6 +43,15 @@ export const BLOCK_THICKNESS = lengthToSim(mmToMetres(BLOCK_DEFINITION.thickness
 export const PULLED_CLEARANCE = BLOCK_LENGTH / 2 + Math.hypot(BLOCK_LENGTH / 2, BLOCK_WIDTH / 2);
 
 /**
+ * Whether a block centre lies outside the tower's square footprint (one block length across,
+ * centred on the origin). Rubble from a collapse mostly lands inside it; a block pulled out does
+ * not.
+ */
+export function isOutsideFootprint(position: Vec3): boolean {
+  return Math.max(Math.abs(position.x), Math.abs(position.z)) > BLOCK_LENGTH / 2;
+}
+
+/**
  * How far a block may sink below its starting height, cm, before it counts as fallen: half a
  * block thickness. A standing tower settles by micrometres; a block that has lost its support
  * drops by at least a level.
@@ -140,8 +149,9 @@ export function towerStatus(blocks: readonly TowerBlockState[]): TowerStatus {
 
 /** The status as one line for the scene hint. */
 export function towerStatusText(status: TowerStatus): string {
-  const blocks = `${status.pulled} block${status.pulled === 1 ? '' : 's'} pulled`;
-  return status.fallen
-    ? `The tower fell after ${blocks.replace(' pulled', '')}. Reset simulation to rebuild it.`
-    : `${blocks}. The tower is standing.`;
+  const count = `${status.pulled} block${status.pulled === 1 ? '' : 's'}`;
+  if (!status.fallen) return `${count} pulled. The tower is standing.`;
+  return status.pulled === 0
+    ? 'The tower fell before any block was pulled. Reset simulation to rebuild it.'
+    : `The tower fell after ${count} pulled. Reset simulation to rebuild it.`;
 }

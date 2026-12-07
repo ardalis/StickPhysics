@@ -39,7 +39,7 @@ test('the block tower stands 54 blocks high and counts a block poked off the top
   expect(names[0]).toBe('level-1/block-1/segment-0');
   expect(names.at(-1)).toBe('level-18/block-3/segment-0');
 
-  const status = page.getByRole('status').filter({ hasText: 'pulled' });
+  const status = page.locator('#game-status');
   await expect(status).toHaveText('0 blocks pulled. The tower is standing.');
 
   // The top level lies along z: poke its middle block off along +z (the hook pokes the block's

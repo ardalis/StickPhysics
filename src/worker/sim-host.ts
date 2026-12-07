@@ -546,6 +546,12 @@ export class SimHost {
     this.fullStats = undefined;
     this.bindEvents(next);
     this.startSettled(next);
+    // The block tower (#176) is built at rest and stays so until poked: freeze it once it has
+    // come to rest (#131), so a standing tower does not step forever.
+    if (next.demo.preset === 'block-tower') {
+      next.freezable = true;
+      this.watchRest(next);
+    }
     this.forgetExplosion();
     this.sampleExplosion(next);
     this.pendingInfo = sceneInfo(next);

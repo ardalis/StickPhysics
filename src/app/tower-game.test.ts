@@ -65,6 +65,33 @@ describe('followTowerGame', () => {
     expect(seen.at(-1)).toEqual({ pulled: 0, fallen: false });
   });
 
+  it('stays fallen once the tower falls: later pokes and rubble change nothing', () => {
+    const f = fakeScene();
+    const seen: TowerStatus[] = [];
+    followTowerGame(f.scene, (s) => seen.push(s));
+    // Block 1 was poked but is still in the tower when block 2 (untouched) drops.
+    f.poke('level-1/block-1');
+    f.bodies[1]!.position = { x: 0, y: 2.25 - 2 * FALL_DROP, z: 0 };
+    f.tick();
+    expect(seen.at(-1)).toEqual({ pulled: 0, fallen: true });
+    // The poked block then falls out with the rubble, and the player pokes the fallen one.
+    f.bodies[0]!.position = { x: PULLED_CLEARANCE + 1, y: 0.1, z: 0 };
+    f.poke('level-2/block-1');
+    f.tick();
+    expect(seen.at(-1)).toEqual({ pulled: 0, fallen: true });
+    expect(seen).toHaveLength(2);
+  });
+
+  it('a Reset to a state saved after the fall still reports it fallen', () => {
+    const f = fakeScene();
+    const seen: TowerStatus[] = [];
+    followTowerGame(f.scene, (s) => seen.push(s));
+    // Rubble inside the footprint: dropped, but not pulled out.
+    f.bodies[1]!.position = { x: 1, y: 0.75, z: -1 };
+    f.reset('saved');
+    expect(seen.at(-1)).toEqual({ pulled: 0, fallen: true });
+  });
+
   it('stops listening when stopped', () => {
     const f = fakeScene();
     const stop = followTowerGame(f.scene, () => {});

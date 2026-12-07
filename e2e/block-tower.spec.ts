@@ -61,3 +61,59 @@ test('the block tower stands 54 blocks high and counts a block poked off the top
   await page.getByRole('button', { name: 'Reset simulation' }).click();
   await expect(status).toHaveText('0 blocks pulled. The tower is standing.');
 });
+
+test('the block tower can be played with the keyboard alone (#178)', async ({ page }) => {
+  test.setTimeout(PULL_TIMEOUT_MS + 30_000);
+  const pullBlock = page.getByRole('group', { name: 'Pull a block' });
+  // Only the block tower has blocks to pull.
+  await expect(pullBlock).toBeHidden();
+
+  const sceneSelect = page.getByRole('combobox', { name: 'Scene' });
+  await sceneSelect.focus();
+  await sceneSelect.selectOption({ label: 'Block tower game (54 blocks)' });
+  await expect.poll(async () => (await bodyNames(page)).length).toBe(54);
+  await expect(pullBlock).toBeVisible();
+
+  const level = pullBlock.getByRole('combobox', { name: 'Level' });
+  const block = pullBlock.getByRole('combobox', { name: 'Block' });
+  // Choose the top level's middle block with arrow keys: from the bottom level back up.
+  await level.focus();
+  await page.keyboard.press('End');
+  await expect(level).toHaveValue('1');
+  await page.keyboard.press('Home');
+  await expect(level).toHaveValue('18');
+  await page.keyboard.press('Tab');
+  await expect(block).toBeFocused();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowDown');
+  await expect(block).toHaveValue('2');
+
+  const toward = pullBlock.getByRole('button', { name: 'Push toward you' });
+  await page.keyboard.press('Tab'); // Push away from you
+  await page.keyboard.press('Tab');
+  await expect(toward).toBeFocused();
+
+  const status = page.locator('#game-status');
+  await expect(status).toHaveText('0 blocks pulled. The tower is standing.');
+  await expect
+    .poll(
+      async () => {
+        await page.keyboard.press('Enter');
+        await waitForSynced(page);
+        return status.textContent();
+      },
+      { timeout: PULL_TIMEOUT_MS, intervals: [1_000] },
+    )
+    .toBe('1 block pulled. The tower is standing.');
+  // The poke went to the chosen block, pushed toward the starting view (+z on the top level).
+  const lastPoke = await page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke);
+  expect(lastPoke?.stick).toBe('level-18/block-2');
+  const z = await page.evaluate(
+    () => window.__stickPhysics!.triggers!.segmentPosition('level-18/block-2', 0)!.z,
+  );
+  expect(z).toBeGreaterThan(0);
+
+  // Back in another scene the controls go away again.
+  await sceneSelect.selectOption({ index: 0 });
+  await expect(pullBlock).toBeHidden();
+});

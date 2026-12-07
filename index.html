@@ -261,6 +261,27 @@
               where sticks cross to set a bomb off.
             </p>
             <button id="poke-selected" type="button" disabled>Poke selected stick</button>
+            <fieldset id="tower-keys" class="tower-keys" aria-describedby="tower-keys-help" hidden>
+              <legend>Pull a block</legend>
+              <div class="tower-keys-picks">
+                <label>
+                  Level
+                  <select id="tower-level" disabled></select>
+                </label>
+                <label>
+                  Block
+                  <select id="tower-block" disabled></select>
+                </label>
+              </div>
+              <div class="button-row">
+                <button id="tower-push-away" type="button" disabled>Push away from you</button>
+                <button id="tower-push-toward" type="button" disabled>Push toward you</button>
+              </div>
+              <p id="tower-keys-help" class="hint">
+                Pokes the block along its length with the Poke impulse; poke again until it is out.
+                Back, front, away and toward are as seen from Reset view.
+              </p>
+            </fieldset>
             <label class="checkbox">
               <input id="auto-slow-motion" type="checkbox" checked />
               Slow motion on explosion

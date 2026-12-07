@@ -194,6 +194,29 @@ body,
   display: none;
 }
 
+/* Keyboard play for the block tower (#178). */
+.tower-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin: 0;
+}
+
+.tower-keys[hidden] {
+  display: none;
+}
+
+.tower-keys-picks,
+.tower-keys .button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 0.5rem;
+}
+
+.tower-keys .hint {
+  margin: 0;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;

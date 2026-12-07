@@ -41,6 +41,11 @@ export interface StickMeshShape {
   readonly width: number;
   /** Radius of the rounded ends in plan view (≥ width/2 for a round or pointed tip). */
   readonly endRadius: number;
+  /**
+   * Flat, square-cut ends instead of rounded ones, closed by end faces (a tower block, #176).
+   * `endRadius` is then ignored. Default false.
+   */
+  readonly squareEnds?: boolean;
 }
 
 /** A point on the centreline with its orthonormal frame. */
@@ -181,7 +186,12 @@ export interface StickMeshOptions {
   readonly endRings?: number;
 }
 
-/** Builds the ring layout and triangles for a rounded-end stick of `shape`. */
+type Outline = ReturnType<typeof stickOutline>;
+
+/**
+ * Builds the ring layout and triangles for a rounded-end stick of `shape`, or a square-ended one
+ * (`shape.squareEnds`).
+ */
 export function buildStickMeshTemplate(
   shape: StickMeshShape,
   options: StickMeshOptions = {},
@@ -189,27 +199,47 @@ export function buildStickMeshTemplate(
   const ringsPerSegment = options.ringsPerSegment ?? 4;
   const endRings = options.endRings ?? 10;
   const half = shape.length / 2;
+  const square = shape.squareEnds === true;
   const r = Math.max(shape.endRadius, shape.width / 2);
   const arcCentre = half - r;
   // Where the arc meets the straight edge (for r = w/2 that is the arc centre).
-  const arcStart = arcCentre + Math.sqrt(Math.max(r * r - (shape.width / 2) ** 2, 0));
+  const arcStart = square
+    ? half
+    : arcCentre + Math.sqrt(Math.max(r * r - (shape.width / 2) ** 2, 0));
 
-  // Ring positions: uniform along the straight part, uniform in angle across each end arc.
-  const positive: number[] = [];
+  // Ring positions: uniform along the straight part, uniform in angle across each end arc. A
+  // square end instead repeats the last ring twice at the tip: once full width facing along the
+  // stick, once at zero width, so the side strips between them close the end with a flat face
+  // and the strip from the side-facing ring to the end-facing one is zero area (skipped).
+  const positive: { s: number; outline: Outline }[] = [];
   const straightRings = Math.max(1, Math.ceil((arcStart / shape.segmentLength) * ringsPerSegment));
-  for (let i = 0; i <= straightRings; i++) positive.push((arcStart * i) / straightRings);
-  const startAngle = Math.asin(Math.min(1, (arcStart - arcCentre) / r));
-  for (let j = 1; j <= endRings; j++) {
-    const angle = startAngle + ((Math.PI / 2 - startAngle) * j) / endRings;
-    positive.push(Math.min(half, arcCentre + r * Math.sin(angle)));
+  for (let i = 0; i <= straightRings; i++) {
+    const s = (arcStart * i) / straightRings;
+    positive.push({ s, outline: stickOutline(shape, square ? 0 : s) });
   }
-  const ringS = Float64Array.from([
+  if (square) {
+    const halfWidth = shape.width / 2;
+    positive.push({ s: half, outline: { halfWidth, normalAlong: 1, normalAcross: 0 } });
+    positive.push({ s: half, outline: { halfWidth: 0, normalAlong: 1, normalAcross: 0 } });
+  } else {
+    const startAngle = Math.asin(Math.min(1, (arcStart - arcCentre) / r));
+    for (let j = 1; j <= endRings; j++) {
+      const angle = startAngle + ((Math.PI / 2 - startAngle) * j) / endRings;
+      const s = Math.min(half, arcCentre + r * Math.sin(angle));
+      positive.push({ s, outline: stickOutline(shape, s) });
+    }
+  }
+  const ringList = [
     ...positive
       .slice(1)
       .reverse()
-      .map((s) => -s),
+      .map(({ s, outline }) => ({
+        s: -s,
+        outline: { ...outline, normalAlong: -outline.normalAlong },
+      })),
     ...positive,
-  ]);
+  ];
+  const ringS = Float64Array.from(ringList, (ring) => ring.s);
   const rings = ringS.length;
 
   const vertexCount = rings * VERTICES_PER_RING;
@@ -218,7 +248,7 @@ export function buildStickMeshTemplate(
   const normalCoefficients = new Float32Array(vertexCount * 3);
   const t2 = shape.thickness / 2;
   for (let k = 0; k < rings; k++) {
-    const o = stickOutline(shape, ringS[k]!);
+    const o = ringList[k]!.outline;
     const h = o.halfWidth;
     // [y, z, nT, nN, nB] per vertex, in ring order: top(−z, +z), bottom(−z, +z),
     // side +z (top, bottom), side −z (top, bottom).

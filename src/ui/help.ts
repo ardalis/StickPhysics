@@ -28,6 +28,11 @@ export interface HelpHandle {
   readonly isOpen: boolean;
   /** Shows the hint for the scene now running. */
   setMode(preset: ScenePreset): void;
+  /**
+   * Shows a game's live status under the hint (the block tower, #176), announced to screen
+   * readers as it changes; undefined hides it.
+   */
+  setStatus(text: string | undefined): void;
 }
 
 interface HowTo {
@@ -90,7 +95,10 @@ export function createHelp(callbacks: HelpCallbacks): HelpHandle {
   app.append(helpButton, dialog);
 
   const hint = element('p', { id: 'scene-hint', className: 'hint scene-hint' });
-  document.querySelector('#scene-preset')?.closest('label')?.after(hint);
+  const status = element('p', { id: 'game-status', className: 'hint game-status' });
+  status.setAttribute('role', 'status');
+  status.hidden = true;
+  document.querySelector('#scene-preset')?.closest('label')?.after(hint, status);
 
   /** Where focus goes back to when the dialog closes. */
   let returnFocus: HTMLElement | undefined;
@@ -152,6 +160,10 @@ export function createHelp(callbacks: HelpCallbacks): HelpHandle {
     },
     setMode(preset) {
       hint.textContent = modeHint(preset);
+    },
+    setStatus(text) {
+      status.hidden = text === undefined;
+      status.textContent = text ?? '';
     },
   };
 

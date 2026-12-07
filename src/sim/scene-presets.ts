@@ -3,7 +3,14 @@
  * them before the Jolt chunk loads.
  */
 export type ScenePreset =
-  'drop' | 'three-point-bend' | 'basket-weave' | 'arrowhead' | 'x-wing' | 'four-stick' | 'builder';
+  | 'drop'
+  | 'three-point-bend'
+  | 'basket-weave'
+  | 'arrowhead'
+  | 'x-wing'
+  | 'four-stick'
+  | 'builder'
+  | 'block-tower';
 
 export const SCENE_PRESETS: Readonly<Record<ScenePreset, { readonly label: string }>> =
   Object.freeze({
@@ -14,6 +21,7 @@ export const SCENE_PRESETS: Readonly<Record<ScenePreset, { readonly label: strin
     'x-wing': Object.freeze({ label: 'X-Wing bomb (5 sticks)' }),
     'four-stick': Object.freeze({ label: '4-stick bomb' }),
     builder: Object.freeze({ label: 'Stick bomb builder' }),
+    'block-tower': Object.freeze({ label: 'Block tower game (54 blocks)' }),
   });
 
 export const DEFAULT_PRESET: ScenePreset = 'drop';

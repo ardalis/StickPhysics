@@ -341,12 +341,27 @@ export function createStick(
   def: StickDefinition,
   options: CreateStickOptions,
 ): SegmentedStick {
-  const params = mapStickToSim(def, options.sim);
+  return createStickFromParams(world, mapStickToSim(def, options.sim), options);
+}
+
+/**
+ * Builds a straight segmented stick from already-mapped `params` at `placement.position`. One
+ * segment is allowed here (no joints: a rigid body, such as a tower block, #176); `mapStickToSim`
+ * itself never maps fewer than two.
+ */
+export function createStickFromParams(
+  world: PhysicsWorld,
+  params: StickSimParameters,
+  placement: StickPlacement,
+): SegmentedStick {
   const J = world.jolt;
-  const rotation = toUnitQuat(options.rotation ?? IDENTITY_QUAT, 'createStick');
+  const rotation = toUnitQuat(placement.rotation ?? IDENTITY_QUAT, 'createStick');
   const n = params.segmentCount;
   const l = params.segmentLength;
   const h = params.segmentHalfExtents;
+  if (!Number.isInteger(n) || n < 1) {
+    throw new RangeError(`createStick: at least one segment (got ${n})`);
+  }
   if (n > MAX_CHAIN_LINKS) {
     // The world's chain filter has one subgroup per link; more would read past its table.
     throw new RangeError(`createStick: at most ${MAX_CHAIN_LINKS} segments (got ${n})`);
@@ -359,7 +374,7 @@ export function createStick(
   try {
     for (let i = 0; i < n; i++) {
       const local = vec3(-params.length / 2 + l * (i + 0.5), 0, 0);
-      const position = addVec3(options.position, rotateVec3(rotation, local));
+      const position = addVec3(placement.position, rotateVec3(rotation, local));
       segments.push(
         withTemps(J, (t) => {
           const shape = new J.BoxShape(t.vec3(h), CONVEX_RADIUS_FRACTION * h.y);

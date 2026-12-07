@@ -223,7 +223,6 @@ const pressLayout = bindPressLayoutEditor({
 const drawer = bindPanelDrawer();
 // Wide screens (#115): the scene settings panel stops above the simulation controls.
 bindPanelLayout();
-const quickBar = bindQuickBar();
 const help = createHelp({
   // Before the engine is ready nothing builds yet; the first scene it builds is this preset.
   choosePreset(preset) {
@@ -233,6 +232,8 @@ const help = createHelp({
   },
 });
 help.setMode(sceneControls.preset);
+// After `createHelp`: the quick bar also shows the block tower's status line it creates (#180).
+const quickBar = bindQuickBar();
 // Clean image capture (#169): needs the 3D view; without WebGL there is nothing to capture.
 if (view) {
   const sceneView = view;

@@ -151,6 +151,32 @@ test('@mobile the quick bar plays, pauses and slows the simulation', async ({ pa
   await expect.poll(() => page.evaluate(() => window.__stickPhysics!.sim!.timeScale)).toBe(1);
 });
 
+test('@mobile the block tower status shows on the quick bar with the drawer closed (#180)', async ({
+  page,
+}) => {
+  const quickGameStatus = page.locator('#quick-game-status');
+  await expect(quickGameStatus).toBeHidden();
+
+  await openPanel(page, 'Scene');
+  const sceneSelect = page.getByRole('combobox', { name: 'Scene' });
+  await sceneSelect.selectOption({ label: 'Block tower game (54 blocks)' });
+  await closeButton(page).tap();
+  await expect(panelsButton(page)).toHaveAttribute('aria-expanded', 'false');
+
+  // In view, above the quick buttons, with the drawer shut.
+  await expect(quickGameStatus).toHaveText('0 blocks pulled. The tower is standing.');
+  await expect(quickGameStatus).toBeInViewport();
+  // Shown, not announced twice: #game-status (or, while the drawer hides it, the quick bar's
+  // relay) is the one status region that speaks.
+  await expect(quickGameStatus).toHaveAttribute('aria-hidden', 'true');
+
+  // Outside the game there is nothing to show.
+  await openPanel(page, 'Scene');
+  await sceneSelect.selectOption({ label: 'Three-point bend' });
+  await closeButton(page).tap();
+  await expect(quickGameStatus).toBeHidden();
+});
+
 test('@mobile tapping Release lets the bent stick go', async ({ page }) => {
   test.setTimeout(HELD_TIMEOUT_MS + RELEASE_TIMEOUT_MS + 30_000);
   await openPanel(page, 'Scene');

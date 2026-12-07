@@ -59,7 +59,8 @@ export interface TriggerPanelHandle {
   update(dtSeconds: number): void;
   /**
    * Pokes `stick` at `point` (cm) along `direction` with the set impulse: what a click in the 3D
-   * view does. Returns whether it poked (false if the stick is not in the scene or is held).
+   * view does. Returns whether it poked (false if the stick is not in the scene or is held, or
+   * during a replay).
    */
   poke(stick: RemoteStick, point: Vec3, direction: Vec3): boolean;
   readonly pokeToolOn: boolean;
@@ -179,7 +180,9 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
   };
 
   const showPokeSelected = () => {
-    pokeSelectedButton.disabled = !attached || selected() === undefined;
+    // A replay (#29) draws recorded poses: a poke would hit the live scene unseen (#181).
+    pokeSelectedButton.disabled =
+      !attached || attached.scene.replay.active || selected() === undefined;
   };
   targetSelect.addEventListener('change', () => {
     showFriction();
@@ -307,6 +310,7 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
         }
       });
       const offPoked = scene.onPoked((poke) => (lastPoke = poke));
+      const offReplay = scene.replay.onChange(showPokeSelected);
       const offState = scene.onState((state) =>
         run(() => {
           showPreparing(state);
@@ -336,6 +340,7 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
         offResetListener();
         offArmed?.();
         offPoked();
+        offReplay();
         offState();
         offExplosion();
       };
@@ -359,7 +364,8 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
     },
     poke(stick, point, direction) {
       const a = attached;
-      if (!a) return false;
+      // A replay shows recorded poses: a poke now would push the live scene out of sight (#181).
+      if (!a || a.scene.replay.active) return false;
       const entry = a.scene.sticks.find((s) => s.stick === stick);
       if (!entry) return false;
       // `pokeStick` refuses these; refused here, the worker never sees them.

@@ -149,6 +149,35 @@ test('Exit replay returns to a paused scene; Play during a replay ends it', asyn
   expect((await state(page)).playing).toBe(true);
 });
 
+test('Poke selected stick is disabled during a replay and pokes nothing (#181)', async ({
+  page,
+}) => {
+  // The drop scene records from the start; a fraction of a second is enough to replay.
+  await expect
+    .poll(async () => (await state(page)).replay.samples, { timeout: RELEASE_TIMEOUT_MS })
+    .toBeGreaterThan(30);
+  await page.getByRole('button', { name: 'Pause' }).click();
+  const name = await page.evaluate(() => window.__stickPhysics!.sim!.sticks[0]!.name);
+  await page.getByRole('combobox', { name: 'Friction of' }).selectOption(name);
+  const pokeSelected = page.getByRole('button', { name: 'Poke selected stick' });
+  await expect(pokeSelected).toBeEnabled();
+
+  await page.getByRole('button', { name: /^Replay last/ }).click();
+  await expect.poll(async () => (await state(page)).replay.active).toBe(true);
+  await expect(pokeSelected).toBeDisabled();
+  // No route through the panel pokes the live scene unseen: the test hook's poke is refused too.
+  const status = page.locator('#trigger-status');
+  const statusBefore = await status.textContent();
+  const poked = await page.evaluate((n) => window.__stickPhysics!.triggers!.poke(n, 0), name);
+  expect(poked).toBe(false);
+  await expect(status).toHaveText(statusBefore ?? '');
+  expect(await page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke)).toBeUndefined();
+
+  await page.getByRole('button', { name: 'Exit replay' }).click();
+  await expect.poll(async () => (await state(page)).replay.active).toBe(false);
+  await expect(pokeSelected).toBeEnabled();
+});
+
 test('a paused replay stays idle; Reset ends it and starts the recording over', async ({
   page,
 }) => {

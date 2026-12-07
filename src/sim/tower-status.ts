@@ -23,6 +23,17 @@ export const BLOCK_DEFINITION = Object.freeze({
   ...BIRCH_MATERIAL,
 });
 
+/**
+ * Where the camera of the tower's starting view stands, m (`HOME_VIEWS.tower` in
+ * `render/scene.ts`), looking at the tower's axis. Keyboard pokes (#178) say "toward you" and
+ * "away from you" as seen from here.
+ */
+export const TOWER_HOME_CAMERA: Readonly<{ x: number; y: number; z: number }> = Object.freeze({
+  x: 0.32,
+  y: 0.3,
+  z: 0.4,
+});
+
 /** Blocks per level. Three blocks side by side are exactly one block length wide. */
 export const BLOCKS_PER_LEVEL = 3;
 /** Levels in a fresh tower. */

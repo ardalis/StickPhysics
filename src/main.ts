@@ -45,6 +45,7 @@ import { bindPressLayoutEditor } from './ui/press-layout-editor';
 import { bindReplayControls } from './ui/replay-controls';
 import { bindSimControls } from './ui/sim-controls';
 import { bindStickPanel } from './ui/stick-panel';
+import { bindTowerKeys } from './ui/tower-keys';
 import { bindTriggerPanel } from './ui/trigger-panel';
 
 // The physics runs in a Web Worker (ADR 006, #106): this thread renders and handles input.
@@ -195,6 +196,14 @@ const triggers = bindTriggerPanel({
   holdingFriction: () => client.holdingFriction(),
 });
 hook.triggers = triggers.hook;
+// Keyboard play for the block tower (#178): poke a chosen block along its length, with the rod.
+const towerKeys = bindTowerKeys({
+  poke: (stick, point, direction) => triggers.poke(stick, point, direction),
+  strike: (stick, point, direction, poke) =>
+    canPoke() && (view?.strike(stick, point, direction, triggers.pokeStrength, poke) ?? false),
+  say: (text) => triggers.say(text),
+  focusFallback: () => document.querySelector<HTMLElement>('#scene-preset')?.focus(),
+});
 const replayControls = bindReplayControls({
   playbackChanged: () => simControls.refresh(),
   onError: (error) => failPhysics('the simulation stopped after an error', error),
@@ -640,6 +649,7 @@ function attachScene(next: RemoteScene): void {
   hook.sim = simHook(next);
   simControls.attach(next.controller);
   triggers.attach(next, next.controller);
+  towerKeys.attach(next);
   replayControls.attach(next.replay);
   sceneControls.enable();
   stickPanel.enable();
@@ -823,6 +833,7 @@ function failPhysics(what: string, error: unknown, sceneId?: number): void {
   stickPanel.disable();
   builder.disable();
   triggers.disable();
+  towerKeys.disable();
   sceneFile.disable();
   pressLayout.disable();
   hook.physics = 'error';

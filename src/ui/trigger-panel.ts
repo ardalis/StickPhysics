@@ -65,6 +65,8 @@ export interface TriggerPanelHandle {
   readonly pokeToolOn: boolean;
   /** Turns the poke tool on or off as its checkbox would (a restart puts it back, #126). */
   setPokeTool(on: boolean): void;
+  /** Shows (and announces) `text` on the panel's status line: another poke control's message. */
+  say(text: string): void;
   /** The set impulse as a share of the slider's range, 0–1 (the rod's follow-through, #125). */
   readonly pokeStrength: number;
   /** "Slow motion on explosion" (a restarted physics worker is told it again, #126). */
@@ -375,6 +377,9 @@ export function bindTriggerPanel(options: TriggerPanelOptions): TriggerPanelHand
       if (pokeToggle.checked === on || pokeToggle.disabled) return;
       pokeToggle.checked = on;
       pokeToggle.dispatchEvent(new Event('change', { bubbles: true }));
+    },
+    say(text) {
+      status.textContent = text;
     },
     get autoSlowMotion() {
       return slowToggle.checked;

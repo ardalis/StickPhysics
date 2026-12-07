@@ -5,6 +5,7 @@ import type { StickSimParameters } from '../sim/stick-mapping';
 import { GROUND_HALF_SIZE } from '../sim/ground';
 import { lengthFromSim, lengthToSim } from '../sim/units';
 import { stressRatioPerRadian } from '../sim/tension';
+import { TOWER_HOME_CAMERA } from '../sim/tower-status';
 import { cameraZoomAllowed, holdCamera, releaseCamera } from './camera-hold';
 import { captureFrame, type CaptureFramePoint } from './capture-frame';
 import { createGizmo } from './gizmo';
@@ -314,7 +315,10 @@ export type HomeView = 'work-area' | 'tower';
 /** Camera position and target per starting view, m. The tower is 27 cm tall. */
 const HOME_VIEWS: Readonly<Record<HomeView, { position: THREE.Vector3; target: THREE.Vector3 }>> = {
   'work-area': { position: CAMERA_START, target: CAMERA_TARGET },
-  tower: { position: new THREE.Vector3(0.32, 0.3, 0.4), target: new THREE.Vector3(0, 0.13, 0) },
+  tower: {
+    position: new THREE.Vector3(TOWER_HOME_CAMERA.x, TOWER_HOME_CAMERA.y, TOWER_HOME_CAMERA.z),
+    target: new THREE.Vector3(0, 0.13, 0),
+  },
 };
 
 /** Zoom factor per + / − key press. */

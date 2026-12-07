@@ -146,7 +146,8 @@ test('the settings panel shrinks when the replay controls make the simulation pa
 
 // Very short desktop windows (#152): the stick panel (top right) stops above the Help button
 // (bottom right) with the 0.5rem gap, and scrolls instead of running under it.
-for (const height of [320, 240]) {
+// 280, not 320 (#185): at 320 the panel overflows by only a few px, and Linux fonts make it fit.
+for (const height of [280, 240]) {
   test(`at 1024×${height} the stick panel stops above the Help button (#152)`, async ({ page }) => {
     await page.setViewportSize({ width: 1024, height });
     await page.goto('./');

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { quatFromAxisAngle, vec3, type Quat } from '../sim/math';
 import { towerLayout } from '../sim/tower-status';
-import { TOWER_VIEW_SIDE, towerBlockName, towerPushDirection } from './tower-poke';
+import { TOWER_VIEW_SIDE, towerBlockName, towerKeyLabels, towerPushDirection } from './tower-poke';
 
 const layout = towerLayout();
 const placement = (name: string) => {
@@ -76,5 +76,34 @@ describe('towerPushDirection', () => {
     const upright: Quat = quatFromAxisAngle(vec3(0, 0, 1), Math.PI / 2);
     expect(towerPushDirection(upright, 'toward', 1)).toEqual(vec3(1, 0, 0));
     expect(towerPushDirection(upright, 'away', 2)).toEqual(vec3(0, 0, -1));
+  });
+});
+
+describe('towerKeyLabels', () => {
+  it('names the blocks and pushes of a level along x as seen from the starting view', () => {
+    expect(towerKeyLabels(1)).toEqual({
+      blocks: ['back right', 'middle', 'front left'],
+      away: 'away from you and left',
+      toward: 'toward you and right',
+    });
+  });
+
+  it('names the blocks and pushes of a level along z as seen from the starting view', () => {
+    expect(towerKeyLabels(18)).toEqual({
+      blocks: ['back left', 'middle', 'front right'],
+      away: 'away from you and right',
+      toward: 'toward you and left',
+    });
+  });
+
+  it('agrees with towerPushDirection on which way is toward you', () => {
+    for (const level of [1, 2]) {
+      const rotation = placement(towerBlockName(level, 2)).rotation;
+      expect(towardCamera(towerPushDirection(rotation, 'toward', level))).toBeGreaterThan(0);
+    }
+  });
+
+  it('rejects a level the tower does not have', () => {
+    expect(() => towerKeyLabels(0)).toThrow(RangeError);
   });
 });

@@ -22,7 +22,20 @@ block` fieldset, hidden outside the block tower: Level select (18 = top … 1 = 
   slider's value, via the poke rod when it can be drawn (like Poke selected stick), else at once.
 - **Announcing**: the poke goes through `triggers.poke`, so `#trigger-status` says what was poked
   and the existing `#game-status` (`role="status"`) announces pulled/fallen changes.
-- Out of scope (new issue): showing the game status near the view on phones.
+- Out of scope: showing the game status near the view on phones (#180).
+
+## Review (independent agent) and follow-ups
+
+- Pull a block poked during a replay: fixed, the push buttons are disabled while a replay is
+  active (and a push refuses). The same gap in Poke selected stick is pre-existing: #181.
+- Labels: the starting camera looks from a corner, so a level's axis runs partly sideways on
+  screen. Fixed: `towerKeyLabels(level)` names blocks (e.g. "back right") and pushes (e.g. "toward
+  you and left") per level.
+- Silent no-op on a removed/held block: fixed, the trigger status line says it cannot be poked.
+- Camera position duplicated: fixed, `TOWER_HOME_CAMERA` in `sim/tower-status.ts` is used by both
+  the render home view and the push directions.
+- Focus lost when the controls hide: fixed, focus goes to the Scene select.
+- E2E chose the scene with `selectOption`: fixed, it now uses the keyboard.
 
 ## Phases
 
@@ -46,9 +59,9 @@ block` fieldset, hidden outside the block tower: Level select (18 = top … 1 = 
 
 ### 4. Review
 
-- [ ] Independent review agent over the full diff (correctness, a11y, security, performance);
+- [x] Independent review agent over the full diff (correctness, a11y, security, performance);
       address significant findings
 
 ### 5. Verification
 
-- [ ] `npm run verify` and `npm run test:e2e -- block-tower` pass
+- [x] `npm run verify` and `npm run test:e2e -- block-tower` pass

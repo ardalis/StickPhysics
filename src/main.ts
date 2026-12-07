@@ -201,6 +201,8 @@ const towerKeys = bindTowerKeys({
   poke: (stick, point, direction) => triggers.poke(stick, point, direction),
   strike: (stick, point, direction, poke) =>
     canPoke() && (view?.strike(stick, point, direction, triggers.pokeStrength, poke) ?? false),
+  say: (text) => triggers.say(text),
+  focusFallback: () => document.querySelector<HTMLElement>('#scene-preset')?.focus(),
 });
 const replayControls = bindReplayControls({
   playbackChanged: () => simControls.refresh(),

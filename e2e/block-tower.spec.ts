@@ -63,14 +63,15 @@ test('the block tower stands 54 blocks high and counts a block poked off the top
 });
 
 test('the block tower can be played with the keyboard alone (#178)', async ({ page }) => {
-  test.setTimeout(PULL_TIMEOUT_MS + 30_000);
+  test.setTimeout(PULL_TIMEOUT_MS + 70_000);
   const pullBlock = page.getByRole('group', { name: 'Pull a block' });
   // Only the block tower has blocks to pull.
   await expect(pullBlock).toBeHidden();
 
   const sceneSelect = page.getByRole('combobox', { name: 'Scene' });
   await sceneSelect.focus();
-  await sceneSelect.selectOption({ label: 'Block tower game (54 blocks)' });
+  await page.keyboard.press('End'); // the block tower is the last scene
+  await expect(sceneSelect).toHaveValue('block-tower');
   await expect.poll(async () => (await bodyNames(page)).length).toBe(54);
   await expect(pullBlock).toBeVisible();
 
@@ -87,8 +88,10 @@ test('the block tower can be played with the keyboard alone (#178)', async ({ pa
   await page.keyboard.press('Home');
   await page.keyboard.press('ArrowDown');
   await expect(block).toHaveValue('2');
+  // Level 18 lies along z, which the starting view sees running toward you and to the left.
+  await expect(block.locator('option:checked')).toHaveText('2 (middle)');
 
-  const toward = pullBlock.getByRole('button', { name: 'Push toward you' });
+  const toward = pullBlock.getByRole('button', { name: 'Push toward you and left' });
   await page.keyboard.press('Tab'); // Push away from you
   await page.keyboard.press('Tab');
   await expect(toward).toBeFocused();
@@ -113,7 +116,17 @@ test('the block tower can be played with the keyboard alone (#178)', async ({ pa
   );
   expect(z).toBeGreaterThan(0);
 
-  // Back in another scene the controls go away again.
+  // A replay shows recorded poses: nothing to push there.
+  const replay = page.getByRole('button', { name: 'Replay last 10 s' });
+  await expect(replay).toHaveAttribute('aria-disabled', 'false', { timeout: 40_000 });
+  await replay.click();
+  await expect(toward).toBeDisabled();
+  await page.getByRole('button', { name: 'Exit replay' }).click();
+  await expect(toward).toBeEnabled();
+
+  // Back in another scene the controls go away again, and focus goes back to the Scene select.
+  await toward.focus();
   await sceneSelect.selectOption({ index: 0 });
   await expect(pullBlock).toBeHidden();
+  await expect(sceneSelect).toBeFocused();
 });

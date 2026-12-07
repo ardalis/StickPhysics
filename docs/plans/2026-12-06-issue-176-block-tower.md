@@ -94,4 +94,4 @@ has fallen.
 
 ## Phase 5 — Verification
 
-- [ ] `npm run verify` passes; the new e2e spec passes.
+- [x] `npm run verify` passes (1298 unit tests); the full e2e suite passes (144 tests).

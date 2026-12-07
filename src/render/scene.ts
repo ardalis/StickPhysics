@@ -91,6 +91,8 @@ export interface StickViewOptions {
    * or unstable (#13). A change redraws by itself (#44); keep it cheap, it runs every frame.
    */
   readonly highlight?: () => boolean;
+  /** Flat, square-cut ends instead of rounded ones (a tower block, #176). Default false. */
+  readonly squareEnds?: boolean;
 }
 
 /**
@@ -224,6 +226,12 @@ export interface SceneHandle {
   setGroundColor(color: THREE.ColorRepresentation): void;
   /** Returns the camera to its starting position and target. */
   resetView(): void;
+  /**
+   * Which starting view {@link resetView} returns to: the stick-sized work area (the default) or
+   * the full height of the block tower (#176). Changing it moves the camera there; setting the
+   * one already in use leaves the camera where the user put it.
+   */
+  setHomeView(home: HomeView): void;
   /** Current camera position and orbit target, render units (m). */
   cameraPose(): { position: Vec3; target: Vec3 };
   /**
@@ -301,10 +309,33 @@ const GRID_SIZE = 2;
 const CAMERA_START = new THREE.Vector3(0.22, 0.16, 0.28);
 const CAMERA_TARGET = new THREE.Vector3(0, 0.01, 0);
 
+/** A starting view: {@link SceneHandle.setHomeView}. */
+export type HomeView = 'work-area' | 'tower';
+/** Camera position and target per starting view, m. The tower is 27 cm tall. */
+const HOME_VIEWS: Readonly<Record<HomeView, { position: THREE.Vector3; target: THREE.Vector3 }>> = {
+  'work-area': { position: CAMERA_START, target: CAMERA_TARGET },
+  tower: { position: new THREE.Vector3(0.32, 0.3, 0.4), target: new THREE.Vector3(0, 0.13, 0) },
+};
+
 /** Zoom factor per + / − key press. */
 const KEY_ZOOM_STEP = 1.15;
 
 export const STICK_COLOR = 0xd8b27c; // birch
+/**
+ * Shades of birch for the tower's blocks (#176), so touching blocks read as separate pieces of
+ * wood: see {@link towerBlockColor}.
+ */
+export const TOWER_BLOCK_COLORS = Object.freeze([STICK_COLOR, 0xc9a06a, 0xe4c592]);
+
+/**
+ * The colour of block `index` of a tower laid out level by level, three blocks a level: no two
+ * side by side in a level share a shade, and the pattern shifts by one each level.
+ */
+export function towerBlockColor(index: number): number {
+  const level = Math.floor(index / 3);
+  const n = TOWER_BLOCK_COLORS.length;
+  return TOWER_BLOCK_COLORS[((((index % 3) + level) % n) + n) % n]!;
+}
 /** Tension colour map stops (#13): half and full modulus of rupture. */
 const TENSION_HALF_COLOR = 0xe67e22;
 const TENSION_FULL_COLOR = 0xc0392b;
@@ -1124,7 +1155,8 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
   // A restored context has a blank canvas.
   canvas.addEventListener('webglcontextrestored', requestRender);
 
-  return {
+  let homeView: HomeView = 'work-area';
+  const handle: SceneHandle = {
     addBoxView(source, h, color = STICK_COLOR) {
       const geometry = new THREE.BoxGeometry(
         simToRender(2 * h.x),
@@ -1148,6 +1180,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
         thickness: 2 * params.segmentHalfExtents.y,
         width: 2 * params.segmentHalfExtents.z,
         endRadius: params.endRadius,
+        squareEnds: options.squareEnds === true,
       });
       const geometry = new THREE.BufferGeometry();
       const position = new THREE.BufferAttribute(new Float32Array(template.vertexCount * 3), 3);
@@ -1334,6 +1367,14 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       groundMaterial.color.set(color);
       requestRender();
     },
+    setHomeView(home) {
+      if (home === homeView) return;
+      homeView = home;
+      const { position, target } = HOME_VIEWS[home];
+      controls.position0.copy(position);
+      controls.target0.copy(target);
+      handle.resetView();
+    },
     resetView() {
       // With damping on, leftover rotate/pan momentum would keep moving the camera after the
       // reset. An update with damping off applies and clears it; then restore the saved view.
@@ -1394,6 +1435,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       renderer.dispose();
     },
   };
+  return handle;
 }
 
 /** A colour as linear RGB (what vertex colours need under three.js colour management). */

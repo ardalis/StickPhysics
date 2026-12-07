@@ -4,6 +4,7 @@ import { openSnapshotStore } from './app/photo-booth-db';
 import { RecoveryPlanner } from './app/recovery';
 import { hasSharedScene } from './app/share-link';
 import { startFrameDriver } from './app/frame-driver';
+import { followTowerGame } from './app/tower-game';
 import {
   SimClient,
   type RemoteController,
@@ -15,6 +16,7 @@ import {
   OVERLAP_STICK_COLOR,
   SELECTED_STICK_COLOR,
   STICK_COLOR,
+  towerBlockColor,
   createScene,
   type SceneHandle,
   type StickViewHandle,
@@ -25,6 +27,7 @@ import { DEFAULT_SURFACE } from './sim/ground';
 import type { SceneLoadOptions } from './sim/scene-load';
 import { DEFAULT_PRESET, SCENE_PRESETS, type ScenePreset } from './sim/scene-presets';
 import { DEFAULT_STICK, type StickDefinition } from './sim/stick-definition';
+import { towerStatusText } from './sim/tower-status';
 import { STANDARD_GRAVITY_SI } from './sim/units';
 import { installTestHook, type SimTestHook } from './test-hook';
 import { createBuilder } from './ui/builder';
@@ -96,6 +99,8 @@ let client = new SimClient(worker as unknown as WorkerPort);
 let scene: RemoteScene | undefined;
 let sim: RemoteController | undefined;
 let failed = false;
+/** Stops following the block tower game (#176) of the scene it was started for. */
+let stopTowerGame: (() => void) | undefined;
 /**
  * What each load asked for, by load id; whether a builder edit asked (#126); and how to take it
  * back if the worker refuses to build it (#128). Ids start again with each worker, so a Restart
@@ -654,14 +659,26 @@ function attachScene(next: RemoteScene): void {
     wasActive = active;
   });
   const isBuilder = next.preset === 'builder';
+  const isTower = next.preset === 'block-tower';
+  // The block tower game (#176) reports blocks pulled and whether the tower fell.
+  stopTowerGame?.();
+  stopTowerGame = isTower
+    ? followTowerGame(next, (status) => help.setStatus(towerStatusText(status)))
+    : undefined;
+  if (!isTower) help.setStatus(undefined);
+  view?.setHomeView(isTower ? 'tower' : 'work-area');
   const stickViews = new Map<string, StickViewHandle>();
   try {
-    next.sticks.forEach((s) => {
+    next.sticks.forEach((s, i) => {
       const pick = isBuilder ? () => builder.select(s.name) : undefined;
       // Glows while it moves and the scene has not settled, with the overlay shown (#13); not
       // in a replay, which shows recorded poses (#29).
       const highlight = () => !next.replay.active && s.stick.unstable;
-      const v = view?.addStickView(s.stick, s.stick.params, STICK_COLOR, pick, { highlight });
+      const color = isTower ? towerBlockColor(i) : STICK_COLOR;
+      const v = view?.addStickView(s.stick, s.stick.params, color, pick, {
+        highlight,
+        squareEnds: isTower,
+      });
       if (v) stickViews.set(s.name, v);
     });
     addPressPointViews(next);

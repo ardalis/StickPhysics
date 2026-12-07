@@ -1022,6 +1022,11 @@ body,
   display: none;
 }
 
+/* The block tower's status (#176): takes no room while empty, but stays rendered (role="status"). */
+.game-status:empty {
+  margin: 0;
+}
+
 /*
  * Recovery (#126): over the middle of the view when the simulation stopped after an error, above
  * the panels and the phone drawer (z-index 10–11), with the error colour as its edge.

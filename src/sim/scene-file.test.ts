@@ -324,7 +324,7 @@ describe('parseSceneFile rejects bad input without throwing', () => {
 
   it('rejects an unknown scene preset, surface or out-of-range gravity', () => {
     expect(errorsFor({ ...doc(), preset: 'moon' })).toEqual([
-      'Scene must be one of drop, three-point-bend, basket-weave, arrowhead, x-wing, four-stick, builder (got "moon").',
+      'Scene must be one of drop, three-point-bend, basket-weave, arrowhead, x-wing, four-stick, builder, block-tower (got "moon").',
     ]);
     expect(errorsFor({ ...doc(), settings: { surface: 'ice', gravity: 9.81 } })).toEqual([
       'Surface must be one of table, wood-floor, carpet (got "ice").',

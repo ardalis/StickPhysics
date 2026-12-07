@@ -229,6 +229,62 @@ describe('stick mesh', () => {
   });
 });
 
+describe('square-ended mesh (a tower block, #176)', () => {
+  // A 7.5 × 2.5 × 1.5 cm block: one segment, flat ends.
+  const BLOCK: StickMeshShape = {
+    length: 7.5,
+    segmentLength: 7.5,
+    thickness: 1.5,
+    width: 2.5,
+    endRadius: 0,
+    squareEnds: true,
+  };
+  const template = buildStickMeshTemplate(BLOCK);
+  const positions = new Float32Array(template.vertexCount * 3);
+  const normals = new Float32Array(template.vertexCount * 3);
+  deformStickMesh(
+    template,
+    new StickCurve([{ position: vec3(0, 0, 0), rotation: IDENTITY_QUAT }], 7.5),
+    1,
+    positions,
+    normals,
+  );
+  const at = (array: Float32Array, v: number) =>
+    vec3(array[v * 3]!, array[v * 3 + 1]!, array[v * 3 + 2]!);
+
+  it('is a closed box: outward triangles whose areas add up to its surface', () => {
+    const idx = template.indices;
+    let area = 0;
+    let endArea = 0;
+    for (let i = 0; i < idx.length; i += 3) {
+      const [a, b, c] = [idx[i]!, idx[i + 1]!, idx[i + 2]!].map((v) => at(positions, v));
+      const face = crossVec3(subVec3(b!, a!), subVec3(c!, a!));
+      expect(lengthVec3(face)).toBeGreaterThan(1e-10);
+      const n = addVec3(
+        addVec3(at(normals, idx[i]!), at(normals, idx[i + 1]!)),
+        at(normals, idx[i + 2]!),
+      );
+      expect(dotVec3(face, n)).toBeGreaterThan(0);
+      // A box centred on the origin: every face points away from the centre.
+      expect(dotVec3(face, a!)).toBeGreaterThan(0);
+      area += lengthVec3(face) / 2;
+      if (Math.abs(face.x) > 0.99 * lengthVec3(face)) endArea += lengthVec3(face) / 2;
+    }
+    const { length: L, width: w, thickness: t } = BLOCK;
+    expect(area).toBeCloseTo(2 * (L * w + L * t + w * t), 4);
+    expect(endArea).toBeCloseTo(2 * w * t, 4);
+  });
+
+  it('keeps its full width out to the tips', () => {
+    let maxZAtTip = 0;
+    for (let v = 0; v < template.vertexCount; v++) {
+      const p = at(positions, v);
+      if (Math.abs(Math.abs(p.x) - 3.75) < 1e-5) maxZAtTip = Math.max(maxZAtTip, Math.abs(p.z));
+    }
+    expect(maxZAtTip).toBeCloseTo(1.25, 5);
+  });
+});
+
 describe('StickMeshDeformer (allocation-free path, #31)', () => {
   const template = buildStickMeshTemplate(SHAPE);
   const buffers = () => ({

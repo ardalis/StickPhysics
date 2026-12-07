@@ -4,12 +4,14 @@
  * (`'three-point-bend'`, #10), or a woven stick bomb loaded live (`'basket-weave'`, #15;
  * `'arrowhead'`, #121; `'x-wing'`, #122; `'four-stick'`, #120), or the
  * sticks of a {@link SceneDescription} (`'builder'`, #12; woven descriptions, #14, are built as a
- * weave).
+ * weave), or the block tower game's 54 rigid blocks (`'block-tower'`, #176).
  *
  * Headless: Vitest builds the same scene the browser shows. Inputs from the UI arrive in SI
  * (m/s²) and are converted here with `units.ts`.
  */
 import { bendProfileFor, isStraight } from './bend-profile';
+import { buildTower } from './block-tower';
+import { BLOCK_DEFINITION } from './tower-status';
 import { DEFAULT_SURFACE, SURFACES, addGround, groundFrictionFor, type SurfaceId } from './ground';
 import { vec3, type Quat, type Vec3 } from './math';
 import { THREE_POINT_BEND, pressLayoutSpecs, type PressLayout } from './press-layout';
@@ -145,11 +147,14 @@ export class DemoScene {
     this.preset = options.preset ?? DEFAULT_PRESET;
     if (!isScenePreset(this.preset)) throw new RangeError(`Unknown preset: ${this.preset}`);
     this.stickDefinition = options.stick ?? DEMO_STICK.definition;
-    this.stickFriction = stickDefinitionToSI(
+    const stickFriction = stickDefinitionToSI(
       this.preset === 'four-stick'
         ? fourStickDefinition(this.stickDefinition)
         : this.stickDefinition,
     ).staticFriction; // validates
+    // The tower's blocks are not the stick panel's sticks: they keep their own wood (#176).
+    this.stickFriction =
+      this.preset === 'block-tower' ? BLOCK_DEFINITION.staticFriction : stickFriction;
     this.world = new PhysicsWorld({
       ...options.world,
       gravity: vec3(0, -accelerationToSim(validGravity(gravitySI)), 0),
@@ -159,7 +164,12 @@ export class DemoScene {
       this.currentSurface = validSurface(options.surface ?? DEFAULT_SURFACE);
       this.applySurface();
 
-      if (this.preset === 'builder') {
+      if (this.preset === 'block-tower') {
+        this.sticks = buildTower(this.world);
+        this.builderWeave = undefined;
+        this.pressPoints = undefined;
+        this.weave = undefined;
+      } else if (this.preset === 'builder') {
         const built = buildDescription(this.world, options.description ?? EMPTY_SCENE);
         this.sticks = built.sticks;
         this.builderWeave = built.weave;

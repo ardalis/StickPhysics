@@ -65,6 +65,31 @@ function tickUntil(done: (m: StateMessage) => boolean, limit: number): StateMess
 
 afterEach(() => host?.dispose());
 
+describe('SimHost freezing the block tower (#176)', () => {
+  it('freezes the standing tower once at rest; a poke thaws it and it freezes again', () => {
+    create();
+    load({ preset: 'block-tower' });
+    expect(take().snapshot!.frozen).toBe(false);
+    const rest = tickUntil((m) => m.snapshot!.frozen, 400);
+    expect(rest.snapshot!.frozen).toBe(true);
+
+    // Nudge the top middle block (level 18 lies along z) a little along +z.
+    const stick = host.scene!.sticks.findIndex((x) => x.name === 'level-18/block-2');
+    const o = stick * SEGMENT_POSE_STRIDE;
+    const p = rest.snapshot!.poses;
+    send({
+      type: 'poke',
+      sceneId,
+      stick,
+      point: { x: p[o]!, y: p[o + 1]!, z: p[o + 2]! },
+      direction: { x: 0, y: 0, z: 1 },
+      milliNewtonSeconds: 2,
+    });
+    expect(take().snapshot!.frozen).toBe(false);
+    expect(tickUntil((m) => m.snapshot!.frozen, 400).snapshot!.frozen).toBe(true);
+  });
+});
+
 describe('SimHost freezing a settled scene', () => {
   it('loads the woven bomb armed and frozen from its shipped state; ticks step nothing', () => {
     create();

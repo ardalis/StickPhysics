@@ -1,5 +1,6 @@
 /**
- * The block tower game's bodies (#176): 54 standard tumbling-tower blocks, 75 × 25 × 15 mm,
+ * The block tower game's bodies (#176): 54 standard tumbling-tower blocks, 75 × 25 × 15 mm (one
+ * block in many levels a fraction of a millimetre thinner, so loose: #177),
  * stacked in 18 levels of 3, each level turned 90° from the one below (`towerLayout`). The rules
  * are in `tower-status.ts`.
  *
@@ -16,20 +17,27 @@ import { createStickFromParams, type SegmentedStick } from './stick-body';
 import {
   BLOCK_DEFINITION,
   BLOCK_LENGTH,
-  BLOCK_THICKNESS,
   BLOCK_WIDTH,
   TOWER_LEVELS,
   towerLayout,
 } from './tower-status';
-import { inertiaToSim, massToSim } from './units';
+import { inertiaToSim, lengthToSim, massToSim } from './units';
 import type { PhysicsWorld } from './world';
 
-/** The rigid-body parameters of one {@link BLOCK_DEFINITION} block, sim units. */
-export function mapBlockToSim(): StickSimParameters {
+/**
+ * The rigid-body parameters of one {@link BLOCK_DEFINITION} block, sim units, `thicknessMm` thick
+ * (blocks vary a little, #177; `towerLayout` gives each block's thickness).
+ */
+export function mapBlockToSim(
+  thicknessMm: number = BLOCK_DEFINITION.thicknessMm,
+): StickSimParameters {
+  if (!(thicknessMm > 0) || !Number.isFinite(thicknessMm)) {
+    throw new RangeError(`mapBlockToSim: thicknessMm must be positive (got ${thicknessMm})`);
+  }
   const d = BLOCK_DEFINITION;
   const length = mmToMetres(d.lengthMm);
   const width = mmToMetres(d.widthMm);
-  const thickness = mmToMetres(d.thicknessMm);
+  const thickness = mmToMetres(thicknessMm);
   const mass = d.densityKgPerM3 * length * width * thickness;
   const secondMomentOfArea = (width * thickness ** 3) / 12;
   const youngsModulus = d.youngsModulusGPa * 1e9;
@@ -62,7 +70,9 @@ export function mapBlockToSim(): StickSimParameters {
     jointCount: 0,
     length: BLOCK_LENGTH,
     segmentLength: BLOCK_LENGTH,
-    segmentHalfExtents: Object.freeze(vec3(BLOCK_LENGTH / 2, BLOCK_THICKNESS / 2, BLOCK_WIDTH / 2)),
+    segmentHalfExtents: Object.freeze(
+      vec3(BLOCK_LENGTH / 2, lengthToSim(thickness) / 2, BLOCK_WIDTH / 2),
+    ),
     endRadius: 0,
     segmentMass: massToSim(mass),
     segmentInertiaPhysical: inertia,
@@ -91,11 +101,10 @@ export interface TowerBlock {
 
 /** Builds a fresh tower of `levels` levels in `world`, bottom level first. */
 export function buildTower(world: PhysicsWorld, levels: number = TOWER_LEVELS): TowerBlock[] {
-  const params = mapBlockToSim();
   const blocks: TowerBlock[] = [];
   try {
     for (const p of towerLayout(levels)) {
-      const stick = createStickFromParams(world, params, {
+      const stick = createStickFromParams(world, mapBlockToSim(p.thicknessMm), {
         position: p.position,
         rotation: p.rotation,
       });

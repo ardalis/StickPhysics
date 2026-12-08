@@ -71,13 +71,71 @@ export const FALL_DROP = BLOCK_THICKNESS / 2;
 
 /** Where one block of a fresh tower goes. */
 export interface TowerBlockPlacement {
-  /** `level-<n>/block-<i>`: levels from 0 at the bottom, blocks from the −x or −z side. */
+  /** `level-<n>/block-<i>`: levels from 1 at the bottom, blocks from 1 on the −x or −z side. */
   readonly name: string;
+  /** Level index, from 0 at the bottom (`level-1` in {@link name}). */
   readonly level: number;
   /** Centre, cm. */
   readonly position: Vec3;
   /** Even levels lie along x; odd levels are turned 90° about y, along z. */
   readonly rotation: Quat;
+  /** This block's thickness (its stacking height), mm: see {@link towerLayout}. */
+  readonly thicknessMm: number;
+}
+
+/**
+ * The seed of the fresh tower's block sizes (#177). Fixed, so every tower (on every Reset, share
+ * link and test) is the same.
+ */
+export const TOWER_SEED = 177;
+
+/**
+ * How much thinner than {@link BLOCK_DEFINITION} a loose block is, mm: [min, max). The minimum
+ * is well above the solver's 0.1 mm penetration slop (`penetrationSlop` in `world.ts`), which
+ * the level above may sink into the blocks holding it: less, and the thin block would still be
+ * touched and gripped from above.
+ */
+export const LOOSE_BLOCK_UNDERSIZE_MM: readonly [number, number] = Object.freeze([0.15, 0.3]);
+
+/** mulberry32: a small seeded PRNG, uniform in [0, 1). */
+function seededRandom(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * The block thicknesses of each level, mm (#177). Real tumbling-tower blocks vary by a fraction
+ * of a millimetre, which leaves a thinner block in many levels carrying no load: loose, and easy
+ * to pull. Each level is one of four patterns, picked by `seed`: all three blocks full
+ * thickness, or one of them (either edge or the middle) thinner by
+ * {@link LOOSE_BLOCK_UNDERSIZE_MM}. The level above then always rests on both edge blocks or on
+ * two side-by-side blocks including the middle one, so its centre is over its support and it
+ * never rocks on a single block.
+ */
+export function towerBlockThicknesses(
+  levels: number = TOWER_LEVELS,
+  seed: number = TOWER_SEED,
+): number[][] {
+  const random = seededRandom(seed);
+  const [min, max] = LOOSE_BLOCK_UNDERSIZE_MM;
+  const result: number[][] = [];
+  for (let level = 0; level < levels; level++) {
+    const thicknesses: number[] = new Array<number>(BLOCKS_PER_LEVEL).fill(
+      BLOCK_DEFINITION.thicknessMm,
+    );
+    // 0: all equal; 1–3: block 0, 1 or 2 is the loose one.
+    const pattern = Math.floor(random() * (BLOCKS_PER_LEVEL + 1));
+    const undersize = min + random() * (max - min);
+    if (pattern > 0) thicknesses[pattern - 1] = BLOCK_DEFINITION.thicknessMm - undersize;
+    result.push(thicknesses);
+  }
+  return result;
 }
 
 /** A quarter turn about +y: the stick frame's x (length) onto −z. */
@@ -86,17 +144,25 @@ const NO_TURN: Quat = Object.freeze({ x: 0, y: 0, z: 0, w: 1 });
 
 /**
  * The fresh tower, centred on the origin and standing on the ground (y = 0): blocks of a level
- * touching side by side, each level resting exactly on the one below.
+ * touching side by side, with the thicknesses of {@link towerBlockThicknesses}; each level rests
+ * exactly on the thickest block(s) of the one below, and every block lies on that level.
  */
-export function towerLayout(levels: number = TOWER_LEVELS): TowerBlockPlacement[] {
+export function towerLayout(
+  levels: number = TOWER_LEVELS,
+  seed: number = TOWER_SEED,
+): TowerBlockPlacement[] {
   if (!Number.isInteger(levels) || levels < 1) {
     throw new RangeError(`towerLayout: levels must be a positive integer (got ${levels})`);
   }
+  const thicknesses = towerBlockThicknesses(levels, seed);
   const placements: TowerBlockPlacement[] = [];
+  let base = 0; // cm: the top of the level below
   for (let level = 0; level < levels; level++) {
-    const y = BLOCK_THICKNESS * (level + 0.5);
     const alongX = level % 2 === 0;
+    const levelThicknesses = thicknesses[level]!;
     for (let i = 0; i < BLOCKS_PER_LEVEL; i++) {
+      const thicknessMm = levelThicknesses[i]!;
+      const y = base + lengthToSim(mmToMetres(thicknessMm)) / 2;
       const offset = (i - (BLOCKS_PER_LEVEL - 1) / 2) * BLOCK_WIDTH;
       placements.push(
         Object.freeze({
@@ -104,9 +170,11 @@ export function towerLayout(levels: number = TOWER_LEVELS): TowerBlockPlacement[
           level,
           position: Object.freeze(alongX ? vec3(0, y, offset) : vec3(offset, y, 0)),
           rotation: alongX ? NO_TURN : QUARTER_TURN_Y,
+          thicknessMm,
         }),
       );
     }
+    base += lengthToSim(mmToMetres(Math.max(...levelThicknesses)));
   }
   return placements;
 }

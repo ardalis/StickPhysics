@@ -18,6 +18,8 @@ import { DemoScene } from './demo-scene';
 import { SURFACES, combinedFriction } from './ground';
 import { vec3, type Vec3 } from './math';
 import { pokeStick } from './poke';
+import { readContacts } from './contact-forces';
+import { STANDARD_GRAVITY_SI, forceFromSim } from './units';
 import { createStickDefinition, type StickDefinition } from './stick-definition';
 import { relativeError, stepFor } from './testing/helpers';
 
@@ -27,7 +29,8 @@ const SLOW_TEST = { timeout: 120_000 };
 // no block moves more than 0.1 mm and the tower's kinetic energy stays below 1 µJ.
 const STILL_DRIFT = 0.01; // cm
 const STILL_KINETIC_ENERGY = 0.01; // sim energy units (1e-4 J): 1 µJ
-// A block three levels from the top carries three levels' weight: a few default pokes free it.
+// A full-thickness block a few levels from the top carries the levels above: a few default
+// pokes free it.
 const MAX_POKES = 30;
 // A low level whose middle block is thinner than the others (#177): loose under 16 levels.
 const LOW_LOOSE_LEVEL = 2;
@@ -176,9 +179,13 @@ describe('the block tower scene', () => {
   it('stays standing when a middle block is poked out, and counts it pulled', SLOW_TEST, () => {
     const scene = towerScene();
     stepFor(scene.world, 0.5);
-    // Level 15 lies along x: push its middle block out along +x with the poke slider's
-    // default 10 mN·s (1 kg·cm/s), poke after poke, as a player would.
-    const target = scene.sticks.find((s) => s.name === 'level-15/block-2')!;
+    // Level 13 is all full thickness, so its middle block carries the five levels above; it lies
+    // along x. Push that block out along +x with the poke slider's default 10 mN·s (1 kg·cm/s),
+    // poke after poke, as a player would.
+    expect(towerBlockThicknesses()[12]!.every((t) => t === BLOCK_DEFINITION.thicknessMm)).toBe(
+      true,
+    );
+    const target = scene.sticks.find((s) => s.name === 'level-13/block-2')!;
     const touched = new Set([target.name]);
     let pokes = 0;
     while (statusOf(scene, touched).pulled === 0 && pokes < MAX_POKES) {
@@ -194,6 +201,32 @@ describe('the block tower scene', () => {
     for (const s of top) {
       expect(s.spawnPosition.y - s.stick.centerOfMass().y).toBeLessThan(FALL_DROP / 5);
     }
+  });
+
+  it('leaves every thinner block unloaded by the level above once settled', SLOW_TEST, () => {
+    const scene = towerScene();
+    stepFor(scene.world, 0.5);
+    const layout = towerLayout();
+    const contacts = readContacts(scene.world);
+    const levelOf = new Map(
+      scene.sticks.map((s) => [s.stick.segments[0]!, layout.find((b) => b.name === s.name)!]),
+    );
+    // Σ normal force on each block from blocks of the level above, N.
+    const fromAbove = (name: string) =>
+      contacts
+        .filter((c) => {
+          const a = c.body1 && levelOf.get(c.body1);
+          const b = c.body2 && levelOf.get(c.body2);
+          if (!a || !b) return false;
+          return (a.name === name && b.level > a.level) || (b.name === name && a.level > b.level);
+        })
+        .reduce((sum, c) => sum + forceFromSim(c.normalForce), 0);
+    const weight = mapBlockToSim().si.mass * STANDARD_GRAVITY_SI; // one block's weight, N
+    const thin = layout.filter((b) => b.thicknessMm < BLOCK_DEFINITION.thicknessMm);
+    expect(thin.length).toBeGreaterThan(0);
+    for (const b of thin) expect(fromAbove(b.name)).toBeLessThan(0.01 * weight);
+    // A full-thickness block under many levels carries much more than its own weight.
+    expect(fromAbove('level-4/block-2')).toBeGreaterThan(2 * weight);
   });
 
   it('lets one default poke move a loose low block further than a loaded one', SLOW_TEST, () => {

@@ -71,8 +71,9 @@ export const FALL_DROP = BLOCK_THICKNESS / 2;
 
 /** Where one block of a fresh tower goes. */
 export interface TowerBlockPlacement {
-  /** `level-<n>/block-<i>`: levels from 0 at the bottom, blocks from the −x or −z side. */
+  /** `level-<n>/block-<i>`: levels from 1 at the bottom, blocks from 1 on the −x or −z side. */
   readonly name: string;
+  /** Level index, from 0 at the bottom (`level-1` in {@link name}). */
   readonly level: number;
   /** Centre, cm. */
   readonly position: Vec3;
@@ -88,8 +89,13 @@ export interface TowerBlockPlacement {
  */
 export const TOWER_SEED = 177;
 
-/** How much thinner than {@link BLOCK_DEFINITION} a loose block is, mm: [min, max). */
-export const LOOSE_BLOCK_UNDERSIZE_MM: readonly [number, number] = Object.freeze([0.1, 0.3]);
+/**
+ * How much thinner than {@link BLOCK_DEFINITION} a loose block is, mm: [min, max). The minimum
+ * is well above the solver's 0.1 mm penetration slop (`penetrationSlop` in `world.ts`), which
+ * the level above may sink into the blocks holding it: less, and the thin block would still be
+ * touched and gripped from above.
+ */
+export const LOOSE_BLOCK_UNDERSIZE_MM: readonly [number, number] = Object.freeze([0.15, 0.3]);
 
 /** mulberry32: a small seeded PRNG, uniform in [0, 1). */
 function seededRandom(seed: number): () => number {

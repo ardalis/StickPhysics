@@ -127,6 +127,12 @@ export interface PokeTool {
   canPoke(): boolean;
   /** The set impulse as a share of its range, 0–1: how far the rod follows through. */
   strength(): number;
+  /**
+   * The way a poke on `source` at `point` (sim cm) pushes, given the way the click (the view ray)
+   * or drag asks for: the block tower turns it along the block (#191). The rod aims the same way.
+   * Without it the poke pushes the way asked.
+   */
+  aim?(source: StickPoseSource, direction: Vec3, point: Vec3): Vec3;
 }
 
 /** The poke rod's state, for the e2e hook (#125). */
@@ -757,6 +763,19 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
    */
   const rodLanded = new THREE.Vector3();
   let landed = false;
+  /**
+   * `direction` as the poke tool turns it for a poke on `source` at `renderPoint` (render m)
+   * (#191): a new vector.
+   */
+  const aimed = (source: StickPoseSource, direction: THREE.Vector3, renderPoint: THREE.Vector3) => {
+    const k = lengthToSim(1);
+    const d = pokeTool?.aim?.(
+      source,
+      { x: direction.x, y: direction.y, z: direction.z },
+      { x: renderPoint.x * k, y: renderPoint.y * k, z: renderPoint.z * k },
+    );
+    return d ? new THREE.Vector3(d.x, d.y, d.z) : direction.clone();
+  };
   const aimRod = (view: StickView, renderPoint: THREE.Vector3, direction: THREE.Vector3) => {
     const sim = renderPoint.clone().multiplyScalar(lengthToSim(1));
     rodAim = { view, ...toSegmentFrame(view, sim), direction: direction.clone().normalize() };
@@ -794,15 +813,17 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
       return;
     }
     // Mid-strike the rod stays on its stick; it comes back here once the strike is over.
-    if (!strike.busy) aimRod(hit.view, hit.point, raycaster.ray.direction);
+    if (!strike.busy)
+      aimRod(hit.view, hit.point, aimed(hit.view.source, raycaster.ray.direction, hit.point));
     strike.aim(now);
     hoverAt = at;
   };
   /** After a strike, the rod comes back to where the mouse is now, if a stick is there. */
   const reaimRod = () => {
     const hit = hoverAt && pokeTool?.canPoke() ? stickUnder(hoverAt) : undefined;
-    if (hit) aimRod(hit.view, hit.point, raycaster.ray.direction);
-    else strike.hide(performance.now());
+    if (hit) {
+      aimRod(hit.view, hit.point, aimed(hit.view.source, raycaster.ray.direction, hit.point));
+    } else strike.hide(performance.now());
   };
 
   const onPokeDown = (event: PointerEvent) => {
@@ -826,7 +847,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     // keeps it; this press then pokes on release without it.
     let withRod = false;
     if (pokeTool.canPoke() && !strike.striking) {
-      aimRod(hit.view, hit.point, ray);
+      aimRod(hit.view, hit.point, aimed(hit.view.source, ray, hit.point));
       withRod = strike.press(performance.now());
     }
     poke = {
@@ -848,9 +869,9 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
     // Where the hit point is now: the stick may have moved since the press (while playing).
     const simPoint = fromSegmentFrame(start.source, start.segment, start.local);
     if (!simPoint) return undefined;
+    const point = simPoint.clone().multiplyScalar(simToRender(1)); // render m
     let direction = start.ray;
     if (Math.hypot(x - start.x, y - start.y) > CLICK_SLOP_PX) {
-      const point = simPoint.clone().multiplyScalar(simToRender(1)); // render m
       aimAt(x, y);
       const facing = camera.getWorldDirection(new THREE.Vector3());
       dragPlane.setFromNormalAndCoplanarPoint(facing, point);
@@ -859,7 +880,7 @@ export function createScene(canvas: HTMLCanvasElement): SceneHandle {
         if (drag.lengthSq() > 0) direction = drag.normalize();
       }
     }
-    return direction;
+    return aimed(start.source, direction, point);
   };
   /** A drag during a press: the rod aims the way the poke would push now (#125). */
   const onPokeDrag = (event: PointerEvent) => {

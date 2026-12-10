@@ -88,7 +88,7 @@ const MODE_HINTS: Readonly<Record<ScenePreset, string>> = Object.freeze({
   builder:
     'Add sticks and drag them into place, weave crossings over and under, then Settle. Trigger it like a woven bomb.',
   'block-tower':
-    'A tower of 54 wooden blocks. Turn on the Poke tool and push blocks out one at a time without knocking it over, or use Pull a block under Explosion triggers to play with the keyboard.',
+    'A tower of 54 wooden blocks. Turn on the Poke tool and click blocks to push them out along their length, one at a time, without knocking it over, or use Pull a block under Explosion triggers to play with the keyboard.',
 });
 
 /** What to do next in `preset`'s scene, shown under the Scene select. */

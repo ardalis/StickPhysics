@@ -130,3 +130,38 @@ test('the block tower can be played with the keyboard alone (#178)', async ({ pa
   await expect(pullBlock).toBeHidden();
   await expect(sceneSelect).toBeFocused();
 });
+
+test('a Poke-tool click on a tower block slides it along its length (#191)', async ({ page }) => {
+  test.setTimeout(PULL_TIMEOUT_MS);
+  await page
+    .getByRole('combobox', { name: 'Scene' })
+    .selectOption({ label: 'Block tower game (54 blocks)' });
+  await expect.poll(async () => (await bodyNames(page)).length).toBe(54);
+  await page.getByRole('checkbox', { name: 'Poke tool' }).check();
+
+  // Level 9 lies along x; its middle block's +x end faces the starting view. Click that end, as a
+  // player would: the view ray points down into the tower and across the block (#191).
+  const block = 'level-9/block-2';
+  const position = () =>
+    page.evaluate(
+      (name) => window.__stickPhysics!.sim!.bodies.find((b) => b.name === name)!.position,
+      `${block}/segment-0`,
+    );
+  const start = await position();
+  const screen = await page.evaluate(
+    (p) => window.__stickPhysics!.camera!.project({ x: p.x + 3.6, y: p.y, z: p.z }),
+    start,
+  );
+  await page.mouse.click(screen.x, screen.y);
+  await expect
+    .poll(() => page.evaluate(() => window.__stickPhysics!.triggers!.lastPoke?.stick))
+    .toBe(block);
+
+  // One default poke slides it several millimetres along −x (away from the view), on its level.
+  await expect
+    .poll(async () => start.x - (await position()).x, { timeout: 15_000 })
+    .toBeGreaterThan(0.5);
+  const end = await position();
+  expect(Math.abs(end.z - start.z)).toBeLessThan(0.2);
+  expect(Math.abs(end.y - start.y)).toBeLessThan(0.1);
+});

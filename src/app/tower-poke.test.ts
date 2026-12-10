@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { quatFromAxisAngle, vec3, type Quat } from '../sim/math';
-import { towerLayout } from '../sim/tower-status';
-import { TOWER_VIEW_SIDE, towerBlockName, towerKeyLabels, towerPushDirection } from './tower-poke';
+import {
+  normalizeVec3,
+  quatFromAxisAngle,
+  rotateVec3,
+  subVec3,
+  vec3,
+  type Quat,
+  type Vec3,
+} from '../sim/math';
+import { TOWER_HOME_CAMERA, towerLayout } from '../sim/tower-status';
+import {
+  TOWER_VIEW_SIDE,
+  towerBlockName,
+  towerKeyLabels,
+  towerPointerPushDirection,
+  towerPushDirection,
+} from './tower-poke';
 
 const layout = towerLayout();
 const placement = (name: string) => {
@@ -105,5 +119,76 @@ describe('towerKeyLabels', () => {
 
   it('rejects a level the tower does not have', () => {
     expect(() => towerKeyLabels(0)).toThrow(RangeError);
+  });
+});
+
+describe('towerPointerPushDirection (#191)', () => {
+  const ray = (from: Vec3, to: Vec3) => normalizeVec3(subVec3(to, from));
+  // The starting camera (cm), as a click at a block's centre sees it.
+  const camera = vec3(
+    TOWER_HOME_CAMERA.x * 100,
+    TOWER_HOME_CAMERA.y * 100,
+    TOWER_HOME_CAMERA.z * 100,
+  );
+
+  it('turns a corner-view click onto the block’s length, flat, pushing away from the camera', () => {
+    for (const name of ['level-9/block-2', 'level-10/block-2']) {
+      const p = placement(name);
+      const asked = ray(camera, p.position);
+      const d = towerPointerPushDirection(p.rotation, asked);
+      const axis = rotateVec3(p.rotation, vec3(1, 0, 0));
+      expect(d.y).toBe(0);
+      expect(Math.hypot(d.x, d.z)).toBeCloseTo(1, 12);
+      // Along the block's length (parallel to its axis) ...
+      expect(Math.abs(d.x * axis.x + d.z * axis.z)).toBeCloseTo(1, 12);
+      // ... and the way the click points: away from the camera.
+      expect(d.x * asked.x + d.z * asked.z).toBeGreaterThan(0);
+      expect(towardCamera(d)).toBeLessThan(0);
+    }
+  });
+
+  it('follows the asked way along the block: a drag back toward the camera pulls it that way', () => {
+    const p = placement('level-9/block-2'); // along x
+    expect(towerPointerPushDirection(p.rotation, vec3(1, 0.3, 0.2))).toEqual(vec3(1, 0, 0));
+    expect(towerPointerPushDirection(p.rotation, vec3(-1, -0.5, 0.9))).toEqual(vec3(-1, 0, 0));
+  });
+
+  it('uses the block’s axis as it lies now, not as it was laid', () => {
+    const turned = quatFromAxisAngle(vec3(0, 1, 0), Math.PI / 6);
+    const d = towerPointerPushDirection(turned, vec3(1, -0.4, 0));
+    const axis = rotateVec3(turned, vec3(1, 0, 0));
+    expect(d.x).toBeCloseTo(axis.x, 12);
+    expect(d.z).toBeCloseTo(axis.z, 12);
+    expect(d.y).toBe(0);
+  });
+
+  it('pushes a block standing on end horizontally, the way the pointer asked', () => {
+    const upright: Quat = quatFromAxisAngle(vec3(0, 0, 1), Math.PI / 2);
+    const d = towerPointerPushDirection(upright, vec3(3, -4, 4));
+    expect(d.x).toBeCloseTo(0.6, 12);
+    expect(d.y).toBe(0);
+    expect(d.z).toBeCloseTo(0.8, 12);
+  });
+
+  it('keeps a straight-down push on a block standing on end, having no better way', () => {
+    const upright: Quat = quatFromAxisAngle(vec3(0, 0, 1), Math.PI / 2);
+    expect(towerPointerPushDirection(upright, vec3(0, -1, 0))).toEqual(vec3(0, -1, 0));
+  });
+});
+
+describe('towerPointerPushDirection, square to the block (#191)', () => {
+  const p = placement('level-9/block-2'); // along x
+  // The view faces the block's long side: the ask has (almost) nothing along it.
+  const square = vec3(0.05, -0.3, -1);
+
+  it('pushes in from the end the click landed nearer', () => {
+    expect(towerPointerPushDirection(p.rotation, square, vec3(3, 0.5, 1))).toEqual(vec3(-1, 0, 0));
+    expect(towerPointerPushDirection(p.rotation, square, vec3(-3, 0.5, 1))).toEqual(vec3(1, 0, 0));
+  });
+
+  it('follows the ask once it leans clearly along the block, wherever the click landed', () => {
+    expect(towerPointerPushDirection(p.rotation, vec3(0.5, -0.3, -1), vec3(3, 0, 0))).toEqual(
+      vec3(1, 0, 0),
+    );
   });
 });

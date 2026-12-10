@@ -55,6 +55,42 @@ export function towerPushDirection(rotation: Quat, way: TowerPushWay, level: num
   return vec3(sign * x + 0, 0, sign * z + 0);
 }
 
+/**
+ * Below this share of the asked push along a block, the ask is square to it (the view faces the
+ * block's long side, or a drag runs across it): where the click landed says which way instead.
+ */
+const SQUARE_ON = 0.2;
+
+/**
+ * The way a pointer poke (a click along the view ray, or a drag) on a tower block lying at
+ * `rotation` pushes it (#191): along the block's length, flat, the way `asked` points along it.
+ * When `asked` is square to the block, the push goes in from the end the poke landed nearer:
+ * `offset` is where it landed relative to the block's centre (cm).
+ *
+ * The view ray from the tower's corner view points down into the tower and mostly across the
+ * block, into its neighbours; pushed that way, friction absorbs the poke and nothing moves. A
+ * block standing on end (no horizontal axis) is pushed horizontally the way `asked` points; a
+ * straight-down ask on one is kept, having no horizontal part to use.
+ */
+export function towerPointerPushDirection(rotation: Quat, asked: Vec3, offset?: Vec3): Vec3 {
+  const axis = rotateVec3(rotation, vec3(1, 0, 0));
+  const length = Math.hypot(axis.x, axis.z);
+  if (length >= UPRIGHT_AXIS) {
+    const x = axis.x / length;
+    const z = axis.z / length;
+    const along = x * asked.x + z * asked.z;
+    const share = along / (Math.hypot(asked.x, asked.y, asked.z) || 1);
+    const landed = offset ? x * offset.x + z * offset.z : 0;
+    const sign =
+      Math.abs(share) < SQUARE_ON && landed !== 0 ? -Math.sign(landed) : along >= 0 ? 1 : -1;
+    // `+ 0` turns −0 into 0.
+    return vec3(sign * x + 0, 0, sign * z + 0);
+  }
+  const flat = Math.hypot(asked.x, asked.z);
+  if (!(flat > 0)) return vec3(asked.x, asked.y, asked.z);
+  return vec3(asked.x / flat + 0, 0, asked.z / flat + 0);
+}
+
 /** How the controls name a level's blocks and pushes (#178), as seen from the starting view. */
 export interface TowerKeyLabels {
   /** Where each block of the level is, block 1 first: e.g. "back right". */

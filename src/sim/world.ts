@@ -69,6 +69,20 @@ export interface PhysicsSettings {
   readonly maxPenetrationDistance: number;
   /** Contacts approaching slower than this (cm/s) do not bounce; see the default's comment. */
   readonly minVelocityForRestitution: number;
+  /**
+   * Whether bodies may fall asleep (Jolt's `mAllowSleeping`, global and per body; #133, ADR 008).
+   * A sleeping body is not stepped until something wakes it: see {@link PhysicsWorld.wakeAll}.
+   */
+  readonly allowSleeping: boolean;
+  /**
+   * cm/s. A body (and its whole island) falls asleep once every point of it has stayed within
+   * `pointVelocitySleepThreshold · timeBeforeSleep` of where it was for `timeBeforeSleep`
+   * (Jolt's `mPointVelocitySleepThreshold`, which Jolt reads in m/s: its 0.03 would be 0.03 cm/s
+   * here). See the default's comment.
+   */
+  readonly pointVelocitySleepThreshold: number;
+  /** s. Jolt's `mTimeBeforeSleep` (a time, so the same in every unit system). */
+  readonly timeBeforeSleep: number;
 }
 
 export const DEFAULT_PHYSICS_SETTINGS: PhysicsSettings = Object.freeze({
@@ -92,6 +106,9 @@ export const DEFAULT_PHYSICS_SETTINGS: PhysicsSettings = Object.freeze({
   // caching; mPointVelocitySleepThreshold (0.03 m/s → 0.03 cm/s) must be scaled if sleeping is
   // ever turned on.
   minVelocityForRestitution: 1, // cm/s
+  allowSleeping: false,
+  pointVelocitySleepThreshold: 0.01, // cm/s; ADR 008
+  timeBeforeSleep: 0.5, // s, Jolt's default
 });
 
 /**
@@ -404,10 +421,10 @@ export class PhysicsWorld {
     this.system = this.joltInterface.GetPhysicsSystem();
     this.bodyInterface = this.system.GetBodyInterface();
 
-    this.setGravity(options.gravity ?? vec3(0, -GRAVITY_SIM, 0));
-
     this.settings = { ...DEFAULT_PHYSICS_SETTINGS, ...options.physicsSettings };
     this.applyPhysicsSettings();
+
+    this.setGravity(options.gravity ?? vec3(0, -GRAVITY_SIM, 0));
   }
 
   /** The Jolt settings this world runs with (ADR 001 §4, plus any overrides). */
@@ -438,8 +455,39 @@ export class PhysicsWorld {
     ps.mManifoldTolerance = s.manifoldTolerance;
     ps.mMaxPenetrationDistance = s.maxPenetrationDistance;
     ps.mMinVelocityForRestitution = s.minVelocityForRestitution;
-    ps.mAllowSleeping = BODY_DEFAULTS.allowSleeping;
+    ps.mAllowSleeping = s.allowSleeping;
+    ps.mPointVelocitySleepThreshold = s.pointVelocitySleepThreshold;
+    ps.mTimeBeforeSleep = s.timeBeforeSleep;
     this.system.SetPhysicsSettings(ps);
+    for (const { jolt: body } of this.bodyEntries()) {
+      if (body.GetAllowSleeping() !== s.allowSleeping) body.SetAllowSleeping(s.allowSleeping);
+    }
+    if (!s.allowSleeping) this.wakeAll();
+  }
+
+  /**
+   * Wakes every sleeping body (#133). Jolt wakes a body by itself when it is touched through
+   * `BodyInterface` with activation (`AddImpulse`, `SetMotionType`, …) or when an awake body runs
+   * into it, but not when something it cannot see changes: a friction coefficient, gravity, a
+   * joint's target angle or spring, a constraint switched off, a restored snapshot. Code that
+   * makes such a change calls this. Cheap when everything is awake.
+   */
+  wakeAll(): void {
+    this.assertAlive();
+    const bi = this.bodyInterface;
+    for (const { jolt: body, id } of this.bodyEntries()) {
+      if (body.IsDynamic() && !body.IsActive()) bi.ActivateBody(id);
+    }
+  }
+
+  /** How many bodies Jolt is stepping (awake dynamic and kinematic bodies). */
+  get activeBodyCount(): number {
+    this.assertAlive();
+    const J = this.jolt;
+    return (
+      this.system.GetNumActiveBodies(J.EBodyType_RigidBody) +
+      this.system.GetNumActiveBodies(J.EBodyType_SoftBody)
+    );
   }
 
   /** Simulated time, s. Exactly `frameCount * frameDt`, so it does not drift. */
@@ -465,6 +513,7 @@ export class PhysicsWorld {
       throw new RangeError('setGravity: components must be finite numbers.');
     }
     withTemps(this.jolt, (t) => this.system.SetGravity(t.vec3(gravity)));
+    if (this.settings.allowSleeping) this.wakeAll();
   }
 
   get bodyCount(): number {
@@ -517,6 +566,8 @@ export class PhysicsWorld {
       throw new Error('restoreState: Jolt could not restore the snapshot.');
     }
     this.frames = snapshot.frameCount;
+    // Jolt's state holds positions and velocities but not which bodies are asleep.
+    if (this.settings.allowSleeping) this.wakeAll();
   }
 
   /**
@@ -615,6 +666,7 @@ export class PhysicsWorld {
     // The global part also brought the saved gravity: the world's own is a user setting.
     this.setGravity(gravity);
     this.frames = state.frameCount;
+    if (this.settings.allowSleeping) this.wakeAll();
     return true;
   }
 
@@ -877,6 +929,7 @@ export class PhysicsWorld {
    */
   addBodyFromSettings(settings: JoltBodyCreationSettings, label?: string): SimBody {
     this.assertAlive();
+    settings.mAllowSleeping = this.settings.allowSleeping;
     const joltBody = this.bodyInterface.CreateBody(settings);
     if (this.jolt.getPointer(joltBody) === 0) {
       throw new Error('addBodyFromSettings: Jolt could not create the body (body limit reached?).');

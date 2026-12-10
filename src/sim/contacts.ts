@@ -8,7 +8,7 @@
  * within the speculative contact distance (1 mm, ADR 001) count even before they touch.
  *
  * Costs one call from WASM into JavaScript per pair per substep, so enable it only while it is
- * shown. Once sleeping is enabled (#13), Jolt stops reporting pairs of sleeping bodies, so a
+ * shown. If sleeping is ever enabled (ADR 008: off), Jolt stops reporting pairs of sleeping bodies, so a
  * settled structure will read low.
  *
  * Jolt allows a single contact listener per physics system. #13 (per-contact friction readout)

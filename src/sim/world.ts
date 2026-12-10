@@ -18,7 +18,7 @@
 import { getJolt, type JoltModule } from './jolt';
 import { readQuat, readVec3, withTemps } from './jolt-memory';
 import { IDENTITY_QUAT, toUnitQuat, vec3, type Quat, type Vec3 } from './math';
-import { GRAVITY_SIM } from './units';
+import { GRAVITY_SIM, velocityToSim } from './units';
 
 type JoltInterface = InstanceType<JoltModule['JoltInterface']>;
 type JoltPhysicsSystem = InstanceType<JoltModule['PhysicsSystem']>;
@@ -103,11 +103,13 @@ export const DEFAULT_PHYSICS_SETTINGS: PhysicsSettings = Object.freeze({
   // not bounce, and the bounces it drops are invisible (rebound ≤ e²v²/2g ≈ 0.5 µm).
   // Other length/velocity defaults reviewed in #63 and left alone: mBodyPairCacheMaxDeltaPositionSq
   // and mContactPointPreserveLambdaMaxDistSq read as 100× smaller lengths, which is only stricter
-  // caching; mPointVelocitySleepThreshold (0.03 m/s → 0.03 cm/s) must be scaled if sleeping is
-  // ever turned on.
+  // caching; mPointVelocitySleepThreshold (0.03 m/s → 0.03 cm/s) is set below in cm/s
+  // (`pointVelocitySleepThreshold`, ADR 008).
   minVelocityForRestitution: 1, // cm/s
   allowSleeping: false,
-  pointVelocitySleepThreshold: 0.01, // cm/s; ADR 008
+  // 0.1 mm/s: 16× a resting stick's jitter (6e-4 cm/s, `equilibrium.ts`) and a fifth of the
+  // 0.05 cm/s rest speed the hold tests judge creep by, so a creeping weave stays awake (ADR 008).
+  pointVelocitySleepThreshold: velocityToSim(1e-4),
   timeBeforeSleep: 0.5, // s, Jolt's default
 });
 
@@ -120,7 +122,9 @@ export const BODY_DEFAULTS = Object.freeze({
   maxAngularVelocity: 1e4, // rad/s
   linearDamping: 0,
   angularDamping: 0,
-  allowSleeping: false, // sleeping is decided in #13
+  // What `applyBodyDefaults` sets; `PhysicsWorld.addBodyFromSettings` then applies the world's
+  // `PhysicsSettings.allowSleeping` (off, ADR 008) instead.
+  allowSleeping: false,
 });
 
 export interface WorldOptions {
@@ -460,13 +464,15 @@ export class PhysicsWorld {
     ps.mTimeBeforeSleep = s.timeBeforeSleep;
     this.system.SetPhysicsSettings(ps);
     for (const { jolt: body } of this.bodyEntries()) {
+      // A static body has no motion properties: its sleep flag would be read through null.
+      if (body.IsStatic()) continue;
       if (body.GetAllowSleeping() !== s.allowSleeping) body.SetAllowSleeping(s.allowSleeping);
     }
     if (!s.allowSleeping) this.wakeAll();
   }
 
   /**
-   * Wakes every sleeping body (#133). Jolt wakes a body by itself when it is touched through
+   * Wakes every sleeping dynamic or kinematic body (#133, ADR 008). Jolt wakes a body by itself when it is touched through
    * `BodyInterface` with activation (`AddImpulse`, `SetMotionType`, …) or when an awake body runs
    * into it, but not when something it cannot see changes: a friction coefficient, gravity, a
    * joint's target angle or spring, a constraint switched off, a restored snapshot. Code that
@@ -476,7 +482,7 @@ export class PhysicsWorld {
     this.assertAlive();
     const bi = this.bodyInterface;
     for (const { jolt: body, id } of this.bodyEntries()) {
-      if (body.IsDynamic() && !body.IsActive()) bi.ActivateBody(id);
+      if (!body.IsStatic() && !body.IsActive()) bi.ActivateBody(id);
     }
   }
 
@@ -821,7 +827,8 @@ export class PhysicsWorld {
    * `SetRotation` turns a body about its origin, while Jolt turns it about its centre of mass.
    * Every body here has a centred shape (boxes, capsules), so the two coincide; a body with an
    * offset centre of mass would need `SetPositionAndRotation` instead. It also touches every
-   * resting body every substep, which matters if sleeping is ever enabled (#13).
+   * resting body every substep, and `SetRotation` resets Jolt's sleep timer: no body sleeps while
+   * this runs, which is why sleeping stays off (ADR 008).
    *
    * It runs 16 times a frame over every body, so it reads ω and q from Jolt's heap
    * ({@link heapIndex}) and walks the cached {@link bodyEntries} (#17): two WASM calls for a body
@@ -925,7 +932,7 @@ export class PhysicsWorld {
    * Creates and adds a body from settings the caller built (and still owns: destroy them
    * afterwards). Call {@link applyBodyDefaults} on them first unless you mean to differ. The
    * settings' rotation must be a unit quaternion (run it through `toUnitQuat`): Jolt does not
-   * check. `label` names the body in errors (see {@link SimBody.label}).
+   * check. Sets the settings' `mAllowSleeping` to the world's `PhysicsSettings.allowSleeping`. `label` names the body in errors (see {@link SimBody.label}).
    */
   addBodyFromSettings(settings: JoltBodyCreationSettings, label?: string): SimBody {
     this.assertAlive();

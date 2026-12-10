@@ -53,20 +53,37 @@ on a friction change) do not apply. The tests cover what ships:
 
 - [x] ADR 008 (no-go, with numbers), `docs/adr/adr-008-jolt-sleeping-stays-off.md`; index updated.
 - [x] Comments that said "#13 decides sleeping" (`contacts.ts`, `pose-change.ts`) point at ADR 008.
-- [ ] Follow-up issue: a sleep-compatible rotation pass, wake calls, then sleeping on (ADR 008's
-      "What a go would need").
+- [x] Follow-up issue #188: a sleep-compatible rotation pass, wake calls, then sleeping on
+      (ADR 008's "What a go would need").
 
 ## Phase 5: Review
 
-- [ ] Independent review by a separate agent (fresh context) of the full diff: correctness,
+- [x] Independent review by a separate agent (fresh context) of the full diff: correctness,
       missed acceptance criteria, test gaps, security, performance, accessibility.
-- [ ] Address all significant findings (or record why not, below).
+- [x] Address all significant findings (or record why not, below).
 
 ## Phase 6: Verification
 
 - [x] `npm run verify` passes (before review).
-- [ ] `npm run verify` passes after the last change.
+- [x] `npm run verify` passes after the last change.
 
 ## Review notes
 
-(filled in after the review)
+A fresh-context agent reviewed the full diff. Findings and what was done:
+
+1. **Important:** `applyPhysicsSettings` read and wrote the sleep flag of static bodies (the
+   ground), which have no motion properties, so through a null pointer (harmless in this WASM
+   build, undefined behaviour). Fixed: static bodies are skipped; test added.
+2. The blocker test would pass even if the settings never reached Jolt. Fixed: a positive control
+   (the pass replaced by a no-op, the stick sleeps) next to it.
+3. `wakeAll` skipped kinematic bodies. Fixed: it wakes every non-static body; test added.
+4. Stale "#13" comments, `BODY_DEFAULTS.allowSleeping` overridden silently, `addBodyFromSettings`
+   mutating its settings undocumented. Fixed: comments point at ADR 008, both documented.
+   `BODY_DEFAULTS.allowSleeping` is kept (pinned by `weave.test.ts`).
+5. No follow-up issue; unmet acceptance criteria not stated in the ADR; threshold not through
+   `units.ts`. Fixed: #188 filed and linked; ADR has an "Against #133's acceptance criteria"
+   section; the default is `velocityToSim(1e-4)`.
+6. ADR wording ("every body at rest"; the uncommitted 90-segment probe). Fixed: wording narrowed;
+   the probe is now the committed control test.
+7. Bench wall times between shipped and on-with-pass rows are within noise (first variant runs
+   cold). Not changed in the bench; the ADR says the claim rests on awake counts, not wall time.

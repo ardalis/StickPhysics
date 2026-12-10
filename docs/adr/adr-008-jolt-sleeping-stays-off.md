@@ -46,9 +46,10 @@ creep or letting a loaded weave sleep in an unbalanced state?
 measurement can be repeated and a later change has a seam:
 
 - `PhysicsSettings.allowSleeping` (default `false`), `pointVelocitySleepThreshold` (cm/s, default
-  0.01) and `timeBeforeSleep` (s, default 0.5), applied to Jolt's physics settings and to every
-  body. Bodies added later follow the world's setting.
-- `PhysicsWorld.wakeAll()` and `activeBodyCount`. With sleeping on, `restoreState`,
+  0.01, written as `velocityToSim(1e-4)` from `units.ts`) and `timeBeforeSleep` (s, default 0.5),
+  applied to Jolt's physics settings and to every non-static body. Bodies added later follow the
+  world's setting. (A static body has no motion properties, so its sleep flag is never touched.)
+- `PhysicsWorld.wakeAll()` (every non-static body) and `activeBodyCount`. With sleeping on, `restoreState`,
   `restoreSerializedState` and `setGravity` wake every body, since Jolt's saved state does not
   record which bodies sleep and gravity does not wake them. Turning sleeping off wakes them too.
 - `npm run bench:sleep` (`src/bench/sleeping.bench.ts`) measures it. `src/sim/sleeping.test.ts`
@@ -56,10 +57,10 @@ measurement can be repeated and a later change has a seam:
 
 The reason is a blocker, not a measured loss: **with the skipped-rotation pass running, no body
 ever falls asleep.** Jolt's `BodyInterface::SetRotation` resets the body's sleep timer, and the
-pass calls it every substep for every slowly turning body, which is every body at rest. Measured:
-with the pass replaced by a no-op, all 90 segments of ten resting sticks were asleep within 1 s;
-with it, none were after 3 s. Sleeping would need that pass
-reworked first. The measured win is modest given ADR 007's freeze, so it does not justify doing
+pass calls it every substep for every slowly turning body (0 < |ω|·h ≤ 1e-6 rad), which a resting
+stick's jittering segments always are. `sleeping.test.ts` shows both sides: a stick lying on the
+ground is fully asleep after 2 s with the pass replaced by a no-op, and fully awake with it, even
+at 3 cm/s. Sleeping would need that pass reworked first. The measured win is modest given ADR 007's freeze, so it does not justify doing
 that now.
 
 ### Measurements
@@ -84,7 +85,9 @@ its predicted holding friction, stepped until the equilibrium detector reported 
 
 100 standard sticks lying crossed on the ground (#17's scaling scene), stepped 2 s: 92.5 ms per
 frame off, 92.0 with sleeping on (900 of 900 bodies awake), 28.3 with sleeping on and no rotation
-pass (all 900 asleep after the first 0.5 s). Thresholds of 0.003 and 0.05 cm/s gave the same
+pass (all 900 asleep after the first 0.5 s). Between the shipped rows and the "on, with the pass"
+rows, wall times differ by 1–3%, which is run-to-run noise (the first variant also runs cold):
+"changes nothing" rests on the awake counts, not on those times. Thresholds of 0.003 and 0.05 cm/s gave the same
 "never sleeps" result as 0.01 and 3 cm/s.
 
 What the numbers say:
@@ -98,15 +101,17 @@ What the numbers say:
   field of resting sticks steps 3.3× faster, but a resting scene in the app is frozen too.
 - The peak kinetic energy after a release did not change (0.195, 0.233, 0.294 of stored for the
   three bombs). Dropping the pass moved the X-Wing's rest pose by 0.75 mm: a different float path
-  through a cascade, not sleeping (the same move with sleeping off).
+  through a cascade, not sleeping (the same move with sleeping off). The detector's rest time stays
+  on the same frame because it waits out its 0.5 s window either way.
 
 **The test suite with sleeping on and the pass off** (a local experiment, not committed): 102 of
 1326 tests failed, in 24 of 97 files. A few only pin today's defaults (`world.test.ts`,
 `world-step-passes.test.ts`, `weave.test.ts`, `sleeping.test.ts`). Most are physics: the bomb hold
 and friction-trigger tests for every bomb (woven, jumbo, Arrowhead, X-Wing, 4-stick), the
 explosion tests, `settled-states.test.ts`, `stick-validation.test.ts` (#34's cantilever),
-`bend-limits.test.ts`, `stick-bounds.test.ts` and the worker host's builder cache. Many of these
-lower a sleeping bomb's friction, which nothing wakes, so the bomb does not go off or goes off late.
+`bend-limits.test.ts`, `stick-bounds.test.ts` and the worker host's builder cache. They were not
+diagnosed one by one. The likely cause for many: they lower the friction of a bomb that has fallen
+asleep, nothing wakes it, and it goes off late or not at all.
 So "every existing physics test passes unchanged" is far from true for a go, before even counting
 wake paths that the tests do not reach.
 
@@ -190,6 +195,19 @@ the larger cost, the idle scene. The settings stay so the next attempt starts wi
   method is renamed, the bench's "no rotation pass" rows silently match the shipped rows. The bench
   is outside `verify`, so read its numbers with that in mind.
 
+### Against #133's acceptance criteria
+
+- **Benchmark before and after:** met (`npm run bench:sleep`, the table above).
+- **ADR with go or no-go and numbers:** met (this ADR).
+- **Every existing physics test passes unchanged:** met for what ships (sleeping off). It is not
+  met with sleeping on: 102 tests fail when the pass is removed so that bodies can actually sleep.
+- **A sleeping stick wakes on contact or a friction change, and a loaded weave does not sleep
+  before it settles:** only partly. Waking on contact and on a poke is tested. Waking on a friction
+  change is not, because nothing wakes a body on a friction change yet; that belongs to a go
+  ([#188](https://github.com/ardalis/StickPhysics/issues/188), item 2). A loaded weave cannot
+  sleep while the pass runs, which `sleeping.test.ts` pins. Whether it would sleep without the
+  pass is item 3 of the follow-up.
+
 ## Open Issues
 
 - Whether Jolt keeps a sleeping pair's contact impulses, so a woken weave resumes without a snap,
@@ -198,7 +216,8 @@ the larger cost, the idle scene. The settings stay so the next attempt starts wi
 ## Future Considerations
 
 - Revisit with Option 4 when post-release performance matters: larger scenes, mobile, or a scene
-  type that never comes fully to rest. The follow-up issue holds the plan.
+  type that never comes fully to rest.
+  [#188](https://github.com/ardalis/StickPhysics/issues/188) holds the plan.
 - Re-check after a `jolt-physics` upgrade: a `SetRotation` that no longer resets the sleep timer
   would remove the blocker (the pinning test fails then).
 
@@ -206,6 +225,8 @@ the larger cost, the idle scene. The settings stay so the next attempt starts wi
 
 - [#133](https://github.com/ardalis/StickPhysics/issues/133): this spike;
   [plan](../plans/2026-12-10-issue-133-jolt-sleeping.md)
+- [#188](https://github.com/ardalis/StickPhysics/issues/188): follow-up, a sleep-compatible pass
+  and then sleeping on
 - [#34](https://github.com/ardalis/StickPhysics/issues/34): the skipped-rotation pass
 - [ADR 001](adr-001-jolt-segmented-stick-bending.md): sleeping off, the pass (Negative consequences)
 - [ADR 007](adr-007-freeze-settled-scenes.md): freezing settled scenes, Option 2 (sleeping)

@@ -73,6 +73,16 @@ describe('sleep settings', () => {
     expect(before.segments.every((s) => !s.jolt.GetAllowSleeping())).toBe(true);
   });
 
+  it('never touches a static body (the ground has no motion properties)', () => {
+    const world = createWorld();
+    const ground = addGround(world);
+    world.setPhysicsSettings({ allowSleeping: true });
+    world.setPhysicsSettings({ allowSleeping: false });
+    world.wakeAll();
+    expect(ground.jolt.IsStatic()).toBe(true);
+    expect(ground.jolt.IsActive()).toBe(false);
+  });
+
   it('the default threshold (0.01 cm/s) lies between the jitter floor and the rest speed', () => {
     // 6e-4 cm/s is a resting stick's jitter (`equilibrium.ts`); 0.05 cm/s is the rest speed the
     // stability and hold tests judge creep by. Sleeping must not hide creep those tests look for.
@@ -82,16 +92,34 @@ describe('sleep settings', () => {
 });
 
 describe('sleeping with the skipped-rotation pass (#34)', () => {
-  it('a stick at rest never falls asleep, even at Jolt-default thresholds read in cm', () => {
-    // The pass sets slow bodies' rotations through `BodyInterface.SetRotation`, which resets
-    // Jolt's sleep timer. This is what blocks sleeping (ADR 008): if it starts failing, the pass
-    // no longer keeps bodies awake, and ADR 008's decision should be revisited.
+  /** Awake and dynamic bodies after a stick has lain at rest for 2 s, 4× the time before sleep. */
+  function awakeAfterRest(withPass: boolean, threshold: number): [number, number] {
     const world = createWorld({
-      physicsSettings: { allowSleeping: true, pointVelocitySleepThreshold: 3 },
+      physicsSettings: { allowSleeping: true, pointVelocitySleepThreshold: threshold },
     });
+    if (!withPass) {
+      // The private pass replaced by a no-op, as `npm run bench:sleep` measures the upper bound.
+      (world as unknown as { integrateSkippedRotations: () => void }).integrateSkippedRotations =
+        () => {};
+    }
     stickOnGround(world);
-    stepFor(world, 2); // 4× the time before sleep
-    expect(world.activeBodyCount).toBe(dynamicCount(world));
+    stepFor(world, 2);
+    return [world.activeBodyCount, dynamicCount(world)];
+  }
+
+  it('without the pass, a stick at rest falls asleep at the default threshold', () => {
+    // The control for the next test: the settings do reach Jolt, and a resting stick does sleep.
+    const [awake] = awakeAfterRest(false, DEFAULT_PHYSICS_SETTINGS.pointVelocitySleepThreshold);
+    expect(awake).toBe(0);
+  });
+
+  it('with the pass, a stick at rest never falls asleep, even at 3 cm/s', () => {
+    // The pass sets slowly turning bodies' rotations through `BodyInterface.SetRotation`, which
+    // resets Jolt's sleep timer. This is what blocks sleeping (ADR 008): if it starts failing, the
+    // pass no longer keeps bodies awake, and ADR 008's decision should be revisited.
+    const [awake, all] = awakeAfterRest(true, 3);
+    expect(all).toBeGreaterThan(0);
+    expect(awake).toBe(all);
   });
 });
 
@@ -104,6 +132,19 @@ describe('waking', () => {
 
     world.wakeAll();
     expect(world.activeBodyCount).toBe(dynamicCount(world));
+  });
+
+  it('wakeAll wakes a kinematic body too', () => {
+    const world = createWorld({ physicsSettings: { allowSleeping: true } });
+    const held = world.addBox({
+      motion: 'kinematic',
+      halfExtents: vec3(1, 1, 1),
+      position: vec3(0, 5, 0),
+    });
+    world.bodyInterface.DeactivateBody(held.jolt.GetID());
+    expect(held.jolt.IsActive()).toBe(false);
+    world.wakeAll();
+    expect(held.jolt.IsActive()).toBe(true);
   });
 
   it('a body asleep wakes when an awake body lands on it', () => {

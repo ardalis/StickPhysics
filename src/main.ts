@@ -5,6 +5,8 @@ import { RecoveryPlanner } from './app/recovery';
 import { hasSharedScene } from './app/share-link';
 import { startFrameDriver } from './app/frame-driver';
 import { followTowerGame } from './app/tower-game';
+import { towerPointerPushDirection } from './app/tower-poke';
+import { subVec3 } from './sim/math';
 import {
   SimClient,
   type RemoteController,
@@ -183,6 +185,13 @@ const triggers = bindTriggerPanel({
             },
             canPoke,
             strength: () => triggers.pokeStrength,
+            // The block tower: push a block along its length, or friction eats the poke (#191).
+            aim: (source, direction, point) => {
+              const pose = scene?.preset === 'block-tower' ? source.segmentPoses()[0] : undefined;
+              if (!pose) return direction;
+              const offset = subVec3(point, pose.position);
+              return towerPointerPushDirection(pose.rotation, direction, offset);
+            },
           }
         : undefined,
     ),

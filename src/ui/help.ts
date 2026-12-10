@@ -63,7 +63,7 @@ const HOW_TOS: readonly HowTo[] = [
   {
     title: 'Setting it off',
     paragraphs: [
-      'Poke: turn on the Poke tool, then click a stick to push it away from you, or drag from a stick to push it that way. Poking where sticks cross sets a bomb off. In the block tower, Pull a block pokes a chosen block out with the keyboard.',
+      'Poke: turn on the Poke tool, then click a stick to push it away from you, or drag from a stick to push it that way. Poking where sticks cross sets a bomb off. In the block tower, a poke slides the block along its length: a click pushes it away from you (in from the end you click, when you face its side), a drag slides it the way you drag; Pull a block pokes a chosen block out with the keyboard.',
       'Lower friction: drag the Stick friction slider down until friction can no longer hold the bends.',
       'Slow motion on explosion slows time as soon as it goes off; the Time scale slider slows it any time. Replay last 10 s shows it again, and its slider scrubs through it.',
     ],

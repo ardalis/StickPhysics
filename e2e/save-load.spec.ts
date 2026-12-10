@@ -83,6 +83,8 @@ test('export a file, then import it into a fresh page', async ({ page }, testInf
   await expect(page.getByRole('status').filter({ hasText: 'Loaded scene.json.' })).toBeVisible();
   await expect.poll(() => configuration(page)).toEqual(EXPECTED);
   await expect(page.getByRole('combobox', { name: 'Surface' })).toHaveValue('carpet');
+  // 5 m/s² is neither Earth nor Moon (#190).
+  await expect(page.getByRole('combobox', { name: 'Gravity', exact: true })).toHaveValue('custom');
   // A preset stick loads as that preset, not as a custom stick with its values.
   await expect(page.getByRole('combobox', { name: 'Preset' })).toHaveValue('jumbo');
 

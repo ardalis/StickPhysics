@@ -1,6 +1,7 @@
 /**
  * The quick bar (#111): on phones, the core actions without opening the panel drawer — Play/Pause,
- * slow motion, the poke tool, lowering friction, Reset and releasing a press point.
+ * slow motion, the poke tool, lowering friction, Reset and releasing a press point. It also shows
+ * the block tower's game status (#180), which lives in the Scene panel inside the drawer.
  *
  * It owns no simulation state. Each button drives the panel control that already does the job (a
  * click on its button, a toggle of its checkbox, a new slider value with an `input` event), so the
@@ -39,6 +40,7 @@ export function bindQuickBar(): QuickBarHandle {
   const reset = requireElement('#quick-reset', HTMLButtonElement);
   const release = requireElement('#quick-release', HTMLButtonElement);
   const quickStatus = requireElement('#quick-status', HTMLParagraphElement);
+  const quickGameStatus = requireElement('#quick-game-status', HTMLParagraphElement);
   const quickAnnouncer = requireElement('#quick-announcer', HTMLParagraphElement);
 
   const playSource = requireElement('#play-pause', HTMLButtonElement);
@@ -50,6 +52,8 @@ export function bindQuickBar(): QuickBarHandle {
   const pressSection = requireElement('#press-points', HTMLElement);
   const pressList = requireElement('#press-point-list', HTMLUListElement);
   const status = requireElement('#status', HTMLParagraphElement);
+  // Created by `createHelp` under the Scene select: bind the quick bar after it.
+  const gameStatus = requireElement('#game-status', HTMLParagraphElement);
 
   /** The Remove button of the first press point still in place, if it can be pressed now. */
   const nextRelease = (): HTMLButtonElement | undefined =>
@@ -88,6 +92,12 @@ export function bindQuickBar(): QuickBarHandle {
     const message = status.hidden ? '' : (status.textContent?.trim() ?? '');
     setText(quickStatus, message);
     quickStatus.hidden = message === '';
+
+    // The block tower's status (#180): empty, and so hidden, outside the game. Shown only, as
+    // `#quick-status` is: `#game-status` (or the relay below) is the one region that announces it.
+    const game = gameStatus.textContent?.trim() ?? '';
+    setText(quickGameStatus, game);
+    quickGameStatus.hidden = game === '';
   };
 
   play.addEventListener('click', () => {
@@ -121,9 +131,13 @@ export function bindQuickBar(): QuickBarHandle {
 
   // The panels' live regions are not rendered while their panel is shut away (the drawer is closed,
   // or shows another panel), so screen readers would not hear them. Repeat what they say here then.
-  const liveRegions = ['#status', '#sim-announcer', '#trigger-status', '#stick-status'].flatMap(
-    (id) => document.querySelector<HTMLElement>(id) ?? [],
-  );
+  const liveRegions = [
+    '#status',
+    '#sim-announcer',
+    '#trigger-status',
+    '#stick-status',
+    '#game-status',
+  ].flatMap((id) => document.querySelector<HTMLElement>(id) ?? []);
   const relay = new MutationObserver((records) => {
     for (const record of records) {
       const region = liveRegions.find((r) => r === record.target || r.contains(record.target));
@@ -159,6 +173,7 @@ export function bindQuickBar(): QuickBarHandle {
     characterData: true,
     subtree: true,
   });
+  observer.observe(gameStatus, { childList: true, characterData: true, subtree: true });
   for (const element of [pokeTool, frictionInput, timeScale]) {
     element.addEventListener('change', refresh);
     element.addEventListener('input', refresh);

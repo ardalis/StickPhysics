@@ -41,6 +41,9 @@ const ACCELERATION_SCALE = LENGTH_SCALE / TIME_SCALE ** 2;
 /** Standard gravity, m/s². */
 export const STANDARD_GRAVITY_SI = 9.81;
 
+/** Gravity at the Moon's surface, m/s² (#190). */
+export const MOON_GRAVITY_SI = 1.62;
+
 export const lengthToSim = (metres: number): number => metres * LENGTH_SCALE;
 export const lengthFromSim = (sim: number): number => sim / LENGTH_SCALE;
 

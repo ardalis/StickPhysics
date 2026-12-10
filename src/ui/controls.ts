@@ -1,9 +1,10 @@
 import { DEFAULT_SURFACE, SURFACES, isSurfaceId, type SurfaceId } from '../sim/ground';
 import { STANDARD_GRAVITY_SI } from '../sim/units';
+import { GRAVITY_PRESETS, gravityForPreset, gravityPresetFor } from './gravity-presets';
 
 /**
- * The scene settings panel in `index.html`: ground surface, gravity (m/s², the UI's unit), and
- * a camera reset. Physics settings stay disabled until the engine has loaded.
+ * The scene settings panel in `index.html`: ground surface, gravity (m/s², the UI's unit; Earth
+ * and Moon presets, #190), and a camera reset. Physics settings stay disabled until the engine has loaded.
  * (The full simulation controls, play/pause/time scale, are #11.)
  */
 export interface ControlsCallbacks {
@@ -40,6 +41,7 @@ export const GROUND_COLORS: Readonly<Record<SurfaceId, number>> = Object.freeze(
 
 export function bindControls(callbacks: ControlsCallbacks): ControlsHandle {
   const surfaceSelect = requireElement('#surface', HTMLSelectElement);
+  const gravityPreset = requireElement('#gravity-preset', HTMLSelectElement);
   const gravityInput = requireElement('#gravity', HTMLInputElement);
   const gravityError = requireElement('#gravity-error', HTMLParagraphElement);
   const resetViewButton = requireElement('#reset-view', HTMLButtonElement);
@@ -50,6 +52,8 @@ export function bindControls(callbacks: ControlsCallbacks): ControlsHandle {
       (s) => new Option(s.label, s.id, false, s.id === DEFAULT_SURFACE),
     ),
   );
+  gravityPreset.replaceChildren(...GRAVITY_PRESETS.map((p) => new Option(p.label, p.id)));
+  gravityPreset.value = gravityPresetFor(STANDARD_GRAVITY_SI);
   gravityInput.value = String(STANDARD_GRAVITY_SI);
 
   let surface: SurfaceId = DEFAULT_SURFACE;
@@ -68,7 +72,21 @@ export function bindControls(callbacks: ControlsCallbacks): ControlsHandle {
     const valid = Number.isFinite(value) && value >= min && value <= max;
     gravityInput.setAttribute('aria-invalid', String(!valid));
     gravityError.hidden = valid;
+    // An invalid entry shows Custom, so Earth or Moon can be picked again to recover.
+    gravityPreset.value = valid ? gravityPresetFor(value) : 'custom';
     if (!valid) return;
+    gravitySI = value;
+    callbacks.onGravityChange(value);
+  });
+
+  gravityPreset.addEventListener('change', () => {
+    const value = gravityForPreset(gravityPreset.value);
+    // Custom names a typed value; picking it leaves the gravity as it is.
+    if (value === undefined) return;
+    gravityInput.value = String(value);
+    gravityInput.setAttribute('aria-invalid', 'false');
+    gravityError.hidden = true;
+    if (value === gravitySI) return;
     gravitySI = value;
     callbacks.onGravityChange(value);
   });
@@ -78,6 +96,7 @@ export function bindControls(callbacks: ControlsCallbacks): ControlsHandle {
   return {
     enablePhysics() {
       surfaceSelect.disabled = false;
+      gravityPreset.disabled = false;
       gravityInput.disabled = false;
       status.textContent = '';
       status.hidden = true;
@@ -88,6 +107,7 @@ export function bindControls(callbacks: ControlsCallbacks): ControlsHandle {
     },
     disablePhysics() {
       surfaceSelect.disabled = true;
+      gravityPreset.disabled = true;
       gravityInput.disabled = true;
       status.textContent = '';
       status.hidden = true;
@@ -103,6 +123,7 @@ export function bindControls(callbacks: ControlsCallbacks): ControlsHandle {
       gravitySI = newGravity;
       surfaceSelect.value = newSurface;
       gravityInput.value = String(newGravity);
+      gravityPreset.value = gravityPresetFor(newGravity);
       gravityInput.setAttribute('aria-invalid', 'false');
       gravityError.hidden = true;
     },

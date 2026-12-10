@@ -242,3 +242,49 @@ test('keyboard shortcuts can be turned off, and keep focus on the Step button', 
   await page.reload();
   await expect(page.getByRole('checkbox', { name: 'Keyboard shortcuts' })).not.toBeChecked();
 });
+
+test('the gravity preset names Earth, sets Moon, and shows Custom for a typed value', async ({
+  page,
+}) => {
+  const preset = page.getByRole('combobox', { name: 'Gravity', exact: true });
+  const gravity = page.getByRole('spinbutton', { name: 'Gravity (m/s²)' });
+  const gravitySI = () => page.evaluate(() => window.__stickPhysics!.sim!.gravitySI);
+  await expect(preset).toBeEnabled();
+  await expect(preset).toHaveValue('earth');
+  await expect(preset.locator('option:checked')).toHaveText('Earth');
+  await expect(gravity).toHaveValue('9.81');
+
+  await preset.selectOption({ label: 'Moon' });
+  await expect(gravity).toHaveValue('1.62');
+  await expect.poll(gravitySI).toBe(1.62);
+
+  await gravity.fill('5');
+  await gravity.press('Enter');
+  await expect(preset).toHaveValue('custom');
+  await expect.poll(gravitySI).toBe(5);
+
+  // Custom only names a typed value: picking it changes nothing.
+  await preset.selectOption({ label: 'Custom' });
+  await expect(gravity).toHaveValue('5');
+
+  // An invalid entry shows Custom, so a preset recovers from it.
+  await preset.selectOption({ label: 'Moon' });
+  await gravity.fill('200');
+  await gravity.press('Enter');
+  await expect(gravity).toHaveAttribute('aria-invalid', 'true');
+  await expect(preset).toHaveValue('custom');
+  await preset.selectOption({ label: 'Moon' });
+  await expect(gravity).toHaveValue('1.62');
+  await expect(gravity).toHaveAttribute('aria-invalid', 'false');
+  await expect(page.getByText('Enter a gravity between 0 and 100 m/s².')).toBeHidden();
+  expect(await gravitySI()).toBe(1.62);
+
+  await gravity.fill('9.81');
+  await gravity.press('Enter');
+  await expect(preset).toHaveValue('earth');
+
+  await preset.selectOption({ label: 'Moon' });
+  await preset.selectOption({ label: 'Earth' });
+  await expect(gravity).toHaveValue('9.81');
+  await expect.poll(gravitySI).toBe(9.81);
+});

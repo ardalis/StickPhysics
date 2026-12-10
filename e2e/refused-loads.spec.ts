@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { EMPTY_SCENE, addStick } from '../src/sim/scene-description';
 import { serializeSceneFile } from '../src/sim/scene-file';
 import { STICK_PRESETS } from '../src/sim/stick-definition';
+import { MOON_GRAVITY_SI } from '../src/sim/units';
 import { waitForSim } from './support/sim';
 
 // Loads the physics worker refuses to build after they passed the page's checks (#128): whatever
@@ -93,7 +94,7 @@ test('an imported file the worker cannot build changes nothing, and says so', as
   const file = serializeSceneFile({
     preset: 'basket-weave',
     stick: WIDE_STICK,
-    settings: { surface: 'carpet', gravitySI: 9.5 },
+    settings: { surface: 'carpet', gravitySI: MOON_GRAVITY_SI },
     description: addStick(EMPTY_SCENE, STICK_PRESETS.jumbo).scene,
     pressLayout: undefined,
   });
@@ -111,6 +112,7 @@ test('an imported file the worker cannot build changes nothing, and says so', as
   await expect(page.getByRole('combobox', { name: 'Preset' })).toHaveValue('standard');
   await expect(page.getByRole('combobox', { name: 'Surface' })).toHaveValue('table');
   await expect(page.getByRole('spinbutton', { name: 'Gravity (m/s²)' })).toHaveValue('9.81');
+  await expect(page.getByRole('combobox', { name: 'Gravity', exact: true })).toHaveValue('earth');
   expect(await sim(page)).toEqual(before);
 });
 

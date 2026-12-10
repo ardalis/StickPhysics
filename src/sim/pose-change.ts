@@ -1,7 +1,7 @@
 /**
  * A cheap "did any rendered pose change" signal (#58). Rendering on demand (#44) needs to know
  * when a playing scene has come to rest, so it can stop drawing. Jolt's sleeping would say so,
- * but it is off in this project (`BODY_DEFAULTS.allowSleeping`), so instead the tracker keeps a
+ * but it is off in this project (`PhysicsSettings.allowSleeping`, ADR 008), so instead the tracker keeps a
  * reference pose for every body and a {@link PoseChangeTracker.version} that bumps only when some
  * body has moved visibly away from its reference since the last bump.
  *

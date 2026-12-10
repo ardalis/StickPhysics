@@ -11,3 +11,4 @@ append-only: a decision that changes gets a new ADR that supersedes the old one.
 - [ADR 005 - Hinges Stay the Default Joint, Twisting Joints Only for Woven and Bent Sticks](adr-005-hinges-stay-the-default-joint.md)
 - [ADR 006 - Physics Runs in a Web Worker Behind a Batched Command Protocol](adr-006-physics-in-a-web-worker.md)
 - [ADR 007 - Freeze Settled Scenes, Settle Out of Sight, and Ship Settled Woven Bombs](adr-007-freeze-settled-scenes.md)
+- [ADR 008 - Jolt Sleeping Stays Off While the Skipped-Rotation Pass Keeps Every Body Awake](adr-008-jolt-sleeping-stays-off.md)
